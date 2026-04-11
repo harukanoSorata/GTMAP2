@@ -43,7 +43,8 @@ class Esp32Discovery(private val context: Context) {
                     val packet = DatagramPacket(buf, buf.size)
                     socket.receive(packet)
                     val text = String(packet.data, 0, packet.length, Charsets.US_ASCII)
-                    val result = parseResponse(text, packet.address.hostAddress)
+                    val senderIp = packet.address?.hostAddress ?: continue
+                    val result = parseResponse(text, senderIp)
                     if (result != null) {
                         results.add(result)
                     }

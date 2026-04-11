@@ -53,6 +53,27 @@ android {
     buildFeatures {
         compose = true
     }
+
+    packaging {
+        jniLibs {
+            pickFirsts += listOf(
+                "lib/arm64-v8a/libAMapSDK_NAVI_v11_1_000.so",
+                "lib/arm64-v8a/libapssdk.so",
+                "lib/arm64-v8a/libc++_shared.so",
+                "lib/arm64-v8a/libneonui_shared.so",
+                "lib/arm64-v8a/libneonuijni_public.so",
+                "lib/arm64-v8a/libnui.so",
+                "lib/arm64-v8a/libopenssl.so",
+                "lib/armeabi-v7a/libAMapSDK_NAVI_v11_1_000.so",
+                "lib/armeabi-v7a/libapssdk.so",
+                "lib/armeabi-v7a/libc++_shared.so",
+                "lib/armeabi-v7a/libneonui_shared.so",
+                "lib/armeabi-v7a/libneonuijni_public.so",
+                "lib/armeabi-v7a/libnui.so",
+                "lib/armeabi-v7a/libopenssl.so"
+            )
+        }
+    }
 }
 
 dependencies {
@@ -65,7 +86,11 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
-    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*AMapSearch*.jar"))))
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.github.l42111996:kcp-base:1.6")
+    // Local AMap SDK (place AAR/JARs under app/libs)
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

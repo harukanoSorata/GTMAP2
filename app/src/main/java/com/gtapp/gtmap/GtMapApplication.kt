@@ -1,4 +1,4 @@
-﻿package com.gtapp.gtmap
+package com.gtapp.gtmap
 
 import android.app.Application
 import com.amap.api.location.AMapLocationClient

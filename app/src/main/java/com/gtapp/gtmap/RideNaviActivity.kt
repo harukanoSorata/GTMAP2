@@ -1,4 +1,4 @@
-﻿package com.gtapp.gtmap
+package com.gtapp.gtmap
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -13,6 +13,7 @@ import com.amap.api.maps.AMapException
 import com.amap.api.navi.AMapNavi
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
+import com.amap.api.navi.AmapPageType
 import com.amap.api.navi.SimpleNaviListener
 import com.amap.api.navi.enums.NaviType
 import com.amap.api.navi.enums.TransportType
@@ -295,6 +296,40 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     }
 
     override fun onNaviViewShowMode(mode: Int) {
+    }
+
+    override fun onStopSpeaking() {
+    }
+
+    override fun onViewTypeChanged(viewType: AmapPageType) {
+    }
+
+    override fun onAMapNaviViewExit() {
+        finish()
+    }
+
+    override fun onStrategyChanged(strategy: Int) {
+    }
+
+    override fun onBroadcastModeChanged(mode: Int) {
+    }
+
+    override fun onDayAndNightModeChanged(mode: Int) {
+    }
+
+    override fun onScaleAutoChanged(enabled: Boolean) {
+    }
+
+    override fun onListenToVoiceDuringCallChanged(enabled: Boolean) {
+    }
+
+    override fun onControlMusicVolumeModeChanged(mode: Int) {
+    }
+
+    override fun onEagleChanged(enabled: Boolean) {
+    }
+
+    override fun onNaviRouteHighlightChange(routeId: Long, reason: Int) {
     }
 
     companion object {

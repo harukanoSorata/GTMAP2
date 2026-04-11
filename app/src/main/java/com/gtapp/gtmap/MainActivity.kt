@@ -1,19 +1,14 @@
-﻿package com.gtapp.gtmap
+package com.gtapp.gtmap
 
 import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Rect
 import android.location.Location
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -38,21 +33,23 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,16 +73,21 @@ import com.amap.api.services.core.AMapException
 import com.amap.api.services.core.PoiItem
 import com.amap.api.services.poisearch.PoiResult
 import com.amap.api.services.poisearch.PoiSearch
-import com.gtapp.gtmap.screencast.Esp32Discovery
+import com.gtapp.gtmap.pairing.DevicePairingCoordinator
+import com.gtapp.gtmap.pairing.PairingQrPayload
+import com.gtapp.gtmap.pairing.PairingStatus
+import com.gtapp.gtmap.pairing.PairingUiState
+import com.gtapp.gtmap.pairing.RemoteDisplayMode
+import com.gtapp.gtmap.pairing.parsePairingQrPayload
 import com.gtapp.gtmap.screencast.ScreencastConfig
-import com.gtapp.gtmap.screencast.ScreencastSender
-import com.gtapp.gtmap.screencast.ScreencastStats
 import com.gtapp.gtmap.screencast.ScreencastProtocol
-import com.gtapp.gtmap.screencast.ScreenCaptureSource
-import com.gtapp.gtmap.screencast.SpeedTestClient
-import com.gtapp.gtmap.screencast.SpeedTestReport
-import com.gtapp.gtmap.screencast.VideoCaptureSource
+import com.gtapp.gtmap.screencast.ScreenCaptureService
+import com.gtapp.gtmap.screencast.ScreenCaptureToken
+import com.gtapp.gtmap.screencast.ScreencastSession
+import com.gtapp.gtmap.screencast.TransportMode
 import com.gtapp.gtmap.ui.theme.GTMAPTheme
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,24 +96,16 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 import kotlin.coroutines.resume
-import kotlin.math.max
+import kotlin.math.roundToInt
 
 private enum class MainTab {
     Navigation,
     Settings
 }
 
-private data class ScreenCaptureToken(
-    val resultCode: Int,
-    val data: Intent
-)
-
 class MainActivity : ComponentActivity() {
     private val hasLocationPermissionState = mutableStateOf(false)
     private var searchRequestId = 0
-    private val screencastSender = ScreencastSender()
-    private val speedTestClient = SpeedTestClient()
-
     private val locationPermissions = arrayOf(
         Manifest.permission.ACCESS_FINE_LOCATION,
         Manifest.permission.ACCESS_COARSE_LOCATION
@@ -141,54 +135,50 @@ class MainActivity : ComponentActivity() {
                     var showGpsInfo by rememberSaveable {
                         mutableStateOf(SettingsStore.isShowGpsInfo(context))
                     }
-                    var castEnabled by rememberSaveable {
+                    var streamModeSelected by rememberSaveable {
                         mutableStateOf(SettingsStore.isCastEnabled(context))
                     }
+                    var castEnabled by remember { mutableStateOf(false) }
                     var castTargetIp by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastTargetIp(context))
                     }
                     var castTargetPort by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastTargetPort(context).toString())
                     }
-                    var castTargetWidth by rememberSaveable {
-                        mutableStateOf(SettingsStore.getCastWidth(context).toString())
+                    var castJpegQuality by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastJpegQuality(context).coerceIn(0, 100))
                     }
-                    var castTargetHeight by rememberSaveable {
-                        mutableStateOf(SettingsStore.getCastHeight(context).toString())
+                    var castGrayscale by rememberSaveable {
+                        mutableStateOf(SettingsStore.isCastGrayscale(context))
                     }
-                    var castKeyInterval by rememberSaveable {
-                        mutableStateOf(SettingsStore.getCastKeyInterval(context).toString())
+                    var castRoiEnabled by rememberSaveable {
+                        mutableStateOf(SettingsStore.isCastRoiEnabled(context))
                     }
-                    var castAlwaysKey by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastAlwaysKey(context))
+                    var castRoiBlockW by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastRoiBlockWidth(context))
                     }
-                    var castSlowMode by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastSlowMode(context))
+                    var castRoiBlockH by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastRoiBlockHeight(context))
                     }
-                    var castAggressive by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastAggressiveCompression(context))
+                    var castPosterizeStep by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastPosterizeStep(context))
                     }
-                    var castScreenCapture by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastScreenCapture(context))
+                    var castContrastPercent by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastContrastPercent(context))
                     }
-                    var castScreenCapturePrompted by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastScreenCapturePrompted(context))
+                    var castSaturationPercent by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastSaturationPercent(context))
+                    }
+                    var castSharpenPercent by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastSharpenPercent(context))
                     }
                     var screenCaptureToken by remember { mutableStateOf<ScreenCaptureToken?>(null) }
                     var screenCaptureRequested by remember { mutableStateOf(false) }
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
-                    var castStats by remember { mutableStateOf<ScreencastStats?>(null) }
-                    var castDiscoveryStatus by rememberSaveable { mutableStateOf("") }
-                    var castDiscoveryBusy by remember { mutableStateOf(false) }
-                    var speedTestRunning by remember { mutableStateOf(false) }
-                    var speedTestReport by remember { mutableStateOf<SpeedTestReport?>(null) }
-                    var speedTestStatus by rememberSaveable { mutableStateOf("") }
-                    var captureTestRunning by remember { mutableStateOf(false) }
-                    var captureTestReport by remember { mutableStateOf<CaptureTestReport?>(null) }
-                    var captureTestStatus by rememberSaveable { mutableStateOf("") }
-                    var videoTestRunning by remember { mutableStateOf(false) }
-                    var videoTestStatus by rememberSaveable { mutableStateOf("") }
-                    var videoTestUri by remember { mutableStateOf<Uri?>(null) }
+                    val sessionRunning by ScreencastSession.running.collectAsState()
+                    val sessionStats by ScreencastSession.stats.collectAsState()
+                    val pairingState by DevicePairingCoordinator.state.collectAsState()
+                    var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                     }
@@ -199,16 +189,28 @@ class MainActivity : ComponentActivity() {
                         val data = result.data
                         if (result.resultCode == Activity.RESULT_OK && data != null) {
                             screenCaptureToken = ScreenCaptureToken(result.resultCode, data)
-                            castScreenCapture = true
-                            SettingsStore.setCastScreenCapture(context, true)
-                            castScreenCapturePrompted = true
-                            SettingsStore.setCastScreenCapturePrompted(context, true)
+                            if (castEnabled) {
+                                val config = buildScreencastConfig(
+                                    castTargetIp,
+                                    castTargetPort,
+                                    castJpegQuality,
+                                    castGrayscale,
+                                    castRoiEnabled,
+                                    castRoiBlockW,
+                                    castRoiBlockH,
+                                    castPosterizeStep,
+                                    castContrastPercent,
+                                    castSaturationPercent,
+                                    castSharpenPercent
+                                )
+                                if (config != null) {
+                                    ScreenCaptureService.start(context, screenCaptureToken!!, config)
+                                }
+                            }
                         } else {
                             screenCaptureToken = null
-                            castScreenCapture = false
-                            SettingsStore.setCastScreenCapture(context, false)
-                            castScreenCapturePrompted = true
-                            SettingsStore.setCastScreenCapturePrompted(context, true)
+                            castEnabled = false
+                            ScreenCaptureService.stop(context)
                             Toast.makeText(
                                 context,
                                 R.string.cast_screen_capture_permission_denied,
@@ -221,10 +223,6 @@ class MainActivity : ComponentActivity() {
                     ) { granted ->
                         if (granted && pendingScreenCaptureEnable) {
                             pendingScreenCaptureEnable = false
-                            castScreenCapture = true
-                            SettingsStore.setCastScreenCapture(context, true)
-                            castScreenCapturePrompted = true
-                            SettingsStore.setCastScreenCapturePrompted(context, true)
                             if (screenCaptureToken == null && !screenCaptureRequested) {
                                 screenCaptureRequested = true
                                 screenCaptureLauncher.launch(
@@ -233,8 +231,8 @@ class MainActivity : ComponentActivity() {
                             }
                         } else if (!granted) {
                             pendingScreenCaptureEnable = false
-                            castScreenCapture = false
-                            SettingsStore.setCastScreenCapture(context, false)
+                            castEnabled = false
+                            ScreenCaptureService.stop(context)
                             Toast.makeText(
                                 context,
                                 R.string.cast_screen_capture_permission_denied,
@@ -259,28 +257,97 @@ class MainActivity : ComponentActivity() {
                             granted
                         }
                     }
-                    val videoPickerLauncher = rememberLauncherForActivityResult(
-                        ActivityResultContracts.OpenDocument()
-                    ) { uri ->
-                        if (uri == null) {
-                            return@rememberLauncherForActivityResult
+                    fun missingPairingPermissions(): List<String> {
+                        val permissions = mutableListOf<String>()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.NEARBY_WIFI_DEVICES
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissions += Manifest.permission.NEARBY_WIFI_DEVICES
                         }
-                        try {
-                            context.contentResolver.takePersistableUriPermission(
-                                uri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            )
-                        } catch (_: Exception) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.BLUETOOTH_CONNECT
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissions += Manifest.permission.BLUETOOTH_CONNECT
                         }
-                        videoTestUri = uri
-                        videoTestStatus = context.getString(R.string.cast_video_test_ready)
-                        if (videoTestRunning) {
-                            screencastSender.stop()
-                            videoTestRunning = false
+                        return permissions
+                    }
+                    val pairingPermissionLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestMultiplePermissions()
+                    ) { result ->
+                        val payload = pendingPairingPayload
+                        pendingPairingPayload = null
+                        val denied = result.any { !it.value }
+                        if (!denied && payload != null) {
+                            DevicePairingCoordinator.start(context, payload)
+                        } else if (denied) {
+                            Toast.makeText(
+                                context,
+                                R.string.pairing_device_permissions_denied,
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
-                    val coroutineScope = rememberCoroutineScope()
-
+                    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+                        val raw = result.contents
+                        if (raw.isNullOrBlank()) {
+                            return@rememberLauncherForActivityResult
+                        }
+                        val payload = parsePairingQrPayload(raw)
+                        if (payload == null) {
+                            Toast.makeText(
+                                context,
+                                R.string.pairing_invalid_qr,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@rememberLauncherForActivityResult
+                        }
+                        val missingPermissions = missingPairingPermissions()
+                        if (missingPermissions.isNotEmpty()) {
+                            pendingPairingPayload = payload
+                            pairingPermissionLauncher.launch(missingPermissions.toTypedArray())
+                        } else {
+                            pendingPairingPayload = null
+                            DevicePairingCoordinator.start(context, payload)
+                        }
+                    }
+                    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.RequestPermission()
+                    ) { granted ->
+                        if (granted) {
+                            scanLauncher.launch(
+                                buildPairingScanOptions(
+                                    context.getString(R.string.pairing_scan_prompt)
+                                )
+                            )
+                        } else {
+                            Toast.makeText(
+                                context,
+                                R.string.pairing_camera_permission_denied,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    val launchPairingScanner = {
+                        val hasCameraPermission = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasCameraPermission) {
+                            scanLauncher.launch(
+                                buildPairingScanOptions(
+                                    context.getString(R.string.pairing_scan_prompt)
+                                )
+                            )
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    }
                     var mapInitialized by remember { mutableStateOf(false) }
                     var locationListenerSet by remember { mutableStateOf(false) }
                     var lastLocation by remember { mutableStateOf<Location?>(null) }
@@ -294,89 +361,93 @@ class MainActivity : ComponentActivity() {
 
                     val activity = this@MainActivity
 
-                    val castStatsText = castStats?.let { stats ->
-                        val frameTypeText = if (stats.keyFrame) {
-                            stringResource(R.string.cast_frame_key)
-                        } else {
-                            stringResource(R.string.cast_frame_delta)
-                        }
-                        stringResource(
-                            R.string.cast_stats_format,
-                            stats.fps,
-                            stats.kbps,
-                            stats.lastFrameBytes,
-                            stats.lastTiles,
-                            frameTypeText
+                    val castStatusText = if (sessionRunning) {
+                        stringResource(R.string.cast_status_running)
+                    } else {
+                        stringResource(R.string.cast_status_stopped)
+                    }
+                    val castStatsText = if (sessionRunning) {
+                        val lastKb = sessionStats.lastFrameBytes / 1024
+                        val err = sessionStats.lastError?.let { " err=$it" } ?: ""
+                        val sendFails = if (sessionStats.sendFails > 0) " drop=${sessionStats.sendFails}" else ""
+                        "发送: %.1f fps, %.0f kbps, last=%d KB enc=%.1fms send=%.1fms total=%.1fms%s%s".format(
+                            sessionStats.fps,
+                            sessionStats.kbps,
+                            lastKb,
+                            sessionStats.avgEncodeMs,
+                            sessionStats.avgSendMs,
+                            sessionStats.avgTotalMs,
+                            sendFails,
+                            err
                         )
-                    } ?: stringResource(R.string.cast_stats_idle)
-                    val speedTestResultText = speedTestReport?.let { report ->
-                        stringResource(
-                            R.string.cast_speed_test_result,
-                            report.upKbps,
-                            report.upBytes,
-                            report.downKbps,
-                            report.downBytes
-                        )
-                    } ?: stringResource(R.string.cast_speed_test_idle)
-                    val captureTestResultText = captureTestReport?.let { report ->
-                        val elapsed = max(1L, report.elapsedMs)
-                        val fps = report.frames * 1000f / elapsed
-                        stringResource(
-                            R.string.cast_capture_test_result,
-                            fps,
-                            report.frames,
-                            elapsed
-                        )
-                    } ?: stringResource(R.string.cast_capture_test_idle)
-                    val videoTestSelectionText = videoTestUri?.let { uri ->
-                        getUriDisplayName(context, uri)
-                    } ?: stringResource(R.string.cast_video_test_none)
+                    } else {
+                        ""
+                    }
 
-                    DisposableEffect(Unit) {
-                        screencastSender.setStatsListener { stats ->
-                            activity.runOnUiThread {
-                                castStats = stats
-                            }
-                        }
-                        onDispose {
-                            screencastSender.setStatsListener(null)
+                    LaunchedEffect(sessionRunning) {
+                        if (!sessionRunning && castEnabled) {
+                            castEnabled = false
                         }
                     }
 
-                    LaunchedEffect(lastLocation) {
-                        screencastSender.updateFocusLocation(
-                            lastLocation?.latitude,
-                            lastLocation?.longitude
-                        )
+                    LaunchedEffect(pairingState.discoveryGeneration) {
+                        if (pairingState.discoveryGeneration <= 0L) {
+                            return@LaunchedEffect
+                        }
+                        val discoveredIp = pairingState.discoveredIp ?: return@LaunchedEffect
+                        val discoveredPort = pairingState.discoveredPort
+                        castTargetIp = discoveredIp
+                        castTargetPort = discoveredPort.toString()
+                        SettingsStore.setCastTargetIp(context, discoveredIp)
+                        SettingsStore.setCastTargetPort(context, discoveredPort)
+                        if (streamModeSelected) {
+                            DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
+                            castEnabled = true
+                        }
+                        Toast.makeText(
+                            context,
+                            getString(R.string.pairing_device_connected, discoveredIp),
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
 
                     LaunchedEffect(
                         castEnabled,
                         castTargetIp,
                         castTargetPort,
-                        castTargetWidth,
-                        castTargetHeight,
-                        castKeyInterval,
-                        castAlwaysKey,
-                        castSlowMode,
-                        castAggressive,
-                        castScreenCapture,
+                        castJpegQuality,
+                        castGrayscale,
+                        castRoiEnabled,
+                        castRoiBlockW,
+                        castRoiBlockH,
+                        castPosterizeStep,
+                        castContrastPercent,
+                        castSaturationPercent,
+                        castSharpenPercent,
                         screenCaptureToken,
-                        videoTestRunning,
-                        mapView
+                        sessionRunning
                     ) {
-                        if (videoTestRunning) {
-                            return@LaunchedEffect
-                        }
                         if (!castEnabled) {
-                            screencastSender.stop()
+                            ScreenCaptureService.stop(context)
                             return@LaunchedEffect
                         }
-                        val port = parsePort(castTargetPort)
-                        val width = parseIntRange(castTargetWidth, 160, 800)
-                        val height = parseIntRange(castTargetHeight, 120, 800)
-                        val keyInterval = parseIntRange(castKeyInterval, 1, 120)
-                        if (!isValidIpv4(castTargetIp) || port == null || width == null || height == null || keyInterval == null) {
+                        if (!ensureNotificationPermission()) {
+                            return@LaunchedEffect
+                        }
+                        val config = buildScreencastConfig(
+                            castTargetIp,
+                            castTargetPort,
+                            castJpegQuality,
+                            castGrayscale,
+                            castRoiEnabled,
+                            castRoiBlockW,
+                            castRoiBlockH,
+                            castPosterizeStep,
+                            castContrastPercent,
+                            castSaturationPercent,
+                            castSharpenPercent
+                        )
+                        if (config == null) {
                             Toast.makeText(
                                 context,
                                 R.string.cast_config_invalid,
@@ -384,97 +455,23 @@ class MainActivity : ComponentActivity() {
                             ).show()
                             castEnabled = false
                             SettingsStore.setCastEnabled(context, false)
-                            screencastSender.stop()
+                            ScreenCaptureService.stop(context)
                             return@LaunchedEffect
                         }
-                        val slowMode = castSlowMode
-                        if (castScreenCapture && !ensureNotificationPermission()) {
-                            castScreenCapture = false
-                            SettingsStore.setCastScreenCapture(context, false)
-                            screencastSender.stop()
+                        if (sessionRunning) {
+                            ScreenCaptureService.updateConfig(context, config)
                             return@LaunchedEffect
                         }
-                        val aggressive = castAggressive && !slowMode
-                        if (castScreenCapture && screenCaptureToken == null && !screenCaptureRequested) {
-                            screenCaptureRequested = true
-                            screenCaptureLauncher.launch(projectionManager.createScreenCaptureIntent())
-                        }
-                        val forceFullFrame = true
-                        val effectiveKeyInterval = if (slowMode) keyInterval else max(keyInterval, 30)
-                        val paletteSize = if (aggressive) 16 else 32
-                        val paletteSampleStep = if (aggressive) 6 else 4
-                        val packetPaceMs = if (slowMode) 40L else 0L
-                        val packetBurstSize = if (slowMode) 1 else 4
-                        val config = ScreencastConfig(
-                            targetIp = castTargetIp,
-                            targetPort = port,
-                            width = width,
-                            height = height,
-                            fps = if (slowMode) 1 else 15,
-                            tileSize = if (forceFullFrame) 16 else if (slowMode || aggressive) 16 else 8,
-                            keyFrameIntervalFrames = effectiveKeyInterval,
-                            alwaysKeyFrame = forceFullFrame || castAlwaysKey || slowMode,
-                            forceRle = aggressive || slowMode,
-                            deltaDiffDivisor = if (slowMode) 32 else if (aggressive) 8 else 32,
-                            fullFrameMode = true,
-                            fullFrameCodec = ScreencastProtocol.FRAME_CODEC_QOI_PAL,
-                            paletteSize = paletteSize,
-                            paletteSampleStep = paletteSampleStep,
-                            ditherEnabled = false,
-                            frameCacheSize = 20,
-                            frameIntervalMsOverride = if (slowMode) 10_000L else null,
-                            maxPayloadBytes = if (slowMode) 272 else 1200,
-                            packetPaceMs = packetPaceMs,
-                            packetBurstSize = packetBurstSize,
-                            packetBurstDelayMs = if (slowMode) 0L else 0L
-                        )
-                        val captureSource = if (castScreenCapture && ensureNotificationPermission()) {
-                            val token = screenCaptureToken
-                            if (token == null) {
-                                null
-                            } else {
-                                val projection = projectionManager.getMediaProjection(
-                                    token.resultCode,
-                                    token.data
+                        if (screenCaptureToken == null) {
+                            if (!screenCaptureRequested) {
+                                screenCaptureRequested = true
+                                screenCaptureLauncher.launch(
+                                    projectionManager.createScreenCaptureIntent()
                                 )
-                                if (projection == null) {
-                                    castScreenCapture = false
-                                    SettingsStore.setCastScreenCapture(context, false)
-                                    Toast.makeText(
-                                        context,
-                                        R.string.cast_screen_capture_permission_denied,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    null
-                                } else {
-                                    val rectProvider = {
-                                        val location = IntArray(2)
-                                        mapView.getLocationOnScreen(location)
-                                        if (mapView.width <= 0 || mapView.height <= 0) {
-                                            null
-                                        } else {
-                                            Rect(
-                                                location[0],
-                                                location[1],
-                                                location[0] + mapView.width,
-                                                location[1] + mapView.height
-                                            )
-                                        }
-                                    }
-                                    ScreenCaptureSource(context, projection, rectProvider)
-                                }
                             }
-                        } else {
-                            null
+                            return@LaunchedEffect
                         }
-                        runCatching { screencastSender.start(mapView.map, config, captureSource) }
-                            .onFailure {
-                                Toast.makeText(
-                                    context,
-                                    R.string.cast_screen_capture_permission_denied,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                        ScreenCaptureService.start(context, screenCaptureToken!!, config)
                     }
 
                     LaunchedEffect(searchKeyword) {
@@ -542,12 +539,6 @@ class MainActivity : ComponentActivity() {
                                     if (!locationListenerSet) {
                                         map.setOnMyLocationChangeListener { location ->
                                             lastLocation = location
-                                            if (location != null) {
-                                                screencastSender.updateFocusLocation(
-                                                    location.latitude,
-                                                    location.longitude
-                                                )
-                                            }
                                         }
                                         locationListenerSet = true
                                     }
@@ -624,266 +615,80 @@ class MainActivity : ComponentActivity() {
                                         showGpsInfo = enabled
                                         SettingsStore.setShowGpsInfo(context, enabled)
                                     },
-                                    castEnabled = castEnabled,
-                                    onCastEnabledChange = { enabled ->
-                                        castEnabled = enabled
-                                        SettingsStore.setCastEnabled(context, enabled)
-                                    },
-                                    castTargetIp = castTargetIp,
-                                    onCastTargetIpChange = { value ->
-                                        castTargetIp = value.trim()
-                                        SettingsStore.setCastTargetIp(context, castTargetIp)
-                                    },
-                                    castTargetPort = castTargetPort,
-                                    onCastTargetPortChange = { value ->
-                                        val filtered = value.filter { it.isDigit() }
-                                        castTargetPort = filtered
-                                        val port = parsePort(filtered)
-                                        if (port != null) {
-                                            SettingsStore.setCastTargetPort(context, port)
-                                        }
-                                    },
-                                    castTargetWidth = castTargetWidth,
-                                    onCastTargetWidthChange = { value ->
-                                        val filtered = value.filter { it.isDigit() }
-                                        castTargetWidth = filtered
-                                        val width = parseIntRange(filtered, 160, 800)
-                                        if (width != null) {
-                                            SettingsStore.setCastWidth(context, width)
-                                        }
-                                    },
-                                    castTargetHeight = castTargetHeight,
-                                    onCastTargetHeightChange = { value ->
-                                        val filtered = value.filter { it.isDigit() }
-                                        castTargetHeight = filtered
-                                        val height = parseIntRange(filtered, 120, 800)
-                                        if (height != null) {
-                                            SettingsStore.setCastHeight(context, height)
-                                        }
-                                    },
-                                    castKeyInterval = castKeyInterval,
-                                    onCastKeyIntervalChange = { value ->
-                                        val filtered = value.filter { it.isDigit() }
-                                        castKeyInterval = filtered
-                                        val interval = parseIntRange(filtered, 1, 120)
-                                        if (interval != null) {
-                                            SettingsStore.setCastKeyInterval(context, interval)
-                                        }
-                                    },
-                                    castAlwaysKey = castAlwaysKey,
-                                    onCastAlwaysKeyChange = { enabled ->
-                                        castAlwaysKey = enabled
-                                        SettingsStore.setCastAlwaysKey(context, enabled)
-                                    },
-                                    castSlowMode = castSlowMode,
-                                    onCastSlowModeChange = { enabled ->
-                                        castSlowMode = enabled
-                                        SettingsStore.setCastSlowMode(context, enabled)
-                                    },
-                                    castAggressive = castAggressive,
-                                    onCastAggressiveChange = { enabled ->
-                                        castAggressive = enabled
-                                        SettingsStore.setCastAggressiveCompression(context, enabled)
-                                    },
-                                    castScreenCapture = castScreenCapture,
-                                    onCastScreenCaptureChange = { enabled ->
-                                        if (!enabled || ensureNotificationPermission()) {
-                                            castScreenCapture = enabled
-                                            SettingsStore.setCastScreenCapture(context, enabled)
-                                            castScreenCapturePrompted = true
-                                            SettingsStore.setCastScreenCapturePrompted(context, true)
-                                            if (enabled) {
-                                                if (screenCaptureToken == null && !screenCaptureRequested) {
-                                                    screenCaptureRequested = true
-                                                    screenCaptureLauncher.launch(
-                                                        projectionManager.createScreenCaptureIntent()
-                                                    )
-                                                }
-                                            } else {
-                                                screenCaptureToken = null
-                                                screenCaptureRequested = false
-                                            }
-                                        }
-                                    },
-                                    castStatus = if (castEnabled) {
-                                        stringResource(R.string.cast_status_running)
-                                    } else {
-                                        stringResource(R.string.cast_status_stopped)
-                                    },
-                                    castStats = castStatsText,
-                                    speedTestRunning = speedTestRunning,
-                                    speedTestStatus = speedTestStatus,
-                                    speedTestResult = speedTestResultText,
-                                    captureTestRunning = captureTestRunning,
-                                    captureTestStatus = captureTestStatus,
-                                    captureTestResult = captureTestResultText,
-                                    videoTestRunning = videoTestRunning,
-                                    videoTestStatus = videoTestStatus,
-                                    videoTestSelection = videoTestSelectionText,
-                                    castDiscoveryStatus = castDiscoveryStatus,
-                                    castDiscoveryBusy = castDiscoveryBusy,
-                                    onForceKeyFrame = {
-                                        screencastSender.requestKeyFrame()
-                                    },
-                                    onSpeedTest = onSpeedTest@{
-                                        if (speedTestRunning) return@onSpeedTest
-                                        if (castEnabled) {
-                                            speedTestStatus = context.getString(R.string.cast_speed_test_need_stop)
-                                            return@onSpeedTest
-                                        }
-                                        if (!isValidIpv4(castTargetIp)) {
-                                            speedTestStatus = context.getString(R.string.cast_speed_test_invalid)
-                                            return@onSpeedTest
-                                        }
-                                        speedTestRunning = true
-                                        speedTestReport = null
-                                        speedTestStatus = context.getString(R.string.cast_speed_test_running)
-                                        coroutineScope.launch {
-                                            try {
-                                                val report = speedTestClient.run(
-                                                    targetIp = castTargetIp,
-                                                    controlPort = ScreencastProtocol.CONTROL_PORT,
-                                                    durationMs = 4000,
-                                                    payloadSize = 1400
-                                                )
-                                                speedTestReport = report
-                                                speedTestStatus = context.getString(R.string.cast_speed_test_done)
-                                            } catch (_: Exception) {
-                                                speedTestStatus = context.getString(R.string.cast_speed_test_failed)
-                                            } finally {
-                                                speedTestRunning = false
-                                            }
-                                        }
-                                    },
-                                    onCaptureTest = onCaptureTest@{
-                                        if (captureTestRunning) return@onCaptureTest
-                                        if (castEnabled) {
-                                            captureTestStatus = context.getString(R.string.cast_capture_test_need_stop)
-                                            return@onCaptureTest
-                                        }
-                                        captureTestRunning = true
-                                        captureTestReport = null
-                                        captureTestStatus = context.getString(R.string.cast_capture_test_running)
-                                        coroutineScope.launch {
-                                            try {
-                                                val report = runMapCaptureTest(mapView.map, 2000L)
-                                                captureTestReport = report
-                                                captureTestStatus = context.getString(R.string.cast_capture_test_done)
-                                            } catch (_: Exception) {
-                                                captureTestStatus = context.getString(R.string.cast_capture_test_failed)
-                                            } finally {
-                                                captureTestRunning = false
-                                            }
-                                        }
-                                    },
-                                    onPickVideo = {
-                                        videoPickerLauncher.launch(arrayOf("video/*"))
-                                    },
-                                    onToggleVideoTest = onVideoTest@{
-                                        if (castEnabled) {
-                                            videoTestStatus = context.getString(R.string.cast_video_test_need_stop)
-                                            return@onVideoTest
-                                        }
-                                        val uri = videoTestUri
-                                        if (!videoTestRunning) {
-                                            if (uri == null) {
-                                                videoTestStatus = context.getString(R.string.cast_video_test_select_first)
-                                                return@onVideoTest
-                                            }
-                                            val port = parsePort(castTargetPort)
-                                            val width = parseIntRange(castTargetWidth, 160, 800)
-                                            val height = parseIntRange(castTargetHeight, 120, 800)
-                                            if (!isValidIpv4(castTargetIp) || port == null || width == null || height == null) {
-                                                videoTestStatus = context.getString(R.string.cast_config_invalid)
-                                                return@onVideoTest
-                                            }
-                                            val slowMode = castSlowMode
-                                            val aggressive = castAggressive && !slowMode
-                                            val paletteSize = if (aggressive) 16 else 32
-                                            val paletteSampleStep = if (aggressive) 6 else 4
-                                            val config = ScreencastConfig(
-                                                targetIp = castTargetIp,
-                                                targetPort = port,
-                                                width = width,
-                                                height = height,
-                                                fps = 10,
-                                                tileSize = 16,
-                                                keyFrameIntervalFrames = 30,
-                                                alwaysKeyFrame = true,
-                                                forceRle = aggressive,
-                                                deltaDiffDivisor = 32,
-                                                fullFrameMode = true,
-                                                fullFrameCodec = ScreencastProtocol.FRAME_CODEC_QOI_PAL,
-                                                paletteSize = paletteSize,
-                                                paletteSampleStep = paletteSampleStep,
-                                                ditherEnabled = false,
-                                                frameCacheSize = 20,
-                                                maxPayloadBytes = 1200,
-                                                packetPaceMs = 0L,
-                                                packetBurstSize = 4,
-                                                packetBurstDelayMs = 0L
-                                            )
-                                            val captureSource = VideoCaptureSource(
-                                                context = context,
-                                                uri = uri,
-                                                targetWidth = width,
-                                                targetHeight = height,
-                                                fps = 10,
-                                                loop = true
-                                            )
-                                            videoTestStatus = context.getString(R.string.cast_video_test_running)
-                                            videoTestRunning = true
-                                            runCatching {
-                                                screencastSender.start(mapView.map, config, captureSource)
-                                            }.onFailure {
-                                                videoTestRunning = false
-                                                videoTestStatus = context.getString(R.string.cast_video_test_failed)
-                                            }
+                                    pairingState = pairingState,
+                                    onStartPairingClick = launchPairingScanner,
+                                    streamModeSelected = streamModeSelected,
+                                    onSelectStreamMode = {
+                                        if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.cast_mode_requires_device,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         } else {
-                                            screencastSender.stop()
-                                            videoTestRunning = false
-                                            videoTestStatus = context.getString(R.string.cast_video_test_stopped)
+                                            streamModeSelected = true
+                                            SettingsStore.setCastEnabled(context, true)
+                                            castEnabled = true
                                         }
                                     },
-                                    onDiscoverDevice = {
-                                        if (!castDiscoveryBusy) {
-                                            castDiscoveryBusy = true
-                                            castDiscoveryStatus = context.getString(R.string.cast_discovery_searching)
-                                            coroutineScope.launch {
-                                                try {
-                                                    val results = Esp32Discovery(context).discover()
-                                                    if (results.isNotEmpty()) {
-                                                        val device = results.first()
-                                                        castTargetIp = device.ip
-                                                        castTargetPort = device.port.toString()
-                                                        SettingsStore.setCastTargetIp(context, device.ip)
-                                                        SettingsStore.setCastTargetPort(context, device.port)
-                                                        val width = device.width
-                                                        val height = device.height
-                                                        if (width != null && height != null) {
-                                                            castTargetWidth = width.toString()
-                                                            castTargetHeight = height.toString()
-                                                            SettingsStore.setCastWidth(context, width)
-                                                            SettingsStore.setCastHeight(context, height)
-                                                        }
-                                                        castDiscoveryStatus = context.getString(
-                                                            R.string.cast_discovery_found,
-                                                            device.ip,
-                                                            device.port
-                                                        )
-                                                    } else {
-                                                        castDiscoveryStatus =
-                                                            context.getString(R.string.cast_discovery_not_found)
-                                                    }
-                                                } catch (_: Exception) {
-                                                    castDiscoveryStatus =
-                                                        context.getString(R.string.cast_discovery_error)
-                                                } finally {
-                                                    castDiscoveryBusy = false
-                                                }
-                                            }
+                                    onSelectDashboardMode = {
+                                        streamModeSelected = false
+                                        SettingsStore.setCastEnabled(context, false)
+                                        castEnabled = false
+                                        ScreenCaptureService.stop(context)
+                                        if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.cast_mode_requires_device,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
-                                    }
+                                    },
+                                    castJpegQuality = castJpegQuality,
+                                    onCastJpegQualityChange = { quality ->
+                                        castJpegQuality = quality
+                                        SettingsStore.setCastJpegQuality(context, quality)
+                                    },
+                                    castGrayscale = castGrayscale,
+                                    onCastGrayscaleChange = { enabled ->
+                                        castGrayscale = enabled
+                                        SettingsStore.setCastGrayscale(context, enabled)
+                                    },
+                                    castRoiEnabled = castRoiEnabled,
+                                    onCastRoiEnabledChange = { enabled ->
+                                        castRoiEnabled = enabled
+                                        SettingsStore.setCastRoiEnabled(context, enabled)
+                                    },
+                                    castRoiBlockW = castRoiBlockW,
+                                    castRoiBlockH = castRoiBlockH,
+                                    onCastRoiBlockChange = { w, h ->
+                                        castRoiBlockW = w
+                                        castRoiBlockH = h
+                                        SettingsStore.setCastRoiBlockWidth(context, w)
+                                        SettingsStore.setCastRoiBlockHeight(context, h)
+                                    },
+                                    castPosterizeStep = castPosterizeStep,
+                                    onCastPosterizeStepChange = { value ->
+                                        castPosterizeStep = value
+                                        SettingsStore.setCastPosterizeStep(context, value)
+                                    },
+                                    castContrastPercent = castContrastPercent,
+                                    onCastContrastPercentChange = { value ->
+                                        castContrastPercent = value
+                                        SettingsStore.setCastContrastPercent(context, value)
+                                    },
+                                    castSaturationPercent = castSaturationPercent,
+                                    onCastSaturationPercentChange = { value ->
+                                        castSaturationPercent = value
+                                        SettingsStore.setCastSaturationPercent(context, value)
+                                    },
+                                    castSharpenPercent = castSharpenPercent,
+                                    onCastSharpenPercentChange = { value ->
+                                        castSharpenPercent = value
+                                        SettingsStore.setCastSharpenPercent(context, value)
+                                    },
+                                    castStatus = castStatusText,
+                                    castStats = castStatsText
                                 )
                             }
                         }
@@ -895,7 +700,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        screencastSender.stop()
     }
 
     private fun ensureLocationPermission() {
@@ -917,11 +721,6 @@ class MainActivity : ComponentActivity() {
         return if (port in 1..65535) port else null
     }
 
-    private fun parseIntRange(input: String, min: Int, max: Int): Int? {
-        val value = input.toIntOrNull() ?: return null
-        return if (value in min..max) value else null
-    }
-
     private fun isValidIpv4(input: String): Boolean {
         val parts = input.trim().split(".")
         if (parts.size != 4) return false
@@ -930,6 +729,41 @@ class MainActivity : ComponentActivity() {
             if (value !in 0..255) return false
         }
         return true
+    }
+
+    private fun buildScreencastConfig(
+        ip: String,
+        portText: String,
+        quality: Int,
+        grayscale: Boolean,
+        roiEnabled: Boolean,
+        roiBlockW: Int,
+        roiBlockH: Int,
+        posterizeStep: Int,
+        contrastPercent: Int,
+        saturationPercent: Int,
+        sharpenPercent: Int
+    ): ScreencastConfig? {
+        val port = parsePort(portText) ?: return null
+        if (!isValidIpv4(ip)) return null
+        val steppedQuality = quality.coerceIn(0, 100)
+        return ScreencastConfig(
+            targetIp = ip,
+            targetPort = port,
+            width = ScreencastProtocol.TARGET_WIDTH,
+            height = ScreencastProtocol.TARGET_HEIGHT,
+            fps = 30,
+            jpegQuality = steppedQuality,
+            transport = TransportMode.KCP,
+            grayscaleMode = grayscale,
+            roiEnabled = roiEnabled,
+            roiBlockWidth = roiBlockW,
+            roiBlockHeight = roiBlockH,
+            preprocessPosterizeStep = posterizeStep.coerceIn(1, 32),
+            preprocessContrastPercent = contrastPercent.coerceIn(100, 220),
+            preprocessSaturationPercent = saturationPercent.coerceIn(100, 180),
+            preprocessSharpenPercent = sharpenPercent.coerceIn(0, 100)
+        )
     }
 
     private fun performPoiSearch(
@@ -1125,46 +959,69 @@ private fun NavigationOverlay(
 private fun SettingsScreen(
     showGpsInfo: Boolean,
     onShowGpsInfoChange: (Boolean) -> Unit,
-    castEnabled: Boolean,
-    onCastEnabledChange: (Boolean) -> Unit,
-    castTargetIp: String,
-    onCastTargetIpChange: (String) -> Unit,
-    castTargetPort: String,
-    onCastTargetPortChange: (String) -> Unit,
-    castTargetWidth: String,
-    onCastTargetWidthChange: (String) -> Unit,
-    castTargetHeight: String,
-    onCastTargetHeightChange: (String) -> Unit,
-    castKeyInterval: String,
-    onCastKeyIntervalChange: (String) -> Unit,
-    castAlwaysKey: Boolean,
-    onCastAlwaysKeyChange: (Boolean) -> Unit,
-    castSlowMode: Boolean,
-    onCastSlowModeChange: (Boolean) -> Unit,
-    castAggressive: Boolean,
-    onCastAggressiveChange: (Boolean) -> Unit,
-    castScreenCapture: Boolean,
-    onCastScreenCaptureChange: (Boolean) -> Unit,
+    pairingState: PairingUiState,
+    onStartPairingClick: () -> Unit,
+    streamModeSelected: Boolean,
+    onSelectStreamMode: () -> Unit,
+    onSelectDashboardMode: () -> Unit,
+    castJpegQuality: Int,
+    onCastJpegQualityChange: (Int) -> Unit,
+    castGrayscale: Boolean,
+    onCastGrayscaleChange: (Boolean) -> Unit,
+    castRoiEnabled: Boolean,
+    onCastRoiEnabledChange: (Boolean) -> Unit,
+    castRoiBlockW: Int,
+    castRoiBlockH: Int,
+    onCastRoiBlockChange: (Int, Int) -> Unit,
+    castPosterizeStep: Int,
+    onCastPosterizeStepChange: (Int) -> Unit,
+    castContrastPercent: Int,
+    onCastContrastPercentChange: (Int) -> Unit,
+    castSaturationPercent: Int,
+    onCastSaturationPercentChange: (Int) -> Unit,
+    castSharpenPercent: Int,
+    onCastSharpenPercentChange: (Int) -> Unit,
     castStatus: String,
-    castStats: String,
-    speedTestRunning: Boolean,
-    speedTestStatus: String,
-    speedTestResult: String,
-    captureTestRunning: Boolean,
-    captureTestStatus: String,
-    captureTestResult: String,
-    videoTestRunning: Boolean,
-    videoTestStatus: String,
-    videoTestSelection: String,
-    castDiscoveryStatus: String,
-    castDiscoveryBusy: Boolean,
-    onForceKeyFrame: () -> Unit,
-    onSpeedTest: () -> Unit,
-    onCaptureTest: () -> Unit,
-    onPickVideo: () -> Unit,
-    onToggleVideoTest: () -> Unit,
-    onDiscoverDevice: () -> Unit
+    castStats: String
 ) {
+    var showPreprocessSettings by rememberSaveable { mutableStateOf(false) }
+
+    if (showPreprocessSettings) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(20.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.Top
+        ) {
+            Text(
+                text = stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = stringResource(R.string.settings_back),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { showPreprocessSettings = false }
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            ImageEnhancementSettingsScreen(
+                castPosterizeStep = castPosterizeStep,
+                onCastPosterizeStepChange = onCastPosterizeStepChange,
+                castContrastPercent = castContrastPercent,
+                onCastContrastPercentChange = onCastContrastPercentChange,
+                castSaturationPercent = castSaturationPercent,
+                onCastSaturationPercentChange = onCastSaturationPercentChange,
+                castSharpenPercent = castSharpenPercent,
+                onCastSharpenPercentChange = onCastSharpenPercentChange
+            )
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1194,133 +1051,246 @@ private fun SettingsScreen(
         )
         Spacer(modifier = Modifier.height(24.dp))
         Text(
-            text = stringResource(R.string.cast_title),
+            text = stringResource(R.string.pairing_title),
             style = MaterialTheme.typography.titleMedium
         )
         Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = castTargetIp,
-            onValueChange = onCastTargetIpChange,
-            label = { Text(stringResource(R.string.cast_ip_label)) },
-            placeholder = { Text(stringResource(R.string.cast_ip_hint)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = castTargetPort,
-            onValueChange = onCastTargetPortChange,
-            label = { Text(stringResource(R.string.cast_port_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        androidx.compose.material3.Button(
-            onClick = onDiscoverDevice,
-            enabled = !castDiscoveryBusy,
+        Button(
+            onClick = onStartPairingClick,
             modifier = Modifier.fillMaxWidth()
         ) {
-            val text = if (castDiscoveryBusy) {
-                stringResource(R.string.cast_discovery_searching)
-            } else {
-                stringResource(R.string.cast_discovery_button)
-            }
-            Text(text = text)
+            Text(
+                text = stringResource(
+                    if (pairingState.status == PairingStatus.Idle ||
+                        pairingState.status == PairingStatus.Error
+                    ) {
+                        R.string.pairing_scan_button
+                    } else {
+                        R.string.pairing_rescan_button
+                    }
+                )
+            )
         }
-        if (castDiscoveryStatus.isNotBlank()) {
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.pairing_status_label),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = when (pairingState.status) {
+                PairingStatus.Idle -> stringResource(R.string.pairing_status_idle)
+                PairingStatus.StartingHotspot -> stringResource(R.string.pairing_status_starting_hotspot)
+                PairingStatus.ConnectingBluetooth -> stringResource(R.string.pairing_status_connecting_bluetooth)
+                PairingStatus.ProvisioningDevice -> stringResource(R.string.pairing_status_provisioning_device)
+                PairingStatus.WaitingForDevice -> stringResource(R.string.pairing_status_waiting_for_device)
+                PairingStatus.DeviceReady -> stringResource(
+                    R.string.pairing_status_device_ready,
+                    pairingState.discoveredIp ?: "--"
+                )
+                PairingStatus.Error -> stringResource(
+                    R.string.pairing_status_error,
+                    pairingState.errorDetail ?: stringResource(R.string.pairing_error_unknown)
+                )
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (pairingState.hotspotSsid.isNotBlank()) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = castDiscoveryStatus,
+                text = stringResource(R.string.pairing_hotspot_value, pairingState.hotspotSsid),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        if (pairingState.hotspotPassword.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.pairing_password_value, pairingState.hotspotPassword),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (pairingState.deviceId.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.pairing_device_id_value, pairingState.deviceId),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (pairingState.bleMac.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.pairing_ble_mac_value, pairingState.bleMac),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (pairingState.wifiMac.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.pairing_wifi_mac_value, pairingState.wifiMac),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (pairingState.discoveredIp != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(
+                    R.string.pairing_device_value,
+                    pairingState.discoveredIp,
+                    pairingState.discoveredPort
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = stringResource(R.string.cast_title),
+            style = MaterialTheme.typography.titleMedium
+        )
         Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = castTargetWidth,
-            onValueChange = onCastTargetWidthChange,
-            label = { Text(stringResource(R.string.cast_width_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = castTargetHeight,
-            onValueChange = onCastTargetHeightChange,
-            label = { Text(stringResource(R.string.cast_height_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = castKeyInterval,
-            onValueChange = onCastKeyIntervalChange,
-            label = { Text(stringResource(R.string.cast_key_interval_label)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(text = stringResource(R.string.cast_always_key_label))
-            Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castAlwaysKey, onCheckedChange = onCastAlwaysKeyChange)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = stringResource(R.string.cast_slow_mode_label))
-            Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castSlowMode, onCheckedChange = onCastSlowModeChange)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = stringResource(R.string.cast_aggressive_label))
-            Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castAggressive, onCheckedChange = onCastAggressiveChange)
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = stringResource(R.string.cast_screen_capture_label))
-            Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castScreenCapture, onCheckedChange = onCastScreenCaptureChange)
+            ModeButton(
+                label = stringResource(R.string.cast_mode_stream),
+                selected = streamModeSelected,
+                onClick = onSelectStreamMode,
+                modifier = Modifier.weight(1f)
+            )
+            ModeButton(
+                label = stringResource(R.string.cast_mode_dashboard),
+                selected = !streamModeSelected,
+                onClick = onSelectDashboardMode,
+                modifier = Modifier.weight(1f)
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = stringResource(R.string.cast_screen_capture_desc),
+            text = stringResource(
+                if (streamModeSelected) R.string.cast_mode_stream_desc
+                else R.string.cast_mode_dashboard_desc
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = stringResource(R.string.cast_quality_label, castJpegQuality),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Slider(
+            value = castJpegQuality.toFloat(),
+            onValueChange = { value ->
+                val stepped = value.roundToInt().coerceIn(0, 100)
+                onCastJpegQualityChange(stepped)
+            },
+            valueRange = 0f..100f,
+            steps = 99,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        SettingsMenuEntry(
+            title = stringResource(R.string.cast_preprocess_menu_title),
+            summary = stringResource(
+                R.string.cast_preprocess_menu_summary,
+                castPosterizeStep,
+                castContrastPercent,
+                castSaturationPercent,
+                castSharpenPercent
+            ),
+            onClick = { showPreprocessSettings = true }
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = stringResource(R.string.cast_grayscale_label))
+            Spacer(modifier = Modifier.weight(1f))
+            Switch(checked = castGrayscale, onCheckedChange = onCastGrayscaleChange)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.cast_grayscale_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = stringResource(R.string.cast_roi_label))
+            Spacer(modifier = Modifier.weight(1f))
+            Switch(checked = castRoiEnabled, onCheckedChange = onCastRoiEnabledChange)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.cast_roi_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(8.dp))
-        androidx.compose.material3.Button(
-            onClick = onForceKeyFrame,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = stringResource(R.string.cast_force_key_button))
-        }
-        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.cast_roi_block_label, castRoiBlockW, castRoiBlockH),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(text = stringResource(R.string.cast_enable_label))
+            ModeButton(
+                label = "16x16",
+                selected = castRoiBlockW == 16 && castRoiBlockH == 16,
+                onClick = { onCastRoiBlockChange(16, 16) },
+                modifier = Modifier.weight(1f)
+            )
+            ModeButton(
+                label = "32x16",
+                selected = castRoiBlockW == 32 && castRoiBlockH == 16,
+                onClick = { onCastRoiBlockChange(32, 16) },
+                modifier = Modifier.weight(1f)
+            )
+            ModeButton(
+                label = "48x32",
+                selected = castRoiBlockW == 48 && castRoiBlockH == 32,
+                onClick = { onCastRoiBlockChange(48, 32) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ModeButton(
+                label = "64x32",
+                selected = castRoiBlockW == 64 && castRoiBlockH == 32,
+                onClick = { onCastRoiBlockChange(64, 32) },
+                modifier = Modifier.weight(1f)
+            )
+            ModeButton(
+                label = "64x64",
+                selected = castRoiBlockW == 64 && castRoiBlockH == 64,
+                onClick = { onCastRoiBlockChange(64, 64) },
+                modifier = Modifier.weight(1f)
+            )
+            ModeButton(
+                label = "96x64",
+                selected = castRoiBlockW == 96 && castRoiBlockH == 64,
+                onClick = { onCastRoiBlockChange(96, 64) },
+                modifier = Modifier.weight(1f)
+            )
             Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castEnabled, onCheckedChange = onCastEnabledChange)
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -1328,151 +1298,170 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = castStats,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.cast_speed_test_title),
-            style = MaterialTheme.typography.titleSmall
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        androidx.compose.material3.Button(
-            onClick = onSpeedTest,
-            enabled = !speedTestRunning && !castEnabled,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            val text = if (speedTestRunning) {
-                stringResource(R.string.cast_speed_test_running)
-            } else {
-                stringResource(R.string.cast_speed_test_button)
-            }
-            Text(text = text)
-        }
-        if (speedTestStatus.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+        if (castStats.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = speedTestStatus,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = speedTestResult,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (castEnabled) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.cast_speed_test_need_stop),
+                text = castStats,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.cast_capture_test_title),
-            style = MaterialTheme.typography.titleSmall
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        androidx.compose.material3.Button(
-            onClick = onCaptureTest,
-            enabled = !captureTestRunning && !castEnabled,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            val text = if (captureTestRunning) {
-                stringResource(R.string.cast_capture_test_running)
-            } else {
-                stringResource(R.string.cast_capture_test_button)
-            }
-            Text(text = text)
-        }
-        if (captureTestStatus.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = captureTestStatus,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = captureTestResult,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        if (castEnabled) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.cast_capture_test_need_stop),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(R.string.cast_video_test_title),
-            style = MaterialTheme.typography.titleSmall
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.cast_video_test_selected, videoTestSelection),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            androidx.compose.material3.Button(
-                onClick = onPickVideo,
-                enabled = !videoTestRunning,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(text = stringResource(R.string.cast_video_test_select))
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            androidx.compose.material3.Button(
-                onClick = onToggleVideoTest,
-                enabled = !castEnabled,
-                modifier = Modifier.weight(1f)
-            ) {
-                val text = if (videoTestRunning) {
-                    stringResource(R.string.cast_video_test_stop)
-                } else {
-                    stringResource(R.string.cast_video_test_start)
-                }
-                Text(text = text)
-            }
-        }
-        if (videoTestStatus.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = videoTestStatus,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (castEnabled) {
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.cast_video_test_need_stop),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = stringResource(R.string.cast_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+private fun ImageEnhancementSettingsScreen(
+    castPosterizeStep: Int,
+    onCastPosterizeStepChange: (Int) -> Unit,
+    castContrastPercent: Int,
+    onCastContrastPercentChange: (Int) -> Unit,
+    castSaturationPercent: Int,
+    onCastSaturationPercentChange: (Int) -> Unit,
+    castSharpenPercent: Int,
+    onCastSharpenPercentChange: (Int) -> Unit
+) {
+    Text(
+        text = stringResource(R.string.cast_preprocess_menu_title),
+        style = MaterialTheme.typography.titleMedium
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(
+        text = stringResource(R.string.cast_posterize_label, castPosterizeStep),
+        style = MaterialTheme.typography.bodyMedium
+    )
+    Slider(
+        value = castPosterizeStep.toFloat(),
+        onValueChange = { value ->
+            onCastPosterizeStepChange(value.roundToInt().coerceIn(1, 32))
+        },
+        valueRange = 1f..32f,
+        steps = 30,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        text = stringResource(R.string.cast_posterize_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = stringResource(R.string.cast_contrast_label, castContrastPercent),
+        style = MaterialTheme.typography.bodyMedium
+    )
+    Slider(
+        value = castContrastPercent.toFloat(),
+        onValueChange = { value ->
+            onCastContrastPercentChange(value.roundToInt().coerceIn(100, 220))
+        },
+        valueRange = 100f..220f,
+        steps = 23,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = stringResource(R.string.cast_saturation_label, castSaturationPercent),
+        style = MaterialTheme.typography.bodyMedium
+    )
+    Slider(
+        value = castSaturationPercent.toFloat(),
+        onValueChange = { value ->
+            onCastSaturationPercentChange(value.roundToInt().coerceIn(100, 180))
+        },
+        valueRange = 100f..180f,
+        steps = 15,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Text(
+        text = stringResource(R.string.cast_sharpen_label, castSharpenPercent),
+        style = MaterialTheme.typography.bodyMedium
+    )
+    Slider(
+        value = castSharpenPercent.toFloat(),
+        onValueChange = { value ->
+            onCastSharpenPercentChange(value.roundToInt().coerceIn(0, 100))
+        },
+        valueRange = 0f..100f,
+        steps = 19,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+@Composable
+private fun SettingsMenuEntry(
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedCard(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surface
+                )
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+private fun buildPairingScanOptions(prompt: String): ScanOptions {
+    return ScanOptions().apply {
+        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+        setPrompt(prompt)
+        setBeepEnabled(false)
+        setOrientationLocked(false)
     }
 }
 
@@ -1541,62 +1530,6 @@ private fun formatLocationInfo(location: Location?): String {
     }
 
     return builder.toString()
-}
-
-private fun getUriDisplayName(context: Context, uri: Uri): String {
-    val resolver = context.contentResolver
-    resolver.query(uri, null, null, null, null)?.use { cursor ->
-        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (nameIndex >= 0 && cursor.moveToFirst()) {
-            val name = cursor.getString(nameIndex)
-            if (!name.isNullOrBlank()) {
-                return name
-            }
-        }
-    }
-    return uri.lastPathSegment ?: uri.toString()
-}
-
-private data class CaptureTestReport(
-    val frames: Int,
-    val elapsedMs: Long
-)
-
-private suspend fun runMapCaptureTest(amap: com.amap.api.maps.AMap, durationMs: Long): CaptureTestReport {
-    val start = SystemClock.elapsedRealtime()
-    var frames = 0
-    while (SystemClock.elapsedRealtime() - start < durationMs) {
-        val bitmap = captureMapBitmap(amap)
-        if (bitmap != null) {
-            frames++
-            bitmap.recycle()
-        } else {
-            delay(10)
-        }
-    }
-    val elapsed = max(1L, SystemClock.elapsedRealtime() - start)
-    return CaptureTestReport(frames, elapsed)
-}
-
-private suspend fun captureMapBitmap(amap: com.amap.api.maps.AMap): Bitmap? {
-    return withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { cont ->
-            var done = false
-            amap.getMapScreenShot(object : com.amap.api.maps.AMap.OnMapScreenShotListener {
-                override fun onMapScreenShot(bitmap: Bitmap?) {
-                    if (done) return
-                    done = true
-                    cont.resume(bitmap)
-                }
-
-                override fun onMapScreenShot(bitmap: Bitmap?, status: Int) {
-                    if (done) return
-                    done = true
-                    cont.resume(bitmap)
-                }
-            })
-        }
-    }
 }
 
 private fun PoiItem.toSearchResult(): SearchResultItem? {

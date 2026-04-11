@@ -1,6 +1,8 @@
-﻿package com.gtapp.gtmap
+package com.gtapp.gtmap
 
 import android.content.Context
+import com.gtapp.gtmap.screencast.ScreencastProtocol
+import com.gtapp.gtmap.screencast.TransportMode
 
 object SettingsStore {
     private const val PREFS_NAME = "gtmap_settings"
@@ -8,14 +10,16 @@ object SettingsStore {
     private const val KEY_CAST_ENABLED = "cast_enabled"
     private const val KEY_CAST_TARGET_IP = "cast_target_ip"
     private const val KEY_CAST_TARGET_PORT = "cast_target_port"
-    private const val KEY_CAST_WIDTH = "cast_width"
-    private const val KEY_CAST_HEIGHT = "cast_height"
-    private const val KEY_CAST_KEY_INTERVAL = "cast_key_interval"
-    private const val KEY_CAST_ALWAYS_KEY = "cast_always_key"
-    private const val KEY_CAST_SLOW_MODE = "cast_slow_mode"
-    private const val KEY_CAST_AGGRESSIVE = "cast_aggressive_compression"
-    private const val KEY_CAST_SCREEN_CAPTURE = "cast_screen_capture"
-    private const val KEY_CAST_SCREEN_CAPTURE_PROMPTED = "cast_screen_capture_prompted"
+    private const val KEY_CAST_JPEG_QUALITY = "cast_jpeg_quality"
+    private const val KEY_CAST_TRANSPORT = "cast_transport"
+    private const val KEY_CAST_GRAYSCALE = "cast_grayscale"
+    private const val KEY_CAST_ROI_ENABLED = "cast_roi_enabled"
+    private const val KEY_CAST_ROI_BLOCK_W = "cast_roi_block_w"
+    private const val KEY_CAST_ROI_BLOCK_H = "cast_roi_block_h"
+    private const val KEY_CAST_POSTERIZE_STEP = "cast_posterize_step"
+    private const val KEY_CAST_CONTRAST_PERCENT = "cast_contrast_percent"
+    private const val KEY_CAST_SATURATION_PERCENT = "cast_saturation_percent"
+    private const val KEY_CAST_SHARPEN_PERCENT = "cast_sharpen_percent"
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -31,7 +35,7 @@ object SettingsStore {
 
     fun isCastEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_ENABLED, false)
+            .getBoolean(KEY_CAST_ENABLED, true)
     }
 
     fun setCastEnabled(context: Context, enabled: Boolean) {
@@ -54,8 +58,15 @@ object SettingsStore {
     }
 
     fun getCastTargetPort(context: Context): Int {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_TARGET_PORT, 37020)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_CAST_TARGET_PORT)) {
+            return ScreencastProtocol.KCP_DATA_PORT
+        }
+        return when (val stored = prefs.getInt(KEY_CAST_TARGET_PORT, ScreencastProtocol.KCP_DATA_PORT)) {
+            ScreencastProtocol.TCP_PORT,
+            ScreencastProtocol.UDP_DATA_PORT -> ScreencastProtocol.KCP_DATA_PORT
+            else -> stored
+        }
     }
 
     fun setCastTargetPort(context: Context, port: Int) {
@@ -65,99 +76,128 @@ object SettingsStore {
             .apply()
     }
 
-    fun getCastWidth(context: Context): Int {
+    fun getCastJpegQuality(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_WIDTH, 480)
+            .getInt(KEY_CAST_JPEG_QUALITY, 30)
+            .coerceIn(0, 100)
     }
 
-    fun setCastWidth(context: Context, width: Int) {
+    fun setCastJpegQuality(context: Context, quality: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_WIDTH, width)
+            .putInt(KEY_CAST_JPEG_QUALITY, quality.coerceIn(0, 100))
             .apply()
     }
 
-    fun getCastHeight(context: Context): Int {
+    fun isCastGrayscale(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_HEIGHT, 320)
+            .getBoolean(KEY_CAST_GRAYSCALE, false)
     }
 
-    fun setCastHeight(context: Context, height: Int) {
+    fun setCastGrayscale(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_HEIGHT, height)
+            .putBoolean(KEY_CAST_GRAYSCALE, enabled)
             .apply()
     }
 
-    fun getCastKeyInterval(context: Context): Int {
+    fun isCastRoiEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_KEY_INTERVAL, 3)
+            .getBoolean(KEY_CAST_ROI_ENABLED, false)
     }
 
-    fun setCastKeyInterval(context: Context, interval: Int) {
+    fun setCastRoiEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_KEY_INTERVAL, interval)
+            .putBoolean(KEY_CAST_ROI_ENABLED, enabled)
             .apply()
     }
 
-    fun isCastAlwaysKey(context: Context): Boolean {
+    fun getCastRoiBlockWidth(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_ALWAYS_KEY, false)
+            .getInt(KEY_CAST_ROI_BLOCK_W, 16)
     }
 
-    fun setCastAlwaysKey(context: Context, enabled: Boolean) {
+    fun setCastRoiBlockWidth(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAST_ALWAYS_KEY, enabled)
+            .putInt(KEY_CAST_ROI_BLOCK_W, value)
             .apply()
     }
 
-    fun isCastSlowMode(context: Context): Boolean {
+    fun getCastRoiBlockHeight(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_SLOW_MODE, false)
+            .getInt(KEY_CAST_ROI_BLOCK_H, 16)
     }
 
-    fun setCastSlowMode(context: Context, enabled: Boolean) {
+    fun setCastRoiBlockHeight(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAST_SLOW_MODE, enabled)
+            .putInt(KEY_CAST_ROI_BLOCK_H, value)
             .apply()
     }
 
-    fun isCastAggressiveCompression(context: Context): Boolean {
+    fun getCastPosterizeStep(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_AGGRESSIVE, true)
+            .getInt(KEY_CAST_POSTERIZE_STEP, 12)
+            .coerceIn(1, 32)
     }
 
-    fun setCastAggressiveCompression(context: Context, enabled: Boolean) {
+    fun setCastPosterizeStep(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAST_AGGRESSIVE, enabled)
+            .putInt(KEY_CAST_POSTERIZE_STEP, value.coerceIn(1, 32))
             .apply()
     }
 
-    fun isCastScreenCapture(context: Context): Boolean {
+    fun getCastContrastPercent(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_SCREEN_CAPTURE, true)
+            .getInt(KEY_CAST_CONTRAST_PERCENT, 100)
+            .coerceIn(100, 220)
     }
 
-    fun setCastScreenCapture(context: Context, enabled: Boolean) {
+    fun setCastContrastPercent(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAST_SCREEN_CAPTURE, enabled)
+            .putInt(KEY_CAST_CONTRAST_PERCENT, value.coerceIn(100, 220))
             .apply()
     }
 
-    fun isCastScreenCapturePrompted(context: Context): Boolean {
+    fun getCastSaturationPercent(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_SCREEN_CAPTURE_PROMPTED, false)
+            .getInt(KEY_CAST_SATURATION_PERCENT, 155)
+            .coerceIn(100, 180)
     }
 
-    fun setCastScreenCapturePrompted(context: Context, prompted: Boolean) {
+    fun setCastSaturationPercent(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAST_SCREEN_CAPTURE_PROMPTED, prompted)
+            .putInt(KEY_CAST_SATURATION_PERCENT, value.coerceIn(100, 180))
             .apply()
     }
+
+    fun getCastSharpenPercent(context: Context): Int {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_CAST_SHARPEN_PERCENT, 65)
+            .coerceIn(0, 100)
+    }
+
+    fun setCastSharpenPercent(context: Context, value: Int) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_CAST_SHARPEN_PERCENT, value.coerceIn(0, 100))
+            .apply()
+    }
+
+    fun getCastTransport(context: Context): TransportMode {
+        return TransportMode.KCP
+    }
+
+    fun setCastTransport(context: Context, mode: TransportMode) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CAST_TRANSPORT, TransportMode.KCP.name)
+            .apply()
+    }
+
 }
