@@ -356,7 +356,7 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     }
 
     companion object {
-        private const val START_POINT_FALLBACK_DELAY_MS = 1800L
+        private const val START_POINT_FALLBACK_DELAY_MS = 5000L
         const val EXTRA_START_LAT = "extra_start_lat"
         const val EXTRA_START_LNG = "extra_start_lng"
         const val EXTRA_END_LAT = "extra_end_lat"

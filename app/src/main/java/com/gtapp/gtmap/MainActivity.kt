@@ -359,6 +359,7 @@ class MainActivity : ComponentActivity() {
                     var searchPerformed by remember { mutableStateOf(false) }
                     var selectedDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     var suppressNextSearch by remember { mutableStateOf(false) }
+                    var pendingNavigationDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     val activity = this@MainActivity
 
                     val castStatusText = if (sessionRunning) {
@@ -483,6 +484,7 @@ class MainActivity : ComponentActivity() {
                             searching = false
                             searchPerformed = false
                             selectedDestination = null
+                            pendingNavigationDestination = null
                             return@LaunchedEffect
                         }
                         if (suppressNextSearch) {
@@ -514,6 +516,22 @@ class MainActivity : ComponentActivity() {
                                 searchResults = emptyList()
                                 searchError = error
                             }
+                        )
+                    }
+
+                    LaunchedEffect(lastLocation, pendingNavigationDestination, selectedTab) {
+                        val destination = pendingNavigationDestination ?: return@LaunchedEffect
+                        if (selectedTab != MainTab.Navigation) {
+                            return@LaunchedEffect
+                        }
+                        val currentLocation = lastLocation
+                        if (!isUsableNavigationStartLocation(currentLocation)) {
+                            return@LaunchedEffect
+                        }
+                        pendingNavigationDestination = null
+                        activity.startRideNavigation(
+                            destination = destination,
+                            startLocation = currentLocation!!
                         )
                     }
 
@@ -560,6 +578,7 @@ class MainActivity : ComponentActivity() {
                                     searchKeyword = searchKeyword,
                                     onSearchKeywordChange = {
                                         suppressNextSearch = false
+                                        pendingNavigationDestination = null
                                         searchKeyword = it
                                         selectedDestination = null
                                     },
@@ -571,6 +590,7 @@ class MainActivity : ComponentActivity() {
                                     onSelectResult = { result ->
                                         activity.searchRequestId++
                                         suppressNextSearch = true
+                                        pendingNavigationDestination = null
                                         selectedDestination = result
                                         searchKeyword = result.name
                                         searchResults = emptyList()
@@ -598,17 +618,19 @@ class MainActivity : ComponentActivity() {
                                             return@NavigationOverlay
                                         }
                                         val currentLocation = lastLocation
-                                        if (currentLocation == null) {
+                                        if (!isUsableNavigationStartLocation(currentLocation)) {
+                                            pendingNavigationDestination = destination
                                             Toast.makeText(
                                                 context,
-                                                R.string.error_location_unavailable,
+                                                R.string.location_loading,
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                             return@NavigationOverlay
                                         }
+                                        pendingNavigationDestination = null
                                         activity.startRideNavigation(
                                             destination = destination,
-                                            startLocation = currentLocation
+                                            startLocation = currentLocation!!
                                         )
                                     }
                                 )
@@ -1549,6 +1571,24 @@ private fun formatLocationInfo(location: Location?): String {
     }
 
     return builder.toString()
+}
+
+private fun isUsableNavigationStartLocation(location: Location?): Boolean {
+    location ?: return false
+    if (location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) {
+        return false
+    }
+    if (location.latitude == 0.0 && location.longitude == 0.0) {
+        return false
+    }
+    val ageMs = (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
+    if (ageMs > 15_000L) {
+        return false
+    }
+    if (location.hasAccuracy() && location.accuracy > 80f) {
+        return false
+    }
+    return true
 }
 
 private fun PoiItem.toSearchResult(): SearchResultItem? {
