@@ -358,7 +358,7 @@ class MainActivity : ComponentActivity() {
                     var searching by remember { mutableStateOf(false) }
                     var searchPerformed by remember { mutableStateOf(false) }
                     var selectedDestination by remember { mutableStateOf<SearchResultItem?>(null) }
-
+                    var suppressNextSearch by remember { mutableStateOf(false) }
                     val activity = this@MainActivity
 
                     val castStatusText = if (sessionRunning) {
@@ -485,6 +485,15 @@ class MainActivity : ComponentActivity() {
                             selectedDestination = null
                             return@LaunchedEffect
                         }
+                        if (suppressNextSearch) {
+                            activity.searchRequestId++
+                            suppressNextSearch = false
+                            searchResults = emptyList()
+                            searchError = null
+                            searching = false
+                            searchPerformed = false
+                            return@LaunchedEffect
+                        }
                         delay(300)
                         val requestId = ++activity.searchRequestId
                         searchPerformed = true
@@ -550,6 +559,7 @@ class MainActivity : ComponentActivity() {
                                 NavigationOverlay(
                                     searchKeyword = searchKeyword,
                                     onSearchKeywordChange = {
+                                        suppressNextSearch = false
                                         searchKeyword = it
                                         selectedDestination = null
                                     },
@@ -559,11 +569,14 @@ class MainActivity : ComponentActivity() {
                                     searchPerformed = searchPerformed,
                                     selectedDestination = selectedDestination,
                                     onSelectResult = { result ->
+                                        activity.searchRequestId++
+                                        suppressNextSearch = true
                                         selectedDestination = result
                                         searchKeyword = result.name
                                         searchResults = emptyList()
                                         searchPerformed = false
                                         searchError = null
+                                        searching = false
                                     },
                                     onStartNavigation = {
                                         if (!hasLocationPermission) {
@@ -593,7 +606,10 @@ class MainActivity : ComponentActivity() {
                                             ).show()
                                             return@NavigationOverlay
                                         }
-                                        activity.startRideNavigation(destination, currentLocation)
+                                        activity.startRideNavigation(
+                                            destination = destination,
+                                            startLocation = currentLocation
+                                        )
                                     }
                                 )
                                 if (showGpsInfo) {
@@ -799,7 +815,10 @@ class MainActivity : ComponentActivity() {
         search.searchPOIAsyn()
     }
 
-    private fun startRideNavigation(destination: SearchResultItem, startLocation: Location) {
+    private fun startRideNavigation(
+        destination: SearchResultItem,
+        startLocation: Location
+    ) {
         val intent = Intent(this, RideNaviActivity::class.java).apply {
             putExtra(RideNaviActivity.EXTRA_START_LAT, startLocation.latitude)
             putExtra(RideNaviActivity.EXTRA_START_LNG, startLocation.longitude)
@@ -898,7 +917,7 @@ private fun NavigationOverlay(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(8.dp))
-            androidx.compose.material3.Button(
+            Button(
                 onClick = onStartNavigation,
                 enabled = selectedDestination != null
             ) {

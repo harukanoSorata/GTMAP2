@@ -65,6 +65,7 @@
             android:name=".RideNaviActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:exported="false"
+            android:screenOrientation="portrait"
             android:theme="@style/Theme.GTMAP" />
 
         <activity
@@ -76,12 +77,6 @@
             android:theme="@style/zxing_CaptureTheme"
             android:windowSoftInputMode="stateAlwaysHidden" />
 
-        <activity
-            android:name="com.amap.api.navi.AmapRouteActivity"
-            android:configChanges="keyboardHidden|orientation|screenSize"
-            android:exported="false"
-            android:screenOrientation="portrait"
-            android:theme="@style/Theme.GTMAP" />
     </application>
 
 </manifest>

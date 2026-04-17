@@ -57,20 +57,12 @@ android {
     packaging {
         jniLibs {
             pickFirsts += listOf(
-                "lib/arm64-v8a/libAMapSDK_NAVI_v11_1_000.so",
-                "lib/arm64-v8a/libapssdk.so",
-                "lib/arm64-v8a/libc++_shared.so",
+                "lib/arm64-v8a/libAMapSDK_NAVI_v10_1_600.so",
                 "lib/arm64-v8a/libneonui_shared.so",
                 "lib/arm64-v8a/libneonuijni_public.so",
-                "lib/arm64-v8a/libnui.so",
-                "lib/arm64-v8a/libopenssl.so",
-                "lib/armeabi-v7a/libAMapSDK_NAVI_v11_1_000.so",
-                "lib/armeabi-v7a/libapssdk.so",
-                "lib/armeabi-v7a/libc++_shared.so",
+                "lib/armeabi-v7a/libAMapSDK_NAVI_v10_1_600.so",
                 "lib/armeabi-v7a/libneonui_shared.so",
-                "lib/armeabi-v7a/libneonuijni_public.so",
-                "lib/armeabi-v7a/libnui.so",
-                "lib/armeabi-v7a/libopenssl.so"
+                "lib/armeabi-v7a/libneonuijni_public.so"
             )
         }
     }

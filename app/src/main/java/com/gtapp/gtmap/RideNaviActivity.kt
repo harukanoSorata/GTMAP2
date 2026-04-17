@@ -13,7 +13,6 @@ import com.amap.api.maps.AMapException
 import com.amap.api.navi.AMapNavi
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
-import com.amap.api.navi.AmapPageType
 import com.amap.api.navi.SimpleNaviListener
 import com.amap.api.navi.enums.NaviType
 import com.amap.api.navi.enums.TransportType
@@ -32,6 +31,9 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     private var routeReady = false
     private var naviStarted = false
     private var gpsStarted = false
+    private var naviViewLoaded = false
+    private var allowStartPointFallback = false
+    private var routeRequestedFromCurrentLocation = false
 
     private var startPoint: NaviLatLng? = null
     private var endPoint: NaviLatLng? = null
@@ -40,6 +42,10 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     private lateinit var gpsInfoView: TextView
     private var showGpsInfo = false
     private var lastNaviLocation: AMapNaviLocation? = null
+    private val startPointFallbackRunnable = Runnable {
+        allowStartPointFallback = true
+        requestRideRouteIfPossible()
+    }
 
     private val locationPermissions = arrayOf(
         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -61,6 +67,7 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
         override fun onInitNaviSuccess() {
             naviReady = true
             startGpsIfNeeded()
+            scheduleStartPointFallbackIfNeeded()
             requestRideRouteIfPossible()
         }
 
@@ -73,6 +80,11 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
 
         override fun onCalculateRouteFailure(routeResult: AMapCalcRouteResult?) {
             pendingRoute = false
+            if (routeRequestedFromCurrentLocation && startPoint != null && !allowStartPointFallback) {
+                allowStartPointFallback = true
+                requestRideRouteIfPossible()
+                return
+            }
             routeReady = false
             routeInfo.text = getString(R.string.route_failed)
             Toast.makeText(this@RideNaviActivity, R.string.route_failed, Toast.LENGTH_LONG).show()
@@ -86,6 +98,9 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
             lastNaviLocation = location
             if (showGpsInfo) {
                 gpsInfoView.text = formatNaviLocationInfo(location)
+            }
+            if (!routeReady && !pendingRoute) {
+                requestRideRouteIfPossible()
             }
         }
     }
@@ -125,7 +140,9 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        naviView.removeCallbacks(startPointFallbackRunnable)
         naviView.onDestroy()
+        aMapNavi?.removeAMapNaviListener(naviListener)
         aMapNavi?.stopNavi()
         aMapNavi?.stopGPS()
         AMapNavi.destroy()
@@ -174,16 +191,37 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     }
 
     private fun requestRideRouteIfPossible() {
-        val start = startPoint
         val end = endPoint
-        if (!naviReady || pendingRoute || start == null || end == null) {
+        val navi = aMapNavi
+        if (!naviReady || !naviViewLoaded || pendingRoute || routeReady || end == null || navi == null) {
             return
         }
-        pendingRoute = true
-        routeInfo.text = getString(R.string.route_planning)
-        val success = aMapNavi?.calculateRideRoute(start, end) ?: false
+        val success = when {
+            hasUsableNaviLocation(lastNaviLocation) -> {
+                routeRequestedFromCurrentLocation = true
+                pendingRoute = true
+                routeInfo.text = getString(R.string.route_planning)
+                navi.calculateRideRoute(end)
+            }
+            allowStartPointFallback && startPoint != null -> {
+                routeRequestedFromCurrentLocation = false
+                pendingRoute = true
+                routeInfo.text = getString(R.string.route_planning)
+                navi.calculateRideRoute(startPoint, end)
+            }
+            else -> {
+                routeInfo.text = getString(R.string.location_loading)
+                scheduleStartPointFallbackIfNeeded()
+                return
+            }
+        }
         if (!success) {
             pendingRoute = false
+            if (routeRequestedFromCurrentLocation && startPoint != null && !allowStartPointFallback) {
+                allowStartPointFallback = true
+                requestRideRouteIfPossible()
+                return
+            }
             routeReady = false
             routeInfo.text = getString(R.string.route_failed)
             Toast.makeText(this, R.string.route_request_failed, Toast.LENGTH_LONG).show()
@@ -191,11 +229,27 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     }
 
     private fun startNavigationIfReady() {
-        if (!routeReady || pendingRoute || naviStarted) {
+        if (!naviViewLoaded || !routeReady || pendingRoute || naviStarted) {
             return
         }
         naviStarted = true
         aMapNavi?.startNavi(NaviType.GPS)
+    }
+
+    private fun scheduleStartPointFallbackIfNeeded() {
+        if (!naviViewLoaded || allowStartPointFallback || startPoint == null || !::naviView.isInitialized) {
+            return
+        }
+        naviView.removeCallbacks(startPointFallbackRunnable)
+        naviView.postDelayed(startPointFallbackRunnable, START_POINT_FALLBACK_DELAY_MS)
+    }
+
+    private fun hasUsableNaviLocation(location: AMapNaviLocation?): Boolean {
+        val coord = location?.coord ?: return false
+        if (coord.latitude == 0.0 && coord.longitude == 0.0) {
+            return false
+        }
+        return coord.latitude in -90.0..90.0 && coord.longitude in -180.0..180.0
     }
 
     private fun updateRouteInfo() {
@@ -224,7 +278,7 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
         if (!endLat.isNaN() && !endLng.isNaN()) {
             endPoint = NaviLatLng(endLat, endLng)
         }
-        if (startPoint == null || endPoint == null) {
+        if (endPoint == null) {
             Toast.makeText(this, R.string.route_request_failed, Toast.LENGTH_LONG).show()
             finish()
         }
@@ -290,6 +344,9 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     }
 
     override fun onNaviViewLoaded() {
+        naviViewLoaded = true
+        requestRideRouteIfPossible()
+        startNavigationIfReady()
     }
 
     override fun onMapTypeChanged(mapType: Int) {
@@ -298,41 +355,8 @@ class RideNaviActivity : ComponentActivity(), AMapNaviViewListener {
     override fun onNaviViewShowMode(mode: Int) {
     }
 
-    override fun onStopSpeaking() {
-    }
-
-    override fun onViewTypeChanged(viewType: AmapPageType) {
-    }
-
-    override fun onAMapNaviViewExit() {
-        finish()
-    }
-
-    override fun onStrategyChanged(strategy: Int) {
-    }
-
-    override fun onBroadcastModeChanged(mode: Int) {
-    }
-
-    override fun onDayAndNightModeChanged(mode: Int) {
-    }
-
-    override fun onScaleAutoChanged(enabled: Boolean) {
-    }
-
-    override fun onListenToVoiceDuringCallChanged(enabled: Boolean) {
-    }
-
-    override fun onControlMusicVolumeModeChanged(mode: Int) {
-    }
-
-    override fun onEagleChanged(enabled: Boolean) {
-    }
-
-    override fun onNaviRouteHighlightChange(routeId: Long, reason: Int) {
-    }
-
     companion object {
+        private const val START_POINT_FALLBACK_DELAY_MS = 1800L
         const val EXTRA_START_LAT = "extra_start_lat"
         const val EXTRA_START_LNG = "extra_start_lng"
         const val EXTRA_END_LAT = "extra_end_lat"
