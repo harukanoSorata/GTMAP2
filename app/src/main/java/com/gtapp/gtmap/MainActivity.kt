@@ -529,10 +529,7 @@ class MainActivity : ComponentActivity() {
                             return@LaunchedEffect
                         }
                         pendingNavigationDestination = null
-                        activity.startRideNavigation(
-                            destination = destination,
-                            startLocation = currentLocation!!
-                        )
+                        activity.startRideNavigation(destination = destination)
                     }
 
                     Scaffold(
@@ -628,10 +625,7 @@ class MainActivity : ComponentActivity() {
                                             return@NavigationOverlay
                                         }
                                         pendingNavigationDestination = null
-                                        activity.startRideNavigation(
-                                            destination = destination,
-                                            startLocation = currentLocation!!
-                                        )
+                                        activity.startRideNavigation(destination = destination)
                                     }
                                 )
                                 if (showGpsInfo) {
@@ -838,12 +832,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startRideNavigation(
-        destination: SearchResultItem,
-        startLocation: Location
+        destination: SearchResultItem
     ) {
         val intent = Intent(this, RideNaviActivity::class.java).apply {
-            putExtra(RideNaviActivity.EXTRA_START_LAT, startLocation.latitude)
-            putExtra(RideNaviActivity.EXTRA_START_LNG, startLocation.longitude)
             putExtra(RideNaviActivity.EXTRA_END_LAT, destination.lat)
             putExtra(RideNaviActivity.EXTRA_END_LNG, destination.lng)
         }
