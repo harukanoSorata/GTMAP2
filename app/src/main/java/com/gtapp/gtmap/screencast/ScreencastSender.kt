@@ -28,14 +28,22 @@ enum class TransportMode {
     KCP
 }
 
+enum class CaptureMode {
+    MEDIA_PROJECTION,
+    SECONDARY_NAV_DISPLAY
+}
+
 data class ScreencastConfig(
     val targetIp: String,
     val targetPort: Int,
     val width: Int = ScreencastProtocol.TARGET_WIDTH,
     val height: Int = ScreencastProtocol.TARGET_HEIGHT,
+    val renderWidth: Int = width,
+    val renderHeight: Int = height,
     val fps: Int = 30,
     val jpegQuality: Int = 70,
     val transport: TransportMode = TransportMode.KCP,
+    val captureMode: CaptureMode = CaptureMode.SECONDARY_NAV_DISPLAY,
     val grayscaleMode: Boolean = false,
     val roiEnabled: Boolean = false,
     val roiBlockWidth: Int = 16,

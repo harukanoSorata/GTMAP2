@@ -24,14 +24,22 @@ object ScreencastSession {
     private val _stats = MutableStateFlow(ScreencastStats())
     val stats = _stats.asStateFlow()
 
+    private val _previewJpeg = MutableStateFlow<ByteArray?>(null)
+    val previewJpeg = _previewJpeg.asStateFlow()
+
     fun setRunning(value: Boolean) {
         _running.value = value
         if (!value) {
             _stats.value = ScreencastStats()
+            _previewJpeg.value = null
         }
     }
 
     fun updateStats(stats: ScreencastStats) {
         _stats.value = stats
+    }
+
+    fun updatePreview(jpegBytes: ByteArray?) {
+        _previewJpeg.value = jpegBytes
     }
 }

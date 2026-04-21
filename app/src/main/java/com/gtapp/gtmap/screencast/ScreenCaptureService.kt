@@ -18,11 +18,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.PermissionChecker
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import com.gtapp.gtmap.SettingsStore
+import com.gtapp.gtmap.RideNaviPresentation
+import com.gtapp.gtmap.RideNaviSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,8 +45,10 @@ class ScreenCaptureService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
+    private var secondaryPresentation: RideNaviPresentation? = null
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var captureBitmap: Bitmap? = null
     private var rowBuffer: ByteArray? = null
     private var rgbaBuffer: ByteBuffer? = null
@@ -75,6 +79,7 @@ class ScreenCaptureService : Service() {
     private var budgetLastRefillMs: Long = 0L
     private var budgetEstimatedFrameBytes: Double = 48_000.0
     private var qualityTuneCounter: Int = 0
+    private var previewLastPublishMs: Long = 0L
     @Volatile
     private var lastError: String? = null
 
@@ -108,17 +113,21 @@ class ScreenCaptureService : Service() {
                         return START_NOT_STICKY
                     }
 
-                    val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-                    val data = getParcelableIntentExtra(intent, EXTRA_RESULT_DATA)
                     val cfg = readConfig(intent) ?: return START_NOT_STICKY
-                    if (data == null || resultCode == 0) {
-                        lastError = "projection_token_missing"
-                        ScreencastSession.setRunning(false)
-                        ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
-                        stopSelfSafely()
-                        return START_NOT_STICKY
+                    if (cfg.captureMode == CaptureMode.MEDIA_PROJECTION) {
+                        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+                        val data = getParcelableIntentExtra(intent, EXTRA_RESULT_DATA)
+                        if (data == null || resultCode == 0) {
+                            lastError = "projection_token_missing"
+                            ScreencastSession.setRunning(false)
+                            ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
+                            stopSelfSafely()
+                            return START_NOT_STICKY
+                        }
+                        startProjectionCapture(resultCode, data, cfg)
+                    } else {
+                        startSecondaryCapture(cfg)
                     }
-                    startCapture(resultCode, data, cfg)
                 }
                 ACTION_UPDATE -> {
                     val cfg = readConfig(intent) ?: return START_NOT_STICKY
@@ -147,13 +156,14 @@ class ScreenCaptureService : Service() {
         super.onDestroy()
     }
 
-    private fun startCapture(resultCode: Int, data: Intent, cfg: ScreencastConfig) {
-        if (projection != null) {
+    private fun startProjectionCapture(resultCode: Int, data: Intent, cfg: ScreencastConfig) {
+        if (isCaptureActive()) {
             updateConfig(cfg)
             return
         }
         config = cfg
         resetAdaptiveBudget(cfg)
+        acquireWakeLock()
         sender.start(cfg)
         val projectionManager =
             getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -179,22 +189,59 @@ class ScreenCaptureService : Service() {
         ScreencastSession.setRunning(true)
     }
 
+    private fun startSecondaryCapture(cfg: ScreencastConfig) {
+        if (isCaptureActive()) {
+            updateConfig(cfg)
+            return
+        }
+        config = cfg
+        resetAdaptiveBudget(cfg)
+        acquireWakeLock()
+        sender.start(cfg)
+        try {
+            startSecondaryCapturePipeline(cfg)
+        } catch (_: Throwable) {
+            stopSelfSafely()
+            return
+        }
+        ScreencastSession.setRunning(true)
+    }
+
     private fun updateConfig(cfg: ScreencastConfig) {
+        val previous = config
         config = cfg
         resetAdaptiveBudget(cfg)
         sender.updateConfig(cfg)
+        val needsPipelineRestart = previous?.let {
+            it.captureMode != cfg.captureMode ||
+                it.width != cfg.width ||
+                it.height != cfg.height ||
+                it.renderWidth != cfg.renderWidth ||
+                it.renderHeight != cfg.renderHeight
+        } == true
+        if (!needsPipelineRestart) {
+            return
+        }
+        stopActivePipeline()
+        try {
+            when (cfg.captureMode) {
+                CaptureMode.MEDIA_PROJECTION -> {
+                    if (projection == null) {
+                        lastError = "projection_restart_unavailable"
+                        stopSelfSafely()
+                        return
+                    }
+                    startCapturePipeline(cfg)
+                }
+                CaptureMode.SECONDARY_NAV_DISPLAY -> startSecondaryCapturePipeline(cfg)
+            }
+        } catch (_: Throwable) {
+            stopSelfSafely()
+        }
     }
 
     private fun stopCapture() {
-        captureJob?.cancel()
-        captureJob = null
-        imageReader?.close()
-        imageReader = null
-        virtualDisplay?.release()
-        virtualDisplay = null
-        handlerThread?.quitSafely()
-        handlerThread = null
-        handler = null
+        stopActivePipeline()
         projectionCallback?.let { projection?.unregisterCallback(it) }
         projectionCallback = null
         projection?.stop()
@@ -207,8 +254,25 @@ class ScreenCaptureService : Service() {
         rgbaScratch = null
         preprocessPixels = null
         preprocessScratch = null
+        previewLastPublishMs = 0L
+        ScreencastSession.updatePreview(null)
+        releaseWakeLock()
         sender.stop()
         ScreencastSession.setRunning(false)
+    }
+
+    private fun stopActivePipeline() {
+        captureJob?.cancel()
+        captureJob = null
+        secondaryPresentation?.dismiss()
+        secondaryPresentation = null
+        imageReader?.close()
+        imageReader = null
+        virtualDisplay?.release()
+        virtualDisplay = null
+        handlerThread?.quitSafely()
+        handlerThread = null
+        handler = null
     }
 
     private fun stopSelfSafely() {
@@ -217,20 +281,10 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startCapturePipeline(cfg: ScreencastConfig) {
-        captureJob?.cancel()
-        captureJob = null
-        statsWindowStartMs = 0L
-        statsWindowFrames = 0L
-        statsWindowBytes = 0L
-        statsTotalFrames = 0L
-        statsTotalBytes = 0L
-        statsLastFrameBytes = 0
-        lastError = null
-        resetAdaptiveBudget(cfg)
-        ScreencastSession.updateStats(ScreencastStats())
-
-        val captureWidth = cfg.width
-        val captureHeight = cfg.height
+        stopActivePipeline()
+        resetCaptureStats(cfg)
+        val captureWidth = cfg.renderWidth
+        val captureHeight = cfg.renderHeight
         val metrics = resources.displayMetrics
         val densityDpi = metrics.densityDpi
 
@@ -253,7 +307,45 @@ class ScreenCaptureService : Service() {
             null,
             handler
         )
+        startFrameLoop(cfg)
+    }
 
+    private fun startSecondaryCapturePipeline(cfg: ScreencastConfig) {
+        stopActivePipeline()
+        resetCaptureStats(cfg)
+        if (!RideNaviSession.ensureInitialized(this)) {
+            error("secondary_navi_init_failed")
+        }
+        val captureWidth = cfg.renderWidth
+        val captureHeight = cfg.renderHeight
+        val densityDpi = resources.displayMetrics.densityDpi
+
+        handlerThread = HandlerThread("SecondaryNaviCapture").apply { start() }
+        handler = Handler(handlerThread!!.looper)
+        imageReader = ImageReader.newInstance(
+            captureWidth,
+            captureHeight,
+            PixelFormat.RGBA_8888,
+            4
+        )
+        val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        virtualDisplay = displayManager.createVirtualDisplay(
+            "GT-Secondary-Navi",
+            captureWidth,
+            captureHeight,
+            densityDpi,
+            imageReader?.surface,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+        )
+        val display = virtualDisplay?.display ?: error("secondary_display_missing")
+        secondaryPresentation = RideNaviPresentation(this, display).also { presentation ->
+            presentation.show()
+        }
+        startFrameLoop(cfg)
+    }
+
+    private fun startFrameLoop(cfg: ScreencastConfig) {
         captureJob = serviceScope.launch {
             val fpsLimit = cfg.fps
             val frameIntervalMs = if (fpsLimit <= 0) 0L else (1000 / max(1, fpsLimit)).toLong()
@@ -286,6 +378,49 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun resetCaptureStats(cfg: ScreencastConfig) {
+        captureJob?.cancel()
+        captureJob = null
+        statsWindowStartMs = 0L
+        statsWindowFrames = 0L
+        statsWindowBytes = 0L
+        statsTotalFrames = 0L
+        statsTotalBytes = 0L
+        statsLastFrameBytes = 0
+        lastError = null
+        previewLastPublishMs = 0L
+        resetAdaptiveBudget(cfg)
+        ScreencastSession.updateStats(ScreencastStats())
+        ScreencastSession.updatePreview(null)
+    }
+
+    private fun isCaptureActive(): Boolean {
+        return captureJob != null || projection != null || virtualDisplay != null || secondaryPresentation != null
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) {
+            return
+        }
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "$packageName:secondary_capture"
+        ).apply {
+            setReferenceCounted(false)
+            acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        }
+        wakeLock = null
+    }
+
     private fun processFrame(image: Image) {
         val cfg = config ?: return
         if (!sender.tryAcquirePermit()) {
@@ -293,16 +428,14 @@ class ScreenCaptureService : Service() {
         }
         val nowMs = SystemClock.elapsedRealtime()
         refillBudgetTokens(nowMs)
-        if (budgetReady && budgetTokens < budgetEstimatedFrameBytes * 0.45) {
-            adaptiveQuality = max(ADAPTIVE_QUALITY_MIN, adaptiveQuality - 1)
-        }
         val t0 = SystemClock.elapsedRealtime()
-        val bitmap = imageToBitmap(image, cfg.width, cfg.height) ?: return
+        val bitmap = imageToBitmap(image, cfg.renderWidth, cfg.renderHeight) ?: return
         val t1 = SystemClock.elapsedRealtime()
         val processed = scaleStretch(bitmap, cfg.width, cfg.height)
+        maybePublishPreview(processed, t1)
         val processedRgbaBytes = preprocessFrame(processed, cfg, cfg.roiEnabled)
         val t2 = SystemClock.elapsedRealtime()
-        val qualityNow = adaptiveQuality.coerceIn(ADAPTIVE_QUALITY_MIN, ADAPTIVE_QUALITY_MAX)
+        val qualityNow = cfg.jpegQuality.coerceIn(0, 100)
         var encodeMsAcc = 0L
         var sendMsAcc = 0L
         var encodedAny = false
@@ -679,6 +812,23 @@ class ScreenCaptureService : Service() {
         return stream.toByteArray()
     }
 
+    private fun maybePublishPreview(bitmap: Bitmap, nowMs: Long) {
+        if (nowMs - previewLastPublishMs < PREVIEW_PUBLISH_INTERVAL_MS) {
+            return
+        }
+        previewLastPublishMs = nowMs
+        val previewBitmap = if (bitmap.width == PREVIEW_WIDTH && bitmap.height == PREVIEW_HEIGHT) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, PREVIEW_WIDTH, PREVIEW_HEIGHT, true)
+        }
+        val previewBytes = encodeJpeg(previewBitmap, PREVIEW_JPEG_QUALITY)
+        if (previewBitmap !== bitmap) {
+            previewBitmap.recycle()
+        }
+        ScreencastSession.updatePreview(previewBytes)
+    }
+
     private fun resetAdaptiveBudget(cfg: ScreencastConfig) {
         adaptiveQuality = cfg.jpegQuality.coerceIn(ADAPTIVE_QUALITY_MIN, ADAPTIVE_QUALITY_MAX)
         budgetWarmupStartMs = 0L
@@ -710,42 +860,6 @@ class ScreenCaptureService : Service() {
 
     private fun onEncodedFrame(frameBytes: Int, nowMs: Long, fpsSetting: Int) {
         if (frameBytes <= 0) return
-        val targetFps = when {
-            fpsSetting <= 0 -> 30
-            else -> max(10, fpsSetting)
-        }
-        if (!budgetReady) {
-            if (budgetWarmupStartMs == 0L) {
-                budgetWarmupStartMs = nowMs
-            }
-            if (budgetWarmupFrames.size >= BUDGET_WARMUP_MAX_SAMPLES) {
-                budgetWarmupFrames.removeAt(0)
-            }
-            budgetWarmupFrames.add(frameBytes)
-            if (nowMs - budgetWarmupStartMs >= BUDGET_WARMUP_MS && budgetWarmupFrames.isNotEmpty()) {
-                val sorted = budgetWarmupFrames.sorted()
-                val medianBytes = sorted[sorted.size / 2]
-                budgetBytesPerSecond = medianBytes.toDouble() * targetFps.toDouble()
-                budgetEstimatedFrameBytes = medianBytes.toDouble()
-                budgetTokens = budgetBytesPerSecond * BUDGET_TOKEN_BURST_SECONDS
-                budgetReady = true
-                budgetLastRefillMs = nowMs
-            }
-            return
-        }
-
-        budgetEstimatedFrameBytes = budgetEstimatedFrameBytes * 0.8 + frameBytes.toDouble() * 0.2
-        budgetTokens -= frameBytes.toDouble()
-        qualityTuneCounter++
-        if (qualityTuneCounter < QUALITY_TUNE_INTERVAL_FRAMES) return
-        qualityTuneCounter = 0
-
-        val targetFrameBytes = budgetBytesPerSecond / targetFps.toDouble()
-        if (budgetTokens < 0.0 || frameBytes > targetFrameBytes * 1.08) {
-            adaptiveQuality = max(ADAPTIVE_QUALITY_MIN, adaptiveQuality - 1)
-        } else if (frameBytes < targetFrameBytes * 0.82 && budgetTokens > budgetBytesPerSecond * 0.35) {
-            adaptiveQuality = min(ADAPTIVE_QUALITY_MAX, adaptiveQuality + 1)
-        }
     }
 
     private data class RoiTile(
@@ -965,6 +1079,10 @@ class ScreenCaptureService : Service() {
         val port = intent.getIntExtra(EXTRA_TARGET_PORT, ScreencastProtocol.KCP_DATA_PORT)
         val fps = intent.getIntExtra(EXTRA_FPS, 30)
         val quality = intent.getIntExtra(EXTRA_QUALITY, 70)
+        val captureModeName = intent.getStringExtra(EXTRA_CAPTURE_MODE)
+            ?: CaptureMode.SECONDARY_NAV_DISPLAY.name
+        val renderWidth = intent.getIntExtra(EXTRA_RENDER_WIDTH, ScreencastProtocol.TARGET_WIDTH)
+        val renderHeight = intent.getIntExtra(EXTRA_RENDER_HEIGHT, ScreencastProtocol.TARGET_HEIGHT)
         val grayscale = intent.getBooleanExtra(EXTRA_GRAYSCALE, false)
         val roiEnabled = intent.getBooleanExtra(EXTRA_ROI_ENABLED, false)
         val roiBlockW = intent.getIntExtra(EXTRA_ROI_BLOCK_W, 16)
@@ -978,9 +1096,13 @@ class ScreenCaptureService : Service() {
             targetPort = port,
             width = ScreencastProtocol.TARGET_WIDTH,
             height = ScreencastProtocol.TARGET_HEIGHT,
+            renderWidth = renderWidth.coerceAtLeast(ScreencastProtocol.TARGET_WIDTH),
+            renderHeight = renderHeight.coerceAtLeast(ScreencastProtocol.TARGET_HEIGHT),
             fps = fps,
             jpegQuality = quality,
             transport = TransportMode.KCP,
+            captureMode = runCatching { CaptureMode.valueOf(captureModeName) }
+                .getOrDefault(CaptureMode.SECONDARY_NAV_DISPLAY),
             grayscaleMode = grayscale,
             roiEnabled = roiEnabled,
             roiBlockWidth = roiBlockW,
@@ -1028,6 +1150,10 @@ class ScreenCaptureService : Service() {
         private const val ROI_BLOCK_FULL_THRESHOLD_RATIO = 0.80f
         private const val ROI_TILE_FULL_AREA_THRESHOLD_RATIO = 0.80
         private const val PREPROCESS_SHARPEN_THRESHOLD = 6
+        private const val PREVIEW_PUBLISH_INTERVAL_MS = 400L
+        private const val PREVIEW_WIDTH = 320
+        private const val PREVIEW_HEIGHT = 192
+        private const val PREVIEW_JPEG_QUALITY = 45
         private const val CHANNEL_ID = "gtmap_screen_capture"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_START = "com.gtapp.gtmap.screencast.START"
@@ -1039,6 +1165,9 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_TARGET_PORT = "extra_target_port"
         private const val EXTRA_FPS = "extra_fps"
         private const val EXTRA_QUALITY = "extra_quality"
+        private const val EXTRA_CAPTURE_MODE = "extra_capture_mode"
+        private const val EXTRA_RENDER_WIDTH = "extra_render_width"
+        private const val EXTRA_RENDER_HEIGHT = "extra_render_height"
         private const val EXTRA_GRAYSCALE = "extra_grayscale"
         private const val EXTRA_TRANSPORT = "extra_transport"
         private const val EXTRA_ROI_ENABLED = "extra_roi_enabled"
@@ -1048,6 +1177,7 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_PREPROCESS_CONTRAST_PERCENT = "extra_preprocess_contrast_percent"
         private const val EXTRA_PREPROCESS_SATURATION_PERCENT = "extra_preprocess_saturation_percent"
         private const val EXTRA_PREPROCESS_SHARPEN_PERCENT = "extra_preprocess_sharpen_percent"
+        private const val WAKE_LOCK_TIMEOUT_MS = 12 * 60 * 60 * 1000L
 
         fun start(context: Context, token: ScreenCaptureToken, config: ScreencastConfig) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
@@ -1058,6 +1188,9 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_TARGET_PORT, config.targetPort)
                 putExtra(EXTRA_FPS, config.fps)
                 putExtra(EXTRA_QUALITY, config.jpegQuality)
+                putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
+                putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
+                putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
                 putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
@@ -1079,6 +1212,36 @@ class ScreenCaptureService : Service() {
             }
         }
 
+        fun start(context: Context, config: ScreencastConfig) {
+            val intent = Intent(context, ScreenCaptureService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_TARGET_IP, config.targetIp)
+                putExtra(EXTRA_TARGET_PORT, config.targetPort)
+                putExtra(EXTRA_FPS, config.fps)
+                putExtra(EXTRA_QUALITY, config.jpegQuality)
+                putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
+                putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
+                putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
+                putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
+                putExtra(EXTRA_TRANSPORT, config.transport.name)
+                putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
+                putExtra(EXTRA_ROI_BLOCK_W, config.roiBlockWidth)
+                putExtra(EXTRA_ROI_BLOCK_H, config.roiBlockHeight)
+                putExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, config.preprocessPosterizeStep)
+                putExtra(EXTRA_PREPROCESS_CONTRAST_PERCENT, config.preprocessContrastPercent)
+                putExtra(EXTRA_PREPROCESS_SATURATION_PERCENT, config.preprocessSaturationPercent)
+                putExtra(EXTRA_PREPROCESS_SHARPEN_PERCENT, config.preprocessSharpenPercent)
+            }
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (t: Throwable) {
+                ScreencastSession.setRunning(false)
+                ScreencastSession.updateStats(
+                    ScreencastStats(lastError = "start_fgs:${t.javaClass.simpleName}")
+                )
+            }
+        }
+
         fun updateConfig(context: Context, config: ScreencastConfig) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
                 action = ACTION_UPDATE
@@ -1086,6 +1249,9 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_TARGET_PORT, config.targetPort)
                 putExtra(EXTRA_FPS, config.fps)
                 putExtra(EXTRA_QUALITY, config.jpegQuality)
+                putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
+                putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
+                putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
                 putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
 import android.location.Location
 import android.media.projection.MediaProjectionManager
@@ -15,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -69,6 +73,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.MapView
 import com.amap.api.maps.model.MyLocationStyle
+import com.amap.api.maps.model.LatLng
+import com.amap.api.navi.enums.AMapNaviViewShowMode
+import com.amap.api.navi.model.NaviLatLng
 import com.amap.api.services.core.AMapException
 import com.amap.api.services.core.PoiItem
 import com.amap.api.services.poisearch.PoiResult
@@ -79,6 +86,7 @@ import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
 import com.gtapp.gtmap.pairing.RemoteDisplayMode
 import com.gtapp.gtmap.pairing.parsePairingQrPayload
+import com.gtapp.gtmap.screencast.CaptureMode
 import com.gtapp.gtmap.screencast.ScreencastConfig
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.ScreenCaptureService
@@ -117,12 +125,15 @@ class MainActivity : ComponentActivity() {
             hasLocationPermissionState.value = granted
             if (!granted) {
                 Toast.makeText(this, R.string.location_permission_required, Toast.LENGTH_LONG).show()
+            } else {
+                RideNaviSession.onLocationPermissionAvailable(applicationContext)
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        RideNaviSession.ensureInitialized(applicationContext)
         ensureLocationPermission()
         setContent {
             GTMAPTheme {
@@ -177,6 +188,9 @@ class MainActivity : ComponentActivity() {
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
                     val sessionRunning by ScreencastSession.running.collectAsState()
                     val sessionStats by ScreencastSession.stats.collectAsState()
+                    val previewJpeg by ScreencastSession.previewJpeg.collectAsState()
+                    val rideNaviState by RideNaviSession.uiState.collectAsState()
+                    val rideDisplayState by RideNaviSession.displayState.collectAsState()
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
@@ -204,7 +218,14 @@ class MainActivity : ComponentActivity() {
                                     castSharpenPercent
                                 )
                                 if (config != null) {
-                                    ScreenCaptureService.start(context, screenCaptureToken!!, config)
+                                    when (config.captureMode) {
+                                        CaptureMode.MEDIA_PROJECTION -> {
+                                            ScreenCaptureService.start(context, screenCaptureToken!!, config)
+                                        }
+                                        CaptureMode.SECONDARY_NAV_DISPLAY -> {
+                                            ScreenCaptureService.start(context, config)
+                                        }
+                                    }
                                 }
                             }
                         } else {
@@ -223,7 +244,24 @@ class MainActivity : ComponentActivity() {
                     ) { granted ->
                         if (granted && pendingScreenCaptureEnable) {
                             pendingScreenCaptureEnable = false
-                            if (screenCaptureToken == null && !screenCaptureRequested) {
+                            val config = buildScreencastConfig(
+                                castTargetIp,
+                                castTargetPort,
+                                castJpegQuality,
+                                castGrayscale,
+                                castRoiEnabled,
+                                castRoiBlockW,
+                                castRoiBlockH,
+                                castPosterizeStep,
+                                castContrastPercent,
+                                castSaturationPercent,
+                                castSharpenPercent
+                            )
+                            if (config?.captureMode == CaptureMode.SECONDARY_NAV_DISPLAY) {
+                                if (castEnabled) {
+                                    ScreenCaptureService.start(context, config)
+                                }
+                            } else if (screenCaptureToken == null && !screenCaptureRequested) {
                                 screenCaptureRequested = true
                                 screenCaptureLauncher.launch(
                                     projectionManager.createScreenCaptureIntent()
@@ -359,13 +397,12 @@ class MainActivity : ComponentActivity() {
                     var searchPerformed by remember { mutableStateOf(false) }
                     var selectedDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     var suppressNextSearch by remember { mutableStateOf(false) }
-                    var pendingNavigationDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     val activity = this@MainActivity
 
-                    val castStatusText = if (sessionRunning) {
-                        stringResource(R.string.cast_status_running)
-                    } else {
-                        stringResource(R.string.cast_status_stopped)
+                    val castStatusText = when {
+                        sessionRunning -> stringResource(R.string.cast_status_virtual_navigating)
+                        castEnabled -> stringResource(R.string.cast_status_virtual_placeholder)
+                        else -> stringResource(R.string.cast_status_stopped)
                     }
                     val castStatsText = if (sessionRunning) {
                         val lastKb = sessionStats.lastFrameBytes / 1024
@@ -384,10 +421,31 @@ class MainActivity : ComponentActivity() {
                     } else {
                         ""
                     }
-
+                    val showPhoneNavigationControl = sessionRunning && rideNaviState.destination != null
+                    val previewImage = remember(previewJpeg) {
+                        previewJpeg?.let { bytes ->
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }
+                    }
                     LaunchedEffect(sessionRunning) {
                         if (!sessionRunning && castEnabled) {
                             castEnabled = false
+                        }
+                    }
+                    LaunchedEffect(showPhoneNavigationControl) {
+                        if (!showPhoneNavigationControl) {
+                            selectedTab = MainTab.Navigation
+                            lastLocation?.let { location ->
+                                mapView.map.myLocationStyle = MyLocationStyle().apply {
+                                    myLocationType(MyLocationStyle.LOCATION_TYPE_FOLLOW)
+                                }
+                                mapView.map.animateCamera(
+                                    CameraUpdateFactory.newLatLngZoom(
+                                        LatLng(location.latitude, location.longitude),
+                                        16f
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -463,6 +521,10 @@ class MainActivity : ComponentActivity() {
                             ScreenCaptureService.updateConfig(context, config)
                             return@LaunchedEffect
                         }
+                        if (config.captureMode == CaptureMode.SECONDARY_NAV_DISPLAY) {
+                            ScreenCaptureService.start(context, config)
+                            return@LaunchedEffect
+                        }
                         if (screenCaptureToken == null) {
                             if (!screenCaptureRequested) {
                                 screenCaptureRequested = true
@@ -484,7 +546,6 @@ class MainActivity : ComponentActivity() {
                             searching = false
                             searchPerformed = false
                             selectedDestination = null
-                            pendingNavigationDestination = null
                             return@LaunchedEffect
                         }
                         if (suppressNextSearch) {
@@ -519,19 +580,6 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    LaunchedEffect(lastLocation, pendingNavigationDestination, selectedTab) {
-                        val destination = pendingNavigationDestination ?: return@LaunchedEffect
-                        if (selectedTab != MainTab.Navigation) {
-                            return@LaunchedEffect
-                        }
-                        val currentLocation = lastLocation
-                        if (!isUsableNavigationStartLocation(currentLocation)) {
-                            return@LaunchedEffect
-                        }
-                        pendingNavigationDestination = null
-                        activity.startRideNavigation(destination = destination)
-                    }
-
                     Scaffold(
                         bottomBar = {
                             BottomTabBar(
@@ -545,37 +593,104 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .padding(innerPadding)
                         ) {
-                            AndroidView(
-                                factory = { mapView },
-                                modifier = Modifier.fillMaxSize(),
-                                update = { view ->
-                                    val map = view.map
-                                    if (!mapInitialized) {
-                                        mapInitialized = true
-                                        map.uiSettings.isZoomControlsEnabled = false
-                                        map.uiSettings.isMyLocationButtonEnabled = false
-                                        val style = MyLocationStyle().apply {
-                                            myLocationType(MyLocationStyle.LOCATION_TYPE_FOLLOW)
+                            if (!showPhoneNavigationControl) {
+                                AndroidView(
+                                    factory = { mapView },
+                                    modifier = Modifier.fillMaxSize(),
+                                    update = { view ->
+                                        val map = view.map
+                                        if (!mapInitialized) {
+                                            mapInitialized = true
+                                            map.uiSettings.isZoomControlsEnabled = false
+                                            map.uiSettings.isMyLocationButtonEnabled = false
+                                            val style = MyLocationStyle().apply {
+                                                myLocationType(MyLocationStyle.LOCATION_TYPE_FOLLOW)
+                                            }
+                                            map.myLocationStyle = style
+                                            map.moveCamera(CameraUpdateFactory.zoomTo(16f))
                                         }
-                                        map.myLocationStyle = style
-                                        map.moveCamera(CameraUpdateFactory.zoomTo(16f))
-                                    }
-                                    if (!locationListenerSet) {
-                                        map.setOnMyLocationChangeListener { location ->
-                                            lastLocation = location
+                                        if (!locationListenerSet) {
+                                            map.setOnMyLocationChangeListener { location ->
+                                                lastLocation = location
+                                            }
+                                            locationListenerSet = true
                                         }
-                                        locationListenerSet = true
+                                        map.isMyLocationEnabled = hasLocationPermission
                                     }
-                                    map.isMyLocationEnabled = hasLocationPermission
-                                }
-                            )
+                                )
+                            }
 
-                            if (selectedTab == MainTab.Navigation) {
+                            if (selectedTab == MainTab.Navigation && showPhoneNavigationControl) {
+                                PhoneNavigationControlPane(
+                                    modifier = Modifier.fillMaxSize(),
+                                    previewImage = previewImage,
+                                    statusText = buildRideNaviStatusText(context, rideNaviState),
+                                    routeOptions = rideNaviState.routeOptions,
+                                    selectedRouteId = rideNaviState.selectedRouteId,
+                                    overviewEnabled = rideDisplayState.showMode == AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW,
+                                    startEnabled = rideNaviState.routeReady &&
+                                        rideNaviState.requiredViewLoaded &&
+                                        (!rideNaviState.naviStarted || rideNaviState.isSimulating),
+                                    startRunning = rideNaviState.naviStarted && !rideNaviState.isSimulating,
+                                    simulateEnabled = rideNaviState.routeReady &&
+                                        rideNaviState.requiredViewLoaded &&
+                                        !rideNaviState.isSimulating,
+                                    simulateRunning = rideNaviState.isSimulating,
+                                    onSelectRoute = { routeId ->
+                                        if (!RideNaviSession.selectRoute(routeId)) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.route_failed,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    onToggleOverview = {
+                                        val nextMode = if (rideDisplayState.showMode == AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW) {
+                                            AMapNaviViewShowMode.SHOW_MODE_LOCK_CAR
+                                        } else {
+                                            AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW
+                                        }
+                                        RideNaviSession.updateDisplayState(RideNaviDisplayState(showMode = nextMode))
+                                    },
+                                    onStartNavigation = {
+                                        val started = RideNaviSession.startGpsNavigation()
+                                        if (!started) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.begin_navi_unavailable,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    onSimulateClick = {
+                                        val started = RideNaviSession.startSimulationNavigation()
+                                        if (!started) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.simulate_route_unavailable,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    onEndNavigation = {
+                                        RideNaviSession.endNavigation(stopGps = false)
+                                    },
+                                    trafficEnabled = rideDisplayState.trafficLine == true,
+                                    onTrafficEnabledChange = { enabled ->
+                                        RideNaviSession.updateDisplayState(RideNaviDisplayState(trafficLine = enabled))
+                                    },
+                                    gpsInfoEnabled = showGpsInfo,
+                                    onGpsInfoChange = { enabled ->
+                                        showGpsInfo = enabled
+                                        SettingsStore.setShowGpsInfo(context, enabled)
+                                    }
+                                )
+                            } else if (selectedTab == MainTab.Navigation) {
                                 NavigationOverlay(
                                     searchKeyword = searchKeyword,
                                     onSearchKeywordChange = {
                                         suppressNextSearch = false
-                                        pendingNavigationDestination = null
                                         searchKeyword = it
                                         selectedDestination = null
                                     },
@@ -587,7 +702,6 @@ class MainActivity : ComponentActivity() {
                                     onSelectResult = { result ->
                                         activity.searchRequestId++
                                         suppressNextSearch = true
-                                        pendingNavigationDestination = null
                                         selectedDestination = result
                                         searchKeyword = result.name
                                         searchResults = emptyList()
@@ -614,18 +728,10 @@ class MainActivity : ComponentActivity() {
                                             ).show()
                                             return@NavigationOverlay
                                         }
-                                        val currentLocation = lastLocation
-                                        if (!isUsableNavigationStartLocation(currentLocation)) {
-                                            pendingNavigationDestination = destination
-                                            Toast.makeText(
-                                                context,
-                                                R.string.location_loading,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            return@NavigationOverlay
-                                        }
-                                        pendingNavigationDestination = null
-                                        activity.startRideNavigation(destination = destination)
+                                        activity.startRideNavigation(
+                                            destination = destination,
+                                            preferSecondaryOnly = sessionRunning
+                                        )
                                     }
                                 )
                                 if (showGpsInfo) {
@@ -737,6 +843,7 @@ class MainActivity : ComponentActivity() {
     private fun ensureLocationPermission() {
         if (hasLocationPermission()) {
             hasLocationPermissionState.value = true
+            RideNaviSession.onLocationPermissionAvailable(applicationContext)
         } else {
             locationPermissionLauncher.launch(locationPermissions)
         }
@@ -784,9 +891,12 @@ class MainActivity : ComponentActivity() {
             targetPort = port,
             width = ScreencastProtocol.TARGET_WIDTH,
             height = ScreencastProtocol.TARGET_HEIGHT,
+            renderWidth = ScreencastProtocol.TARGET_WIDTH * 2,
+            renderHeight = ScreencastProtocol.TARGET_HEIGHT * 2,
             fps = 30,
             jpegQuality = steppedQuality,
             transport = TransportMode.KCP,
+            captureMode = CaptureMode.SECONDARY_NAV_DISPLAY,
             grayscaleMode = grayscale,
             roiEnabled = roiEnabled,
             roiBlockWidth = roiBlockW,
@@ -832,8 +942,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startRideNavigation(
-        destination: SearchResultItem
+        destination: SearchResultItem,
+        preferSecondaryOnly: Boolean = false
     ) {
+        if (preferSecondaryOnly) {
+            val started = RideNaviSession.requestNavigation(
+                context = applicationContext,
+                destination = NaviLatLng(destination.lat, destination.lng),
+                hasLocationPermission = hasLocationPermission(),
+                requiredViewId = RideNaviPresentation.VIEW_ID
+            )
+            if (!started) {
+                Toast.makeText(this, R.string.navi_init_failed, Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val intent = Intent(this, RideNaviActivity::class.java).apply {
             putExtra(RideNaviActivity.EXTRA_END_LAT, destination.lat)
             putExtra(RideNaviActivity.EXTRA_END_LNG, destination.lng)
@@ -844,28 +967,370 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun PhoneNavigationControlPane(
+    modifier: Modifier = Modifier,
+    previewImage: androidx.compose.ui.graphics.ImageBitmap?,
+    statusText: String,
+    routeOptions: List<RideRouteOption>,
+    selectedRouteId: Int?,
+    overviewEnabled: Boolean,
+    startEnabled: Boolean,
+    startRunning: Boolean,
+    simulateEnabled: Boolean,
+    simulateRunning: Boolean,
+    onSelectRoute: (Int) -> Unit,
+    onToggleOverview: () -> Unit,
+    onStartNavigation: () -> Unit,
+    onSimulateClick: () -> Unit,
+    onEndNavigation: () -> Unit,
+    trafficEnabled: Boolean,
+    onTrafficEnabledChange: (Boolean) -> Unit,
+    gpsInfoEnabled: Boolean,
+    onGpsInfoChange: (Boolean) -> Unit
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0xFF0F141B))
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.secondary_control_title),
+            color = Color(0xFFF7FAFC),
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = statusText,
+            color = Color(0xFFB7C5D3),
+            fontSize = 14.sp
+        )
+
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF121A22))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.secondary_preview_title),
+                    color = Color(0xFFF7FAFC),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(196.dp)
+                        .background(Color(0xFF091017), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (previewImage != null) {
+                        Image(
+                            bitmap = previewImage,
+                            contentDescription = stringResource(R.string.secondary_preview_image_desc),
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.secondary_preview_waiting),
+                            color = Color(0xFFDCE7F2)
+                        )
+                    }
+                }
+            }
+        }
+
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF121A22))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.route_option_section_title),
+                    color = Color(0xFFF7FAFC),
+                    fontWeight = FontWeight.SemiBold
+                )
+                listOf(
+                    RideRouteOptionKind.GoodRide,
+                    RideRouteOptionKind.SmallRoad,
+                    RideRouteOptionKind.AvoidSmallRoad
+                ).forEach { kind ->
+                    val option = routeOptions.firstOrNull { it.kind == kind }
+                    RouteOptionCard(
+                        kind = kind,
+                        option = option,
+                        selected = option?.routeId == selectedRouteId,
+                        onClick = { routeId ->
+                            onSelectRoute(routeId)
+                        }
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = onToggleOverview,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    if (overviewEnabled) {
+                        stringResource(R.string.navi_follow_button)
+                    } else {
+                        stringResource(R.string.navi_overview_button)
+                    }
+                )
+            }
+            Button(
+                onClick = onStartNavigation,
+                enabled = startEnabled,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    if (startRunning) {
+                        stringResource(R.string.begin_navi_running)
+                    } else {
+                        stringResource(R.string.begin_navi_button)
+                    }
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = onSimulateClick,
+                enabled = simulateEnabled,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    if (simulateRunning) {
+                        stringResource(R.string.simulate_route_running)
+                    } else {
+                        stringResource(R.string.simulate_route_button)
+                    }
+                )
+            }
+            Button(
+                onClick = onEndNavigation,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(stringResource(R.string.end_navigation_button))
+            }
+        }
+
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF121A22))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.secondary_control_settings_title),
+                    color = Color(0xFFF7FAFC),
+                    fontWeight = FontWeight.SemiBold
+                )
+                NavigationSettingSwitchRow(
+                    title = stringResource(R.string.setting_navi_traffic_line),
+                    checked = trafficEnabled,
+                    onCheckedChange = onTrafficEnabledChange
+                )
+                NavigationSettingSwitchRow(
+                    title = stringResource(R.string.setting_show_gps),
+                    checked = gpsInfoEnabled,
+                    onCheckedChange = onGpsInfoChange
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun RouteOptionCard(
+    kind: RideRouteOptionKind,
+    option: RideRouteOption?,
+    selected: Boolean,
+    onClick: (Int) -> Unit
+) {
+    val backgroundColor = when {
+        selected -> Color(0xFF1C3A2A)
+        option != null -> Color(0xFFF2F5F7)
+        else -> Color(0xFF27313B)
+    }
+    val titleColor = when {
+        selected -> Color(0xFFF6FFF8)
+        option != null -> Color(0xFF0E1720)
+        else -> Color(0xFFB7C5D3)
+    }
+    val subtitleColor = when {
+        selected -> Color(0xFFCDE7D8)
+        option != null -> Color(0xFF5A6A79)
+        else -> Color(0xFF8A98A6)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(backgroundColor, RoundedCornerShape(16.dp))
+            .clickable(enabled = option != null) {
+                option?.let { onClick(it.routeId) }
+            }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = stringResource(routeOptionBadgeRes(kind)),
+                color = subtitleColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = stringResource(routeOptionTitleRes(kind)),
+                color = titleColor,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (option != null) {
+                    stringResource(
+                        R.string.route_option_metric,
+                        String.format("%.1f", option.distanceKm),
+                        option.timeMinutes
+                    )
+                } else {
+                    stringResource(R.string.route_option_unavailable)
+                },
+                color = subtitleColor,
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+private fun routeOptionBadgeRes(kind: RideRouteOptionKind): Int {
+    return when (kind) {
+        RideRouteOptionKind.GoodRide -> R.string.route_option_1_badge
+        RideRouteOptionKind.SmallRoad -> R.string.route_option_2_badge
+        RideRouteOptionKind.AvoidSmallRoad -> R.string.route_option_3_badge
+    }
+}
+
+private fun routeOptionTitleRes(kind: RideRouteOptionKind): Int {
+    return when (kind) {
+        RideRouteOptionKind.GoodRide -> R.string.route_option_good_ride
+        RideRouteOptionKind.SmallRoad -> R.string.route_option_small_road
+        RideRouteOptionKind.AvoidSmallRoad -> R.string.route_option_avoid_small_road
+    }
+}
+
+@Composable
+private fun NavigationSettingSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            color = Color(0xFFDCE7F2),
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
+
+private fun buildRideNaviStatusText(context: Context, state: RideNaviUiState): String {
+    if (state.destination == null) {
+        return context.getString(R.string.secondary_preview_waiting)
+    }
+    return when {
+        !state.naviReady -> context.getString(R.string.route_preparing_engine)
+        state.routeStatus == RideNaviRouteStatus.WaitingLocation ->
+            context.getString(R.string.route_waiting_gps_fix)
+        state.routeStatus == RideNaviRouteStatus.Planning ->
+            context.getString(R.string.route_planning_multiple)
+        state.routeStatus == RideNaviRouteStatus.Ready -> {
+            val distanceKm = state.routeDistanceKm
+            val timeMinutes = state.routeTimeMinutes
+            if (distanceKm != null && timeMinutes != null) {
+                if (state.requiredViewLoaded) {
+                    context.getString(
+                        R.string.route_ready,
+                        String.format("%.1f", distanceKm),
+                        timeMinutes
+                    )
+                } else {
+                    context.getString(
+                        R.string.route_ready_wait_view,
+                        String.format("%.1f", distanceKm),
+                        timeMinutes
+                    )
+                }
+            } else {
+                context.getString(R.string.route_preview_ready)
+            }
+        }
+        state.routeStatus == RideNaviRouteStatus.Navigating -> {
+            state.naviInfo?.currentRoadName
+                ?.takeIf { it.isNotBlank() }
+                ?: context.getString(R.string.route_navigating)
+        }
+        state.routeStatus == RideNaviRouteStatus.Failed -> context.getString(R.string.route_failed)
+        else -> context.getString(R.string.secondary_preview_waiting)
+    }
+}
+
+@Composable
 private fun BottomTabBar(
     selectedTab: MainTab,
     onTabSelected: (MainTab) -> Unit
 ) {
-    Surface(tonalElevation = 2.dp) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            TabItem(
-                text = stringResource(R.string.tab_navigation),
-                selected = selectedTab == MainTab.Navigation,
-                onClick = { onTabSelected(MainTab.Navigation) }
-            )
-            TabItem(
-                text = stringResource(R.string.tab_settings),
-                selected = selectedTab == MainTab.Settings,
-                onClick = { onTabSelected(MainTab.Settings) }
-            )
-        }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        TabItem(
+            text = stringResource(R.string.tab_navigation),
+            selected = selectedTab == MainTab.Navigation,
+            onClick = { onTabSelected(MainTab.Navigation) }
+        )
+        TabItem(
+            text = stringResource(R.string.tab_settings),
+            selected = selectedTab == MainTab.Settings,
+            onClick = { onTabSelected(MainTab.Settings) }
+        )
     }
 }
 
@@ -1562,24 +2027,6 @@ private fun formatLocationInfo(location: Location?): String {
     }
 
     return builder.toString()
-}
-
-private fun isUsableNavigationStartLocation(location: Location?): Boolean {
-    location ?: return false
-    if (location.latitude !in -90.0..90.0 || location.longitude !in -180.0..180.0) {
-        return false
-    }
-    if (location.latitude == 0.0 && location.longitude == 0.0) {
-        return false
-    }
-    val ageMs = (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
-    if (ageMs > 15_000L) {
-        return false
-    }
-    if (location.hasAccuracy() && location.accuracy > 80f) {
-        return false
-    }
-    return true
 }
 
 private fun PoiItem.toSearchResult(): SearchResultItem? {
