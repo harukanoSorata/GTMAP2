@@ -181,3 +181,4 @@ class SpeedTestClient {
     private data class TestResult(val bytes: Int, val ms: Int)
     private data class ResultPayload(val direction: String, val bytes: Int, val ms: Int)
 }
+ 

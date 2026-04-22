@@ -8,9 +8,10 @@ import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
 import android.location.Location
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -51,12 +52,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -66,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -113,6 +117,8 @@ private enum class MainTab {
 
 class MainActivity : ComponentActivity() {
     private val hasLocationPermissionState = mutableStateOf(false)
+    private val promptState = mutableStateOf<AppPromptState?>(null)
+    private val permissionRefreshTick = mutableStateOf(0)
     private var searchRequestId = 0
     private val locationPermissions = arrayOf(
         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -123,8 +129,9 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val granted = locationPermissions.any { result[it] == true }
             hasLocationPermissionState.value = granted
+            permissionRefreshTick.value += 1
             if (!granted) {
-                Toast.makeText(this, R.string.location_permission_required, Toast.LENGTH_LONG).show()
+                showLocationPermissionPrompt()
             } else {
                 RideNaviSession.onLocationPermissionAvailable(applicationContext)
             }
@@ -136,13 +143,13 @@ class MainActivity : ComponentActivity() {
         RideNaviSession.ensureInitialized(applicationContext)
         ensureLocationPermission()
         setContent {
-            GTMAPTheme {
+            var darkModeEnabled by rememberSaveable { mutableStateOf(false) }
+            GTMAPTheme(darkTheme = darkModeEnabled, dynamicColor = false) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val context = this@MainActivity
                     val hasLocationPermission = hasLocationPermissionState.value
                     val mapView = rememberMapViewWithLifecycle()
 
-                    var selectedTab by rememberSaveable { mutableStateOf(MainTab.Navigation) }
                     var showGpsInfo by rememberSaveable {
                         mutableStateOf(SettingsStore.isShowGpsInfo(context))
                     }
@@ -188,13 +195,21 @@ class MainActivity : ComponentActivity() {
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
                     val sessionRunning by ScreencastSession.running.collectAsState()
                     val sessionStats by ScreencastSession.stats.collectAsState()
-                    val previewJpeg by ScreencastSession.previewJpeg.collectAsState()
                     val rideNaviState by RideNaviSession.uiState.collectAsState()
                     val rideDisplayState by RideNaviSession.displayState.collectAsState()
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    }
+                    var requestNotificationPermission by remember {
+                        mutableStateOf<(() -> Unit)?>(null)
+                    }
+                    var requestPairingPermissions by remember {
+                        mutableStateOf<((List<String>) -> Unit)?>(null)
+                    }
+                    var requestCameraPermission by remember {
+                        mutableStateOf<(() -> Unit)?>(null)
                     }
                     val screenCaptureLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.StartActivityForResult()
@@ -232,16 +247,17 @@ class MainActivity : ComponentActivity() {
                             screenCaptureToken = null
                             castEnabled = false
                             ScreenCaptureService.stop(context)
-                            Toast.makeText(
-                                context,
-                                R.string.cast_screen_capture_permission_denied,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            SettingsStore.setCastEnabled(context, false)
+                            showInfoPrompt(
+                                title = "录屏未开启",
+                                message = context.getString(R.string.cast_screen_capture_permission_denied)
+                            )
                         }
                     }
                     val notificationPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()
                     ) { granted ->
+                        permissionRefreshTick.value += 1
                         if (granted && pendingScreenCaptureEnable) {
                             pendingScreenCaptureEnable = false
                             val config = buildScreencastConfig(
@@ -271,11 +287,14 @@ class MainActivity : ComponentActivity() {
                             pendingScreenCaptureEnable = false
                             castEnabled = false
                             ScreenCaptureService.stop(context)
-                            Toast.makeText(
-                                context,
-                                R.string.cast_screen_capture_permission_denied,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            SettingsStore.setCastEnabled(context, false)
+                            showNotificationPermissionPrompt(
+                                onRequest = requestNotificationPermission,
+                                onCancel = {
+                                    castEnabled = false
+                                    SettingsStore.setCastEnabled(context, false)
+                                }
+                            )
                         }
                     }
                     val ensureNotificationPermission = {
@@ -287,9 +306,13 @@ class MainActivity : ComponentActivity() {
                                 Manifest.permission.POST_NOTIFICATIONS
                             ) == PackageManager.PERMISSION_GRANTED
                             if (!granted && !pendingScreenCaptureEnable) {
-                                pendingScreenCaptureEnable = true
-                                notificationPermissionLauncher.launch(
-                                    Manifest.permission.POST_NOTIFICATIONS
+                                showNotificationPermissionPrompt(
+                                    onRequest = requestNotificationPermission,
+                                    onCancel = {
+                                        pendingScreenCaptureEnable = false
+                                        castEnabled = false
+                                        SettingsStore.setCastEnabled(context, false)
+                                    }
                                 )
                             }
                             granted
@@ -318,17 +341,21 @@ class MainActivity : ComponentActivity() {
                     val pairingPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestMultiplePermissions()
                     ) { result ->
+                        permissionRefreshTick.value += 1
                         val payload = pendingPairingPayload
                         pendingPairingPayload = null
                         val denied = result.any { !it.value }
                         if (!denied && payload != null) {
                             DevicePairingCoordinator.start(context, payload)
                         } else if (denied) {
-                            Toast.makeText(
-                                context,
-                                R.string.pairing_device_permissions_denied,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            showPairingPermissionsPrompt(
+                                missingPermissions = result.filterValues { !it }.keys.toList(),
+                                onRequest = {
+                                    requestPairingPermissions?.invoke(
+                                        result.filterValues { !it }.keys.toList()
+                                    )
+                                }
+                            )
                         }
                     }
                     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
@@ -338,17 +365,19 @@ class MainActivity : ComponentActivity() {
                         }
                         val payload = parsePairingQrPayload(raw)
                         if (payload == null) {
-                            Toast.makeText(
-                                context,
-                                R.string.pairing_invalid_qr,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            showInfoPrompt(
+                                title = "二维码无效",
+                                message = context.getString(R.string.pairing_invalid_qr)
+                            )
                             return@rememberLauncherForActivityResult
                         }
                         val missingPermissions = missingPairingPermissions()
                         if (missingPermissions.isNotEmpty()) {
                             pendingPairingPayload = payload
-                            pairingPermissionLauncher.launch(missingPermissions.toTypedArray())
+                            showPairingPermissionsPrompt(
+                                missingPermissions = missingPermissions,
+                                onRequest = { requestPairingPermissions?.invoke(missingPermissions) }
+                            )
                         } else {
                             pendingPairingPayload = null
                             DevicePairingCoordinator.start(context, payload)
@@ -357,6 +386,7 @@ class MainActivity : ComponentActivity() {
                     val cameraPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()
                     ) { granted ->
+                        permissionRefreshTick.value += 1
                         if (granted) {
                             scanLauncher.launch(
                                 buildPairingScanOptions(
@@ -364,11 +394,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         } else {
-                            Toast.makeText(
-                                context,
-                                R.string.pairing_camera_permission_denied,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            showCameraPermissionPrompt(onRequest = requestCameraPermission)
                         }
                     }
                     val launchPairingScanner = {
@@ -383,8 +409,22 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         } else {
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            showCameraPermissionPrompt(onRequest = requestCameraPermission)
                         }
+                    }
+                    requestNotificationPermission = {
+                        pendingScreenCaptureEnable = true
+                        markPermissionsRequested(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    requestPairingPermissions = { permissions ->
+                        val request = permissions.toTypedArray()
+                        markPermissionsRequested(request)
+                        pairingPermissionLauncher.launch(request)
+                    }
+                    requestCameraPermission = {
+                        markPermissionsRequested(arrayOf(Manifest.permission.CAMERA))
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     }
                     var mapInitialized by remember { mutableStateOf(false) }
                     var locationListenerSet by remember { mutableStateOf(false) }
@@ -398,33 +438,32 @@ class MainActivity : ComponentActivity() {
                     var selectedDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     var suppressNextSearch by remember { mutableStateOf(false) }
                     val activity = this@MainActivity
-
-                    val castStatusText = when {
-                        sessionRunning -> stringResource(R.string.cast_status_virtual_navigating)
-                        castEnabled -> stringResource(R.string.cast_status_virtual_placeholder)
-                        else -> stringResource(R.string.cast_status_stopped)
-                    }
-                    val castStatsText = if (sessionRunning) {
-                        val lastKb = sessionStats.lastFrameBytes / 1024
-                        val err = sessionStats.lastError?.let { " err=$it" } ?: ""
-                        val sendFails = if (sessionStats.sendFails > 0) " drop=${sessionStats.sendFails}" else ""
-                        "发送: %.1f fps, %.0f kbps, last=%d KB enc=%.1fms send=%.1fms total=%.1fms%s%s".format(
-                            sessionStats.fps,
-                            sessionStats.kbps,
-                            lastKb,
-                            sessionStats.avgEncodeMs,
-                            sessionStats.avgSendMs,
-                            sessionStats.avgTotalMs,
-                            sendFails,
-                            err
-                        )
-                    } else {
-                        ""
-                    }
+                    val permissionVersion = permissionRefreshTick.value
                     val showPhoneNavigationControl = sessionRunning && rideNaviState.destination != null
-                    val previewImage = remember(previewJpeg) {
-                        previewJpeg?.let { bytes ->
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    val permissionItems = remember(permissionVersion, hasLocationPermission) {
+                        activity.buildManagedPermissionItems()
+                    }
+                    val previewJpegState =
+                        if (showPhoneNavigationControl) {
+                            ScreencastSession.previewJpeg.collectAsState()
+                        } else {
+                            remember { mutableStateOf<ByteArray?>(null) }
+                        }
+                    val previewJpeg = previewJpegState.value
+                    val previewImage by produceState<ImageBitmap?>(
+                        initialValue = null,
+                        key1 = showPhoneNavigationControl,
+                        key2 = previewJpeg
+                    ) {
+                        if (!showPhoneNavigationControl || previewJpeg == null) {
+                            value = null
+                            return@produceState
+                        }
+                        val bytes = previewJpeg
+                        value = withContext(Dispatchers.Default) {
+                            bytes?.let {
+                                BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+                            }
                         }
                     }
                     LaunchedEffect(sessionRunning) {
@@ -434,7 +473,6 @@ class MainActivity : ComponentActivity() {
                     }
                     LaunchedEffect(showPhoneNavigationControl) {
                         if (!showPhoneNavigationControl) {
-                            selectedTab = MainTab.Navigation
                             lastLocation?.let { location ->
                                 mapView.map.myLocationStyle = MyLocationStyle().apply {
                                     myLocationType(MyLocationStyle.LOCATION_TYPE_FOLLOW)
@@ -463,11 +501,15 @@ class MainActivity : ComponentActivity() {
                             DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
                             castEnabled = true
                         }
-                        Toast.makeText(
-                            context,
-                            getString(R.string.pairing_device_connected, discoveredIp),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        showPrompt(
+                            AppPromptState(
+                                title = "设备已连接",
+                                message = getString(R.string.pairing_device_connected, discoveredIp),
+                                tone = AppPromptTone.Success,
+                                confirmLabel = "",
+                                autoDismissMillis = 1600L
+                            )
+                        )
                     }
 
                     LaunchedEffect(
@@ -483,6 +525,7 @@ class MainActivity : ComponentActivity() {
                         castContrastPercent,
                         castSaturationPercent,
                         castSharpenPercent,
+                        permissionVersion,
                         screenCaptureToken,
                         sessionRunning
                     ) {
@@ -507,11 +550,10 @@ class MainActivity : ComponentActivity() {
                             castSharpenPercent
                         )
                         if (config == null) {
-                            Toast.makeText(
-                                context,
-                                R.string.cast_config_invalid,
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            showInfoPrompt(
+                                title = "投屏配置不可用",
+                                message = context.getString(R.string.cast_config_invalid)
+                            )
                             castEnabled = false
                             SettingsStore.setCastEnabled(context, false)
                             ScreenCaptureService.stop(context)
@@ -579,20 +621,10 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
-
-                    Scaffold(
-                        bottomBar = {
-                            BottomTabBar(
-                                selectedTab = selectedTab,
-                                onTabSelected = { selectedTab = it }
-                            )
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
+                    GtHtmlReplicaApp(
+                        darkMode = darkModeEnabled,
+                        onDarkModeChange = { darkModeEnabled = it },
+                        mapContent = {
                             if (!showPhoneNavigationControl) {
                                 AndroidView(
                                     factory = { mapView },
@@ -619,218 +651,199 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                             }
-
-                            if (selectedTab == MainTab.Navigation && showPhoneNavigationControl) {
-                                PhoneNavigationControlPane(
-                                    modifier = Modifier.fillMaxSize(),
-                                    previewImage = previewImage,
-                                    statusText = buildRideNaviStatusText(context, rideNaviState),
-                                    routeOptions = rideNaviState.routeOptions,
-                                    selectedRouteId = rideNaviState.selectedRouteId,
-                                    overviewEnabled = rideDisplayState.showMode == AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW,
-                                    startEnabled = rideNaviState.routeReady &&
-                                        rideNaviState.requiredViewLoaded &&
-                                        (!rideNaviState.naviStarted || rideNaviState.isSimulating),
-                                    startRunning = rideNaviState.naviStarted && !rideNaviState.isSimulating,
-                                    simulateEnabled = rideNaviState.routeReady &&
-                                        rideNaviState.requiredViewLoaded &&
-                                        !rideNaviState.isSimulating,
-                                    simulateRunning = rideNaviState.isSimulating,
-                                    onSelectRoute = { routeId ->
-                                        if (!RideNaviSession.selectRoute(routeId)) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.route_failed,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                    onToggleOverview = {
-                                        val nextMode = if (rideDisplayState.showMode == AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW) {
-                                            AMapNaviViewShowMode.SHOW_MODE_LOCK_CAR
-                                        } else {
-                                            AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW
-                                        }
-                                        RideNaviSession.updateDisplayState(RideNaviDisplayState(showMode = nextMode))
-                                    },
-                                    onStartNavigation = {
-                                        val started = RideNaviSession.startGpsNavigation()
-                                        if (!started) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.begin_navi_unavailable,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                    onSimulateClick = {
-                                        val started = RideNaviSession.startSimulationNavigation()
-                                        if (!started) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.simulate_route_unavailable,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                    onEndNavigation = {
-                                        RideNaviSession.endNavigation(stopGps = false)
-                                    },
-                                    trafficEnabled = rideDisplayState.trafficLine == true,
-                                    onTrafficEnabledChange = { enabled ->
-                                        RideNaviSession.updateDisplayState(RideNaviDisplayState(trafficLine = enabled))
-                                    },
-                                    gpsInfoEnabled = showGpsInfo,
-                                    onGpsInfoChange = { enabled ->
-                                        showGpsInfo = enabled
-                                        SettingsStore.setShowGpsInfo(context, enabled)
-                                    }
+                        },
+                        showPhoneNavigationControl = showPhoneNavigationControl,
+                        previewImage = previewImage,
+                        rideNaviState = rideNaviState,
+                        statusText = buildRideNaviStatusText(context, rideNaviState),
+                        routeOptions = rideNaviState.routeOptions,
+                        selectedRouteId = rideNaviState.selectedRouteId,
+                        searchKeyword = searchKeyword,
+                        onSearchKeywordChange = {
+                            suppressNextSearch = false
+                            searchKeyword = it
+                            selectedDestination = null
+                        },
+                        searchResults = searchResults,
+                        searching = searching,
+                        searchError = searchError,
+                        searchPerformed = searchPerformed,
+                        selectedDestination = selectedDestination,
+                        onSelectResult = { result ->
+                            activity.searchRequestId++
+                            suppressNextSearch = true
+                            selectedDestination = result
+                            searchKeyword = result.name
+                            searchResults = emptyList()
+                            searchPerformed = false
+                            searchError = null
+                            searching = false
+                        },
+                        onRequestNavigation = {
+                            if (!hasLocationPermission) {
+                                showLocationPermissionPrompt(
+                                    onRequest = { activity.ensureLocationPermission() }
                                 )
-                            } else if (selectedTab == MainTab.Navigation) {
-                                NavigationOverlay(
-                                    searchKeyword = searchKeyword,
-                                    onSearchKeywordChange = {
-                                        suppressNextSearch = false
-                                        searchKeyword = it
-                                        selectedDestination = null
-                                    },
-                                    searchResults = searchResults,
-                                    searching = searching,
-                                    searchError = searchError,
-                                    searchPerformed = searchPerformed,
-                                    selectedDestination = selectedDestination,
-                                    onSelectResult = { result ->
-                                        activity.searchRequestId++
-                                        suppressNextSearch = true
-                                        selectedDestination = result
-                                        searchKeyword = result.name
-                                        searchResults = emptyList()
-                                        searchPerformed = false
-                                        searchError = null
-                                        searching = false
-                                    },
-                                    onStartNavigation = {
-                                        if (!hasLocationPermission) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.location_permission_required,
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            activity.ensureLocationPermission()
-                                            return@NavigationOverlay
-                                        }
-                                        val destination = selectedDestination
-                                        if (destination == null) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.error_select_destination,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                            return@NavigationOverlay
-                                        }
-                                        activity.startRideNavigation(
-                                            destination = destination,
-                                            preferSecondaryOnly = sessionRunning
-                                        )
-                                    }
+                                return@GtHtmlReplicaApp
+                            }
+                            val destination = selectedDestination
+                            if (destination == null) {
+                                showInfoPrompt(
+                                    title = "请选择目的地",
+                                    message = context.getString(R.string.error_select_destination)
                                 )
-                                if (showGpsInfo) {
-                                    Text(
-                                        text = formatLocationInfo(lastLocation),
-                                        fontSize = 11.sp,
-                                        lineHeight = 13.sp,
-                                        modifier = Modifier
-                                            .padding(16.dp)
-                                            .background(Color(0xCCFFFFFF), RoundedCornerShape(8.dp))
-                                            .padding(8.dp)
-                                            .align(Alignment.BottomStart)
-                                    )
-                                }
-                            } else {
-                                SettingsScreen(
-                                    showGpsInfo = showGpsInfo,
-                                    onShowGpsInfoChange = { enabled ->
-                                        showGpsInfo = enabled
-                                        SettingsStore.setShowGpsInfo(context, enabled)
-                                    },
-                                    pairingState = pairingState,
-                                    onStartPairingClick = launchPairingScanner,
-                                    streamModeSelected = streamModeSelected,
-                                    onSelectStreamMode = {
-                                        if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.cast_mode_requires_device,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        } else {
-                                            streamModeSelected = true
-                                            SettingsStore.setCastEnabled(context, true)
-                                            castEnabled = true
-                                        }
-                                    },
-                                    onSelectDashboardMode = {
-                                        streamModeSelected = false
-                                        SettingsStore.setCastEnabled(context, false)
-                                        castEnabled = false
-                                        ScreenCaptureService.stop(context)
-                                        if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.cast_mode_requires_device,
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                    castJpegQuality = castJpegQuality,
-                                    onCastJpegQualityChange = { quality ->
-                                        castJpegQuality = quality
-                                        SettingsStore.setCastJpegQuality(context, quality)
-                                    },
-                                    castGrayscale = castGrayscale,
-                                    onCastGrayscaleChange = { enabled ->
-                                        castGrayscale = enabled
-                                        SettingsStore.setCastGrayscale(context, enabled)
-                                    },
-                                    castRoiEnabled = castRoiEnabled,
-                                    onCastRoiEnabledChange = { enabled ->
-                                        castRoiEnabled = enabled
-                                        SettingsStore.setCastRoiEnabled(context, enabled)
-                                    },
-                                    castRoiBlockW = castRoiBlockW,
-                                    castRoiBlockH = castRoiBlockH,
-                                    onCastRoiBlockChange = { w, h ->
-                                        castRoiBlockW = w
-                                        castRoiBlockH = h
-                                        SettingsStore.setCastRoiBlockWidth(context, w)
-                                        SettingsStore.setCastRoiBlockHeight(context, h)
-                                    },
-                                    castPosterizeStep = castPosterizeStep,
-                                    onCastPosterizeStepChange = { value ->
-                                        castPosterizeStep = value
-                                        SettingsStore.setCastPosterizeStep(context, value)
-                                    },
-                                    castContrastPercent = castContrastPercent,
-                                    onCastContrastPercentChange = { value ->
-                                        castContrastPercent = value
-                                        SettingsStore.setCastContrastPercent(context, value)
-                                    },
-                                    castSaturationPercent = castSaturationPercent,
-                                    onCastSaturationPercentChange = { value ->
-                                        castSaturationPercent = value
-                                        SettingsStore.setCastSaturationPercent(context, value)
-                                    },
-                                    castSharpenPercent = castSharpenPercent,
-                                    onCastSharpenPercentChange = { value ->
-                                        castSharpenPercent = value
-                                        SettingsStore.setCastSharpenPercent(context, value)
-                                    },
-                                    castStatus = castStatusText,
-                                    castStats = castStatsText
+                                return@GtHtmlReplicaApp
+                            }
+                            activity.startRideNavigation(
+                                destination = destination,
+                                preferSecondaryOnly = sessionRunning
+                            )
+                        },
+                        onSelectRoute = { routeId ->
+                            if (!RideNaviSession.selectRoute(routeId)) {
+                                showInfoPrompt(
+                                    title = "路线切换失败",
+                                    message = context.getString(R.string.route_failed)
                                 )
                             }
-                        }
-                    }
+                        },
+                        onStartNavigation = {
+                            val started = RideNaviSession.startGpsNavigation()
+                            if (!started) {
+                                showInfoPrompt(
+                                    title = "暂时不能开始导航",
+                                    message = context.getString(R.string.begin_navi_unavailable)
+                                )
+                            }
+                        },
+                        onSimulateClick = {
+                            val started = RideNaviSession.startSimulationNavigation()
+                            if (!started) {
+                                showInfoPrompt(
+                                    title = "暂时不能开始模拟",
+                                    message = context.getString(R.string.simulate_route_unavailable)
+                                )
+                            }
+                        },
+                        onEndNavigation = {
+                            RideNaviSession.endNavigation(stopGps = false)
+                        },
+                        isThreeDimensionalView = (rideDisplayState.tilt ?: 55) > 0,
+                        zoomLevel = rideDisplayState.zoom ?: 16,
+                        onSetThreeDimensionalView = { enabled ->
+                            RideNaviSession.setPerspectiveMode(enabled)
+                        },
+                        onAdjustZoom = { delta ->
+                            RideNaviSession.adjustZoom(delta)
+                        },
+                        lastLocation = lastLocation,
+                        showGpsInfo = showGpsInfo,
+                        onShowGpsInfoChange = { enabled ->
+                            showGpsInfo = enabled
+                            SettingsStore.setShowGpsInfo(context, enabled)
+                        },
+                        pairingState = pairingState,
+                        onStartPairingClick = launchPairingScanner,
+                        permissionItems = permissionItems,
+                        onEnablePermission = { type ->
+                            activity.requestManagedPermission(
+                                type = type,
+                                locationPermissionLauncher = {
+                                    markPermissionsRequested(locationPermissions)
+                                    locationPermissionLauncher.launch(locationPermissions)
+                                },
+                                cameraPermissionLauncher = {
+                                    markPermissionsRequested(arrayOf(Manifest.permission.CAMERA))
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                },
+                                pairingPermissionLauncher = { permissions ->
+                                    markPermissionsRequested(permissions)
+                                    pairingPermissionLauncher.launch(permissions)
+                                },
+                                notificationPermissionLauncher = {
+                                    markPermissionsRequested(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            )
+                        },
+                        onDisablePermission = { type ->
+                            activity.confirmDisableManagedPermission(type)
+                        },
+                        streamModeSelected = streamModeSelected,
+                        onSelectStreamMode = {
+                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)) {
+                                showInfoPrompt(
+                                    title = "设备未连接",
+                                    message = context.getString(R.string.cast_mode_requires_device)
+                                )
+                            } else {
+                                streamModeSelected = true
+                                SettingsStore.setCastEnabled(context, true)
+                                castEnabled = true
+                            }
+                        },
+                        onSelectDashboardMode = {
+                            streamModeSelected = false
+                            SettingsStore.setCastEnabled(context, false)
+                            castEnabled = false
+                            ScreenCaptureService.stop(context)
+                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
+                                showInfoPrompt(
+                                    title = "设备未连接",
+                                    message = context.getString(R.string.cast_mode_requires_device)
+                                )
+                            }
+                        },
+                        castEnabled = castEnabled,
+                        sessionRunning = sessionRunning,
+                        sessionStats = sessionStats,
+                        castJpegQuality = castJpegQuality,
+                        onCastJpegQualityChange = { quality ->
+                            castJpegQuality = quality
+                            SettingsStore.setCastJpegQuality(context, quality)
+                        },
+                        castGrayscale = castGrayscale,
+                        onCastGrayscaleChange = { enabled ->
+                            castGrayscale = enabled
+                            SettingsStore.setCastGrayscale(context, enabled)
+                        },
+                        castRoiEnabled = castRoiEnabled,
+                        onCastRoiEnabledChange = { enabled ->
+                            castRoiEnabled = enabled
+                            SettingsStore.setCastRoiEnabled(context, enabled)
+                        },
+                        castRoiBlockW = castRoiBlockW,
+                        castRoiBlockH = castRoiBlockH,
+                        onCastRoiBlockChange = { w, h ->
+                            castRoiBlockW = w
+                            castRoiBlockH = h
+                            SettingsStore.setCastRoiBlockWidth(context, w)
+                            SettingsStore.setCastRoiBlockHeight(context, h)
+                        },
+                        castPosterizeStep = castPosterizeStep,
+                        onCastPosterizeStepChange = { value ->
+                            castPosterizeStep = value
+                            SettingsStore.setCastPosterizeStep(context, value)
+                        },
+                        castContrastPercent = castContrastPercent,
+                        onCastContrastPercentChange = { value ->
+                            castContrastPercent = value
+                            SettingsStore.setCastContrastPercent(context, value)
+                        },
+                        castSaturationPercent = castSaturationPercent,
+                        onCastSaturationPercentChange = { value ->
+                            castSaturationPercent = value
+                            SettingsStore.setCastSaturationPercent(context, value)
+                        },
+                        castSharpenPercent = castSharpenPercent,
+                        onCastSharpenPercentChange = { value ->
+                            castSharpenPercent = value
+                            SettingsStore.setCastSharpenPercent(context, value)
+                        },
+                        appPromptState = promptState.value,
+                        onDismissAppPrompt = { dismissPrompt() },
+                        onShowPrompt = { prompt -> showPrompt(prompt) }
+                    )
                 }
             }
         }
@@ -840,11 +853,18 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        hasLocationPermissionState.value = hasLocationPermission()
+        permissionRefreshTick.value += 1
+    }
+
     private fun ensureLocationPermission() {
         if (hasLocationPermission()) {
             hasLocationPermissionState.value = true
             RideNaviSession.onLocationPermissionAvailable(applicationContext)
         } else {
+            markPermissionsRequested(locationPermissions)
             locationPermissionLauncher.launch(locationPermissions)
         }
     }
@@ -853,6 +873,332 @@ class MainActivity : ComponentActivity() {
         return locationPermissions.any { permission ->
             ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
         }
+    }
+
+    private fun dismissPrompt() {
+        promptState.value = null
+    }
+
+    private fun showPrompt(state: AppPromptState) {
+        promptState.value = state
+    }
+
+    private fun showInfoPrompt(
+        title: String,
+        message: String,
+        tone: AppPromptTone = AppPromptTone.Info
+    ) {
+        showPrompt(
+            AppPromptState(
+                title = title,
+                message = message,
+                tone = tone
+            )
+        )
+    }
+
+    private fun buildManagedPermissionItems(): List<ManagedPermissionUiItem> {
+        val items = mutableListOf<ManagedPermissionUiItem>()
+        items += ManagedPermissionUiItem(
+            type = ManagedPermissionType.Location,
+            title = "定位权限",
+            summary = "用于定位当前位置、规划路线和开启骑行导航。",
+            status = if (hasLocationPermission()) "已开启" else "未开启",
+            granted = hasLocationPermission()
+        )
+        items += ManagedPermissionUiItem(
+            type = ManagedPermissionType.Camera,
+            title = "相机权限",
+            summary = "用于扫描设备二维码，建立副屏设备连接。",
+            status = if (hasPermission(Manifest.permission.CAMERA)) "已开启" else "未开启",
+            granted = hasPermission(Manifest.permission.CAMERA)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            items += ManagedPermissionUiItem(
+                type = ManagedPermissionType.BluetoothConnect,
+                title = "蓝牙连接",
+                summary = "用于向设备发送配网信息并维持蓝牙配对链路。",
+                status = if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) "已开启" else "未开启",
+                granted = hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            items += ManagedPermissionUiItem(
+                type = ManagedPermissionType.NearbyDevices,
+                title = "附近设备",
+                summary = "用于发现附近设备并完成扫码后的连接流程。",
+                status = if (hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)) "已开启" else "未开启",
+                granted = hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+            )
+            items += ManagedPermissionUiItem(
+                type = ManagedPermissionType.Notifications,
+                title = "通知权限",
+                summary = "用于后台投屏、前台服务和关键运行提醒。",
+                status = if (hasPermission(Manifest.permission.POST_NOTIFICATIONS)) "已开启" else "未开启",
+                granted = hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+            )
+        }
+        return items
+    }
+
+    private fun requestManagedPermission(
+        type: ManagedPermissionType,
+        locationPermissionLauncher: () -> Unit,
+        cameraPermissionLauncher: () -> Unit,
+        pairingPermissionLauncher: (Array<String>) -> Unit,
+        notificationPermissionLauncher: () -> Unit
+    ) {
+        when (type) {
+            ManagedPermissionType.Location -> {
+                if (!hasLocationPermission()) {
+                    if (shouldOpenPermissionSettings(locationPermissions.toList())) {
+                        openPermissionSettings(type)
+                    } else {
+                        locationPermissionLauncher()
+                    }
+                }
+            }
+            ManagedPermissionType.Camera -> {
+                if (!hasPermission(Manifest.permission.CAMERA)) {
+                    if (shouldOpenPermissionSettings(listOf(Manifest.permission.CAMERA))) {
+                        openPermissionSettings(type)
+                    } else {
+                        cameraPermissionLauncher()
+                    }
+                }
+            }
+            ManagedPermissionType.BluetoothConnect -> {
+                val permissions = permissionsFor(type).filterNot(::hasPermission)
+                if (permissions.isNotEmpty()) {
+                    if (shouldOpenPermissionSettings(permissions)) {
+                        openPermissionSettings(type)
+                    } else {
+                        pairingPermissionLauncher(permissions.toTypedArray())
+                    }
+                }
+            }
+            ManagedPermissionType.NearbyDevices -> {
+                val permissions = permissionsFor(type).filterNot(::hasPermission)
+                if (permissions.isNotEmpty()) {
+                    if (shouldOpenPermissionSettings(permissions)) {
+                        openPermissionSettings(type)
+                    } else {
+                        pairingPermissionLauncher(permissions.toTypedArray())
+                    }
+                }
+            }
+            ManagedPermissionType.Notifications -> {
+                val permissions = permissionsFor(type).filterNot(::hasPermission)
+                if (permissions.isNotEmpty()) {
+                    if (shouldOpenPermissionSettings(permissions)) {
+                        openPermissionSettings(type)
+                    } else {
+                        notificationPermissionLauncher()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmDisableManagedPermission(type: ManagedPermissionType) {
+        showPrompt(
+            AppPromptState(
+                title = "关闭${permissionTitle(type)}？",
+                message = "${permissionDisableWarning(type)}\n\n受 Android 系统限制，继续后会跳转到系统设置完成关闭。",
+                tone = AppPromptTone.Warning,
+                confirmLabel = "继续关闭",
+                dismissLabel = "取消",
+                onConfirm = { disableManagedPermission(type) }
+            )
+        )
+    }
+
+    private fun disableManagedPermission(type: ManagedPermissionType) {
+        val permissions = permissionsFor(type)
+            .filter(::hasPermission)
+        if (permissions.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            revokeSelfPermissionsOnKill(permissions)
+        }
+        openPermissionSettings(type)
+    }
+
+    private fun showLocationPermissionPrompt(onRequest: (() -> Unit)? = null) {
+        val missing = locationPermissions.filterNot(::hasPermission)
+        val openSettings = shouldOpenPermissionSettings(missing)
+        showPrompt(
+            AppPromptState(
+                title = "需要定位权限",
+                message = "没有定位权限时，地图无法定位当前位置，也不能正常规划和开始骑行导航。",
+                tone = AppPromptTone.Warning,
+                confirmLabel = if (openSettings) "去设置" else "开启权限",
+                dismissLabel = "稍后",
+                onConfirm = {
+                    if (openSettings) {
+                        openPermissionSettings(ManagedPermissionType.Location)
+                    } else {
+                        onRequest?.invoke() ?: ensureLocationPermission()
+                    }
+                }
+            )
+        )
+    }
+
+    private fun showCameraPermissionPrompt(onRequest: (() -> Unit)? = null) {
+        val openSettings = shouldOpenPermissionSettings(listOf(Manifest.permission.CAMERA))
+        showPrompt(
+            AppPromptState(
+                title = "需要相机权限",
+                message = "没有相机权限时，无法扫描设备二维码，也就不能继续连接副屏设备。",
+                tone = AppPromptTone.Warning,
+                confirmLabel = if (openSettings) "去设置" else "开启权限",
+                dismissLabel = "稍后",
+                onConfirm = {
+                    if (openSettings) {
+                        openPermissionSettings(ManagedPermissionType.Camera)
+                    } else {
+                        onRequest?.invoke()
+                    }
+                }
+            )
+        )
+    }
+
+    private fun showNotificationPermissionPrompt(
+        onRequest: (() -> Unit)? = null,
+        onCancel: (() -> Unit)? = null
+    ) {
+        val permissions = permissionsFor(ManagedPermissionType.Notifications).filterNot(::hasPermission)
+        val openSettings = shouldOpenPermissionSettings(permissions)
+        showPrompt(
+            AppPromptState(
+                title = "需要通知权限",
+                message = "后台投屏和前台服务需要通知权限才能稳定运行；关闭后系统可能直接中断相关功能。",
+                tone = AppPromptTone.Warning,
+                confirmLabel = if (openSettings) "去设置" else "开启权限",
+                dismissLabel = "稍后",
+                onConfirm = {
+                    if (openSettings) {
+                        openPermissionSettings(ManagedPermissionType.Notifications)
+                    } else {
+                        onRequest?.invoke()
+                    }
+                },
+                onDismiss = onCancel
+            )
+        )
+    }
+
+    private fun showPairingPermissionsPrompt(
+        missingPermissions: List<String>,
+        onRequest: (() -> Unit)? = null
+    ) {
+        val openSettings = shouldOpenPermissionSettings(missingPermissions)
+        showPrompt(
+            AppPromptState(
+                title = "需要设备连接权限",
+                message = "没有蓝牙连接或附近设备权限时，扫码后无法把热点信息发送到设备，也无法完成副屏连接。",
+                tone = AppPromptTone.Warning,
+                confirmLabel = if (openSettings) "去设置" else "开启权限",
+                dismissLabel = "稍后",
+                onConfirm = {
+                    if (openSettings) {
+                        openPermissionSettings(
+                            if (missingPermissions.contains(Manifest.permission.NEARBY_WIFI_DEVICES)) {
+                                ManagedPermissionType.NearbyDevices
+                            } else {
+                                ManagedPermissionType.BluetoothConnect
+                            }
+                        )
+                    } else {
+                        onRequest?.invoke()
+                    }
+                }
+            )
+        )
+    }
+
+    private fun permissionTitle(type: ManagedPermissionType): String {
+        return when (type) {
+            ManagedPermissionType.Location -> "定位权限"
+            ManagedPermissionType.Camera -> "相机权限"
+            ManagedPermissionType.BluetoothConnect -> "蓝牙连接"
+            ManagedPermissionType.NearbyDevices -> "附近设备"
+            ManagedPermissionType.Notifications -> "通知权限"
+        }
+    }
+
+    private fun permissionDisableWarning(type: ManagedPermissionType): String {
+        return when (type) {
+            ManagedPermissionType.Location -> "关闭后将无法定位当前位置，也无法正常算路和导航。"
+            ManagedPermissionType.Camera -> "关闭后将无法扫描设备二维码。"
+            ManagedPermissionType.BluetoothConnect -> "关闭后将无法通过蓝牙继续完成设备配对。"
+            ManagedPermissionType.NearbyDevices -> "关闭后将无法发现附近设备并完成连接。"
+            ManagedPermissionType.Notifications -> "关闭后后台投屏和前台服务提醒可能被系统终止。"
+        }
+    }
+
+    private fun permissionsFor(type: ManagedPermissionType): List<String> {
+        return when (type) {
+            ManagedPermissionType.Location -> locationPermissions.toList()
+            ManagedPermissionType.Camera -> listOf(Manifest.permission.CAMERA)
+            ManagedPermissionType.BluetoothConnect -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    listOf(Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    emptyList()
+                }
+            }
+            ManagedPermissionType.NearbyDevices -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+                } else {
+                    emptyList()
+                }
+            }
+            ManagedPermissionType.Notifications -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    listOf(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    emptyList()
+                }
+            }
+        }
+    }
+
+    private fun shouldOpenPermissionSettings(missingPermissions: List<String>): Boolean {
+        if (missingPermissions.isEmpty()) {
+            return false
+        }
+        return missingPermissions.all { permission ->
+            SettingsStore.hasRequestedPermission(this, permission) &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(this, permission)
+        }
+    }
+
+    private fun markPermissionsRequested(permissions: Array<String>) {
+        permissions.forEach { permission ->
+            SettingsStore.markPermissionRequested(this, permission)
+        }
+    }
+
+    private fun hasPermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun openPermissionSettings(type: ManagedPermissionType) {
+        val intent = if (type == ManagedPermissionType.Notifications &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        ) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)
+            )
+        }
+        startActivity(intent)
     }
 
     private fun parsePort(input: String): Int? {
@@ -953,7 +1299,10 @@ class MainActivity : ComponentActivity() {
                 requiredViewId = RideNaviPresentation.VIEW_ID
             )
             if (!started) {
-                Toast.makeText(this, R.string.navi_init_failed, Toast.LENGTH_LONG).show()
+                showInfoPrompt(
+                    title = "导航初始化失败",
+                    message = getString(R.string.navi_init_failed)
+                )
             }
             return
         }
@@ -1958,7 +2307,8 @@ private fun buildPairingScanOptions(prompt: String): ScanOptions {
         setDesiredBarcodeFormats(ScanOptions.QR_CODE)
         setPrompt(prompt)
         setBeepEnabled(false)
-        setOrientationLocked(false)
+        setCaptureActivity(QrScanActivity::class.java)
+        setOrientationLocked(true)
     }
 }
 

@@ -1,0 +1,3912 @@
+package com.gtapp.gtmap
+
+import android.location.Location
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Feedback
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.gtapp.gtmap.pairing.PairingStatus
+import com.gtapp.gtmap.pairing.PairingUiState
+import com.gtapp.gtmap.screencast.ScreencastStats
+import kotlin.math.roundToInt
+import kotlin.random.Random
+import kotlinx.coroutines.delay
+
+private enum class HtmlReplicaTab {
+    Home,
+    Settings
+}
+
+private data class StreamPoint(
+    val kbps: Float = 0f,
+    val fps: Float = 0f,
+    val last: Float = 0f,
+    val enc: Float = 0f,
+    val send: Float = 0f,
+    val total: Float = 0f,
+    val errors: Long = 0L
+)
+
+private data class ArrowListItem(
+    val label: String,
+    val onClick: (() -> Unit)? = null
+)
+
+private object HtmlReplicaColors {
+    val Primary = Color(0xFF0066FF)
+    val PrimaryDark = Color(0xFF0052CC)
+    val SurfaceLight = Color(0xFFF3F4F6)
+    val SurfaceDark = Color(0xFF121212)
+    val CardLight = Color(0xFFFFFFFF)
+    val CardDark = Color(0xFF1E1E1E)
+    val PanelLight = Color(0xFFF9FAFB)
+    val PanelDark = Color(0xFF191919)
+    val BorderLight = Color(0xFFE5E7EB)
+    val BorderDark = Color(0xFF2A2A2A)
+    val SubtitleLight = Color(0xFF6B7280)
+    val SubtitleDark = Color(0xFF9CA3AF)
+}
+
+@Composable
+fun GtHtmlReplicaApp(
+    darkMode: Boolean,
+    onDarkModeChange: (Boolean) -> Unit,
+    mapContent: @Composable BoxScope.() -> Unit,
+    showPhoneNavigationControl: Boolean,
+    previewImage: ImageBitmap?,
+    rideNaviState: RideNaviUiState,
+    statusText: String,
+    routeOptions: List<RideRouteOption>,
+    selectedRouteId: Int?,
+    searchKeyword: String,
+    onSearchKeywordChange: (String) -> Unit,
+    searchResults: List<SearchResultItem>,
+    searching: Boolean,
+    searchError: String?,
+    searchPerformed: Boolean,
+    selectedDestination: SearchResultItem?,
+    onSelectResult: (SearchResultItem) -> Unit,
+    onRequestNavigation: () -> Unit,
+    onSelectRoute: (Int) -> Unit,
+    onStartNavigation: () -> Unit,
+    onSimulateClick: () -> Unit,
+    onEndNavigation: () -> Unit,
+    isThreeDimensionalView: Boolean,
+    zoomLevel: Int,
+    onSetThreeDimensionalView: (Boolean) -> Unit,
+    onAdjustZoom: (Int) -> Unit,
+    lastLocation: Location?,
+    showGpsInfo: Boolean,
+    onShowGpsInfoChange: (Boolean) -> Unit,
+    pairingState: PairingUiState,
+    onStartPairingClick: () -> Unit,
+    permissionItems: List<ManagedPermissionUiItem>,
+    onEnablePermission: (ManagedPermissionType) -> Unit,
+    onDisablePermission: (ManagedPermissionType) -> Unit,
+    streamModeSelected: Boolean,
+    onSelectStreamMode: () -> Unit,
+    onSelectDashboardMode: () -> Unit,
+    castEnabled: Boolean,
+    sessionRunning: Boolean,
+    sessionStats: ScreencastStats,
+    castJpegQuality: Int,
+    onCastJpegQualityChange: (Int) -> Unit,
+    castGrayscale: Boolean,
+    onCastGrayscaleChange: (Boolean) -> Unit,
+    castRoiEnabled: Boolean,
+    onCastRoiEnabledChange: (Boolean) -> Unit,
+    castRoiBlockW: Int,
+    castRoiBlockH: Int,
+    onCastRoiBlockChange: (Int, Int) -> Unit,
+    castPosterizeStep: Int,
+    onCastPosterizeStepChange: (Int) -> Unit,
+    castContrastPercent: Int,
+    onCastContrastPercentChange: (Int) -> Unit,
+    castSaturationPercent: Int,
+    onCastSaturationPercentChange: (Int) -> Unit,
+    castSharpenPercent: Int,
+    onCastSharpenPercentChange: (Int) -> Unit,
+    appPromptState: AppPromptState?,
+    onDismissAppPrompt: () -> Unit,
+    onShowPrompt: (AppPromptState) -> Unit
+) {
+    val context = LocalContext.current
+    var selectedTab by rememberSaveable { mutableStateOf(HtmlReplicaTab.Home) }
+    var searchPanelOpen by rememberSaveable { mutableStateOf(false) }
+    var showUserProfile by rememberSaveable { mutableStateOf(false) }
+    var showPermissionManager by rememberSaveable { mutableStateOf(false) }
+    var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
+    var showStreamStatus by rememberSaveable { mutableStateOf(false) }
+    var showLoginModal by rememberSaveable { mutableStateOf(false) }
+    var showAdvancedWarning by rememberSaveable { mutableStateOf(false) }
+    var advancedAccepted by rememberSaveable { mutableStateOf(false) }
+    var advancedWarningChecked by rememberSaveable { mutableStateOf(false) }
+    var advancedCountdown by rememberSaveable { mutableIntStateOf(8) }
+    var regionTapCount by rememberSaveable { mutableIntStateOf(0) }
+    var devSimEnabled by rememberSaveable { mutableStateOf(false) }
+    var routeLoadingVisible by remember { mutableStateOf(false) }
+    var routeLoadingStartAt by remember { mutableStateOf(0L) }
+    var loginSubmitting by rememberSaveable { mutableStateOf(false) }
+    val navigationEnabled = pairingState.status == PairingStatus.DeviceReady
+
+    val liveStats by rememberUpdatedState(sessionStats)
+    val liveRunning by rememberUpdatedState(sessionRunning)
+    val streamHistory = remember {
+        mutableStateListOf<StreamPoint>().apply {
+            repeat(40) { add(StreamPoint()) }
+        }
+    }
+
+    LaunchedEffect(showPhoneNavigationControl) {
+        if (!showPhoneNavigationControl) {
+            selectedTab = HtmlReplicaTab.Home
+        }
+        if (showPhoneNavigationControl) {
+            searchPanelOpen = false
+            val elapsed = System.currentTimeMillis() - routeLoadingStartAt
+            val remaining = (1200L - elapsed).coerceAtLeast(0L)
+            delay(remaining)
+            routeLoadingVisible = false
+        }
+    }
+
+    LaunchedEffect(rideNaviState.routeStatus) {
+        if (rideNaviState.routeStatus == RideNaviRouteStatus.Failed) {
+            routeLoadingVisible = false
+        }
+    }
+
+    LaunchedEffect(regionTapCount) {
+        if (regionTapCount <= 0) {
+            return@LaunchedEffect
+        }
+        delay(1000L)
+        regionTapCount = 0
+    }
+
+    LaunchedEffect(showAdvancedWarning) {
+        if (!showAdvancedWarning) {
+            return@LaunchedEffect
+        }
+        advancedCountdown = 8
+        while (showAdvancedWarning && advancedCountdown > 0) {
+            delay(1000L)
+            advancedCountdown -= 1
+        }
+    }
+
+    LaunchedEffect(loginSubmitting) {
+        if (!loginSubmitting) {
+            return@LaunchedEffect
+        }
+        delay(800L)
+        loginSubmitting = false
+        showLoginModal = false
+    }
+
+    LaunchedEffect(showStreamStatus) {
+        if (!showStreamStatus) {
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay(500L)
+            if (streamHistory.isNotEmpty()) {
+                streamHistory.removeAt(0)
+            }
+            streamHistory += buildStreamPoint(
+                running = liveRunning,
+                stats = liveStats
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight)
+    ) {
+        when (selectedTab) {
+            HtmlReplicaTab.Home -> {
+                HomeScreenReplica(
+                    darkMode = darkMode,
+                    mapContent = mapContent,
+                    searchPanelOpen = searchPanelOpen,
+                    onOpenSearch = {
+                        if (navigationEnabled) {
+                            searchPanelOpen = true
+                        } else {
+                            onShowPrompt(
+                                AppPromptState(
+                                    title = "请先连接设备",
+                                    message = context.getString(R.string.cast_mode_requires_device),
+                                    tone = AppPromptTone.Warning,
+                                    confirmLabel = "去设置",
+                                    dismissLabel = "稍后",
+                                    onConfirm = { selectedTab = HtmlReplicaTab.Settings }
+                                )
+                            )
+                        }
+                    },
+                    onCloseSearch = {
+                        searchPanelOpen = false
+                        onSearchKeywordChange("")
+                    },
+                    searchKeyword = searchKeyword,
+                    onSearchKeywordChange = onSearchKeywordChange,
+                    searchResults = searchResults,
+                    searching = searching,
+                    searchError = searchError,
+                    searchPerformed = searchPerformed,
+                    selectedDestination = selectedDestination,
+                    onSelectResult = onSelectResult,
+                    onRequestNavigation = {
+                        if (navigationEnabled) {
+                            routeLoadingStartAt = System.currentTimeMillis()
+                            routeLoadingVisible = true
+                            onRequestNavigation()
+                        } else {
+                            searchPanelOpen = false
+                            routeLoadingVisible = false
+                            onShowPrompt(
+                                AppPromptState(
+                                    title = "请先连接设备",
+                                    message = context.getString(R.string.cast_mode_requires_device),
+                                    tone = AppPromptTone.Warning,
+                                    confirmLabel = "去设置",
+                                    dismissLabel = "稍后",
+                                    onConfirm = { selectedTab = HtmlReplicaTab.Settings }
+                                )
+                            )
+                        }
+                    },
+                    pairingState = pairingState,
+                    showBottomNav = !showPhoneNavigationControl && !searchPanelOpen
+                )
+            }
+
+            HtmlReplicaTab.Settings -> {
+                SettingsScreenReplica(
+                    darkMode = darkMode,
+                    onDarkModeChange = onDarkModeChange,
+                    pairingState = pairingState,
+                    onStartPairingClick = onStartPairingClick,
+                    streamModeSelected = streamModeSelected,
+                    onSelectStreamMode = onSelectStreamMode,
+                    onSelectDashboardMode = onSelectDashboardMode,
+                    onOpenUserProfile = { showUserProfile = true }
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !showPhoneNavigationControl && !searchPanelOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            HtmlBottomBar(
+                darkMode = darkMode,
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showPhoneNavigationControl,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            ControlScreenReplica(
+                darkMode = darkMode,
+                previewImage = previewImage,
+                rideNaviState = rideNaviState,
+                selectedDestination = selectedDestination,
+                statusText = statusText,
+                routeOptions = routeOptions,
+                selectedRouteId = selectedRouteId,
+                onSelectRoute = onSelectRoute,
+                onStartNavigation = onStartNavigation,
+                onSimulateClick = onSimulateClick,
+                onEndNavigation = onEndNavigation,
+                isThreeDimensionalView = isThreeDimensionalView,
+                zoomLevel = zoomLevel,
+                onSetThreeDimensionalView = onSetThreeDimensionalView,
+                onAdjustZoom = onAdjustZoom,
+                showSimulateButton = devSimEnabled,
+                showGpsOverlay = showGpsInfo,
+                gpsOverlayText = buildPreviewGpsOverlay(lastLocation)
+            )
+        }
+
+        SlideInOverlay(
+            visible = showUserProfile,
+            darkMode = darkMode
+        ) {
+            UserProfileScreenReplica(
+                darkMode = darkMode,
+                onBack = { showUserProfile = false },
+                onLogout = { showLoginModal = true },
+                onOpenPermissionManager = { showPermissionManager = true },
+                onRegionClicked = {
+                    regionTapCount += 1
+                    if (regionTapCount >= 8) {
+                        regionTapCount = 0
+                        if (advancedAccepted) {
+                            showAdvancedPanel = true
+                        } else {
+                            advancedWarningChecked = false
+                            showAdvancedWarning = true
+                        }
+                    }
+                }
+            )
+        }
+
+        SlideInOverlay(
+            visible = showPermissionManager,
+            darkMode = darkMode
+        ) {
+            PermissionManagerScreenReplica(
+                darkMode = darkMode,
+                items = permissionItems,
+                onBack = { showPermissionManager = false },
+                onEnablePermission = onEnablePermission,
+                onDisablePermission = onDisablePermission
+            )
+        }
+
+        SlideInOverlay(
+            visible = showAdvancedPanel,
+            darkMode = darkMode
+        ) {
+            AdvancedOptionsScreenReplica(
+                darkMode = darkMode,
+                sessionRunning = sessionRunning,
+                castEnabled = castEnabled,
+                sessionStats = sessionStats,
+                devSimEnabled = devSimEnabled,
+                onDevSimEnabledChange = { devSimEnabled = it },
+                showGpsInfo = showGpsInfo,
+                onShowGpsInfoChange = onShowGpsInfoChange,
+                castJpegQuality = castJpegQuality,
+                onCastJpegQualityChange = onCastJpegQualityChange,
+                castGrayscale = castGrayscale,
+                onCastGrayscaleChange = onCastGrayscaleChange,
+                castRoiEnabled = castRoiEnabled,
+                onCastRoiEnabledChange = onCastRoiEnabledChange,
+                castRoiBlockW = castRoiBlockW,
+                castRoiBlockH = castRoiBlockH,
+                onCastRoiBlockChange = onCastRoiBlockChange,
+                castPosterizeStep = castPosterizeStep,
+                onCastPosterizeStepChange = onCastPosterizeStepChange,
+                castContrastPercent = castContrastPercent,
+                onCastContrastPercentChange = onCastContrastPercentChange,
+                castSaturationPercent = castSaturationPercent,
+                onCastSaturationPercentChange = onCastSaturationPercentChange,
+                castSharpenPercent = castSharpenPercent,
+                onCastSharpenPercentChange = onCastSharpenPercentChange,
+                onBack = { showAdvancedPanel = false },
+                onOpenStreamStatus = { showStreamStatus = true },
+                pairingState = pairingState
+            )
+        }
+
+        SlideInOverlay(
+            visible = showStreamStatus,
+            darkMode = darkMode
+        ) {
+            StreamStatusScreenReplica(
+                darkMode = darkMode,
+                sessionRunning = sessionRunning,
+                sessionStats = sessionStats,
+                streamHistory = streamHistory.toList(),
+                onBack = { showStreamStatus = false }
+            )
+        }
+
+        if (routeLoadingVisible) {
+            RouteLoadingOverlay(darkMode = darkMode)
+        }
+
+        if (showLoginModal) {
+            CenterModal(
+                darkMode = darkMode,
+                onDismiss = {
+                    if (!loginSubmitting) {
+                        showLoginModal = false
+                    }
+                }
+            ) {
+                LoginModalReplica(
+                    darkMode = darkMode,
+                    submitting = loginSubmitting,
+                    onClose = {
+                        if (!loginSubmitting) {
+                            showLoginModal = false
+                        }
+                    },
+                    onSubmit = { loginSubmitting = true }
+                )
+            }
+        }
+
+        if (showAdvancedWarning) {
+            CenterModal(
+                darkMode = darkMode,
+                onDismiss = { showAdvancedWarning = false }
+            ) {
+                AdvancedWarningModalReplica(
+                    darkMode = darkMode,
+                    countdown = advancedCountdown,
+                    checked = advancedWarningChecked,
+                    onCheckedChange = { advancedWarningChecked = it },
+                    onCancel = { showAdvancedWarning = false },
+                    onConfirm = {
+                        advancedAccepted = true
+                        showAdvancedWarning = false
+                        showAdvancedPanel = true
+                    }
+                )
+            }
+        }
+
+        AppPromptHost(
+            state = appPromptState,
+            darkMode = darkMode,
+            onClear = onDismissAppPrompt
+        )
+    }
+}
+
+@Composable
+private fun HomeScreenReplica(
+    darkMode: Boolean,
+    mapContent: @Composable BoxScope.() -> Unit,
+    searchPanelOpen: Boolean,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    searchKeyword: String,
+    onSearchKeywordChange: (String) -> Unit,
+    searchResults: List<SearchResultItem>,
+    searching: Boolean,
+    searchError: String?,
+    searchPerformed: Boolean,
+    selectedDestination: SearchResultItem?,
+    onSelectResult: (SearchResultItem) -> Unit,
+    onRequestNavigation: () -> Unit,
+    pairingState: PairingUiState,
+    showBottomNav: Boolean
+) {
+    Box(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            mapContent()
+            if (!searchPanelOpen) {
+                TopSearchBarReplica(
+                    darkMode = darkMode,
+                    onOpenSearch = onOpenSearch
+                )
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !searchPanelOpen,
+            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            IdlePanelReplica(
+                darkMode = darkMode,
+                pairingState = pairingState,
+                showBottomNav = showBottomNav
+            )
+        }
+
+        AnimatedVisibility(
+            visible = searchPanelOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            SearchPanelReplica(
+                darkMode = darkMode,
+                searchKeyword = searchKeyword,
+                onSearchKeywordChange = onSearchKeywordChange,
+                searchResults = searchResults,
+                searching = searching,
+                searchError = searchError,
+                searchPerformed = searchPerformed,
+                selectedDestination = selectedDestination,
+                onSelectResult = onSelectResult,
+                onRequestNavigation = onRequestNavigation,
+                onClose = onCloseSearch
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopSearchBarReplica(
+    darkMode: Boolean,
+    onOpenSearch: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                    elevation = if (darkMode) 0.dp else 12.dp,
+                    shape = RoundedCornerShape(24.dp)
+                )
+                .clip(RoundedCornerShape(24.dp))
+                .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+                .border(
+                    width = 1.dp,
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6),
+                    shape = RoundedCornerShape(24.dp)
+                )
+                .clickable { onOpenSearch() }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = Color(0xFF9CA3AF),
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "搜地点、找路线",
+                color = Color(0xFF9CA3AF),
+                fontSize = 16.sp,
+                modifier = Modifier.padding(start = 12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun IdlePanelReplica(
+    darkMode: Boolean,
+    pairingState: PairingUiState,
+    showBottomNav: Boolean
+) {
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val connected = pairingState.status == PairingStatus.DeviceReady
+    val cardColor = if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight
+    val borderColor = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+    val panelOffset = if (showBottomNav) 82.dp + bottomInset else 0.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = panelOffset)
+            .shadow(
+                elevation = if (darkMode) 0.dp else 18.dp,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            )
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(cardColor)
+            .border(
+                width = 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            )
+            .padding(bottom = 20.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 12.dp)
+                .align(Alignment.CenterHorizontally)
+                .size(width = 48.dp, height = 6.dp)
+                .clip(CircleShape)
+                .background(if (darkMode) Color(0xFF374151) else Color(0xFFD1D5DB))
+        )
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "您要去哪里？",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                    Text(
+                        text = if (connected) "设备已连接，等待指令" else "设备未连接，等待配对",
+                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Navigation,
+                        contentDescription = null,
+                        tint = HtmlReplicaColors.Primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (connected) "待命" else "未连接",
+                        color = HtmlReplicaColors.Primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HomeShortcutCard(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Home,
+                    title = "设置家",
+                    tint = Color(0xFFF97316),
+                    background = if (darkMode) Color(0xFF3A1E0B) else Color(0xFFFFF7ED)
+                )
+                HomeShortcutCard(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Business,
+                    title = "设置公司",
+                    tint = HtmlReplicaColors.Primary,
+                    background = if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
+                )
+                HomeShortcutCard(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Star,
+                    title = "常去地点",
+                    tint = Color(0xFF8B5CF6),
+                    background = if (darkMode) Color(0xFF25133C) else Color(0xFFF5F3FF)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.HomeShortcutCard(
+    darkMode: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    tint: Color,
+    background: Color
+) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .shadow(
+                elevation = if (darkMode) 0.dp else 2.dp,
+                shape = RoundedCornerShape(22.dp)
+            )
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+            .border(
+                width = 1.dp,
+                color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6),
+                shape = RoundedCornerShape(22.dp)
+            )
+            .padding(vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(background)
+                .padding(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Text(
+            text = title,
+            color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun SearchPanelReplica(
+    darkMode: Boolean,
+    searchKeyword: String,
+    onSearchKeywordChange: (String) -> Unit,
+    searchResults: List<SearchResultItem>,
+    searching: Boolean,
+    searchError: String?,
+    searchPerformed: Boolean,
+    selectedDestination: SearchResultItem?,
+    onSelectResult: (SearchResultItem) -> Unit,
+    onRequestNavigation: () -> Unit,
+    onClose: () -> Unit
+) {
+    val background = if (darkMode) HtmlReplicaColors.SurfaceDark else Color.White
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(background)
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Default.ArrowBack,
+                    contentDescription = null,
+                    tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563)
+                )
+            }
+            SearchInputReplica(
+                darkMode = darkMode,
+                value = searchKeyword,
+                onValueChange = onSearchKeywordChange,
+                modifier = Modifier.weight(1f)
+            )
+            val navEnabled = selectedDestination != null
+            Button(
+                onClick = onRequestNavigation,
+                enabled = navEnabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HtmlReplicaColors.Primary,
+                    disabledContainerColor = Color(0xFFBFDBFE),
+                    contentColor = Color.White,
+                    disabledContentColor = Color.White
+                ),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(start = 12.dp)
+            ) {
+                Text(text = "导航", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        when {
+            searching -> {
+                SearchStateReplica(
+                    darkMode = darkMode,
+                    title = "正在搜索...",
+                    subtitle = "请稍候，马上为你整理候选地点"
+                )
+            }
+
+            searchError != null -> {
+                SearchStateReplica(
+                    darkMode = darkMode,
+                    title = "搜索失败",
+                    subtitle = searchError
+                )
+            }
+
+            searchPerformed && searchResults.isEmpty() -> {
+                SearchStateReplica(
+                    darkMode = darkMode,
+                    title = "没有找到结果",
+                    subtitle = "试试更完整的地点名称或附近地标"
+                )
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    items(searchResults) { item ->
+                        SearchResultItemReplica(
+                            darkMode = darkMode,
+                            item = item,
+                            selected = item == selectedDestination,
+                            onClick = { onSelectResult(item) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchInputReplica(
+    darkMode: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        ),
+        cursorBrush = SolidColor(if (darkMode) Color(0xFFE5E7EB) else Color(0xFF111827)),
+        modifier = modifier,
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
+                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = Color(0xFF9CA3AF),
+                    modifier = Modifier.size(18.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (value.isBlank()) {
+                        Text(
+                            text = "输入目的地",
+                            color = Color(0xFF9CA3AF),
+                            fontSize = 14.sp
+                        )
+                    }
+                    innerTextField()
+                }
+                if (value.isNotBlank()) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = null,
+                        tint = Color(0xFF9CA3AF),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable {
+                                onValueChange("")
+                            }
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun SearchResultItemReplica(
+    darkMode: Boolean,
+    item: SearchResultItem,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val selectedBackground = if (selected) {
+        if (darkMode) Color(0x220066FF) else Color(0xFFEFF6FF)
+    } else {
+        Color.Transparent
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(selectedBackground)
+            .clickable { onClick() }
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(
+                    if (selected) {
+                        if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
+                    } else if (darkMode) {
+                        Color(0xFF1F2937)
+                    } else {
+                        Color(0xFFF3F4F6)
+                    }
+                )
+                .padding(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Place,
+                contentDescription = null,
+                tint = if (selected) HtmlReplicaColors.Primary else Color(0xFF6B7280),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp, end = 4.dp)
+        ) {
+            Text(
+                text = item.name,
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = item.address,
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(top = 12.dp),
+                color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchStateReplica(
+    darkMode: Boolean,
+    title: String,
+    subtitle: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Map,
+            contentDescription = null,
+            tint = Color(0xFF9CA3AF),
+            modifier = Modifier.size(42.dp)
+        )
+        Text(
+            text = title,
+            color = if (darkMode) Color.White else Color(0xFF1F2937),
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            modifier = Modifier.padding(top = 16.dp)
+        )
+        Text(
+            text = subtitle,
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun ControlScreenReplica(
+    darkMode: Boolean,
+    previewImage: ImageBitmap?,
+    rideNaviState: RideNaviUiState,
+    selectedDestination: SearchResultItem?,
+    statusText: String,
+    routeOptions: List<RideRouteOption>,
+    selectedRouteId: Int?,
+    onSelectRoute: (Int) -> Unit,
+    onStartNavigation: () -> Unit,
+    onSimulateClick: () -> Unit,
+    onEndNavigation: () -> Unit,
+    isThreeDimensionalView: Boolean,
+    zoomLevel: Int,
+    onSetThreeDimensionalView: (Boolean) -> Unit,
+    onAdjustZoom: (Int) -> Unit,
+    showSimulateButton: Boolean,
+    showGpsOverlay: Boolean,
+    gpsOverlayText: String
+) {
+    val background = if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight
+    val topCard = if (darkMode) Color(0xCC1E1E1E) else Color(0xCCFFFFFF)
+    val routeDistanceText = rideNaviState.routeDistanceKm?.let { distance ->
+        "距离当前位置约 ${"%.1f".format(distance)} 公里"
+    } ?: "距离当前位置约 -- 公里"
+    val startRunning = rideNaviState.naviStarted && !rideNaviState.isSimulating
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(background)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .background(topCard)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onEndNavigation) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "副屏导航控制",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                    Text(
+                        text = statusText,
+                        color = if (startRunning) Color(0xFF10B981) else HtmlReplicaColors.Primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 116.dp)
+            ) {
+                HtmlCard(
+                    darkMode = darkMode,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = selectedDestination?.name ?: "未选择目的地",
+                                color = if (darkMode) Color.White else Color(0xFF111827),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 19.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = routeDistanceText,
+                                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
+                                .padding(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Navigation,
+                                contentDescription = null,
+                                tint = HtmlReplicaColors.Primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 16.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                    Text(
+                        text = "路线偏好",
+                        color = if (darkMode) Color.White else Color(0xFF1F2937),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        listOf(
+                            RideRouteOptionKind.GoodRide,
+                            RideRouteOptionKind.SmallRoad,
+                            RideRouteOptionKind.AvoidSmallRoad
+                        ).forEach { kind ->
+                            val option = routeOptions.firstOrNull { it.kind == kind }
+                            HtmlRouteCard(
+                                darkMode = darkMode,
+                                kind = kind,
+                                option = option,
+                                selected = option?.routeId == selectedRouteId,
+                                modifier = Modifier.weight(1f),
+                                placeholderText = if (rideNaviState.routeReady) "暂无该路线" else "等待路线",
+                                onClick = {
+                                    option?.let { onSelectRoute(it.routeId) }
+                                }
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 16.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                    Text(
+                        text = "视图控制",
+                        color = if (darkMode) Color.White else Color(0xFF1F2937),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    ModeSegmentReplica(
+                        darkMode = darkMode,
+                        leftLabel = "2D",
+                        rightLabel = "3D",
+                        leftSelected = !isThreeDimensionalView,
+                        onLeftClick = { onSetThreeDimensionalView(false) },
+                        onRightClick = { onSetThreeDimensionalView(true) },
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    ZoomControlReplica(
+                        darkMode = darkMode,
+                        zoomLevel = zoomLevel,
+                        onZoomOut = { onAdjustZoom(-1) },
+                        onZoomIn = { onAdjustZoom(1) },
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+
+                PreviewWindowReplica(
+                    darkMode = darkMode,
+                    previewImage = previewImage,
+                    showGpsOverlay = showGpsOverlay,
+                    gpsOverlayText = gpsOverlayText,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(if (darkMode) Color(0xF21E1E1E) else Color(0xF2FFFFFF))
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onEndNavigation,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (darkMode) Color(0xFF3F1212) else Color(0xFFFEF2F2),
+                    contentColor = Color(0xFFEF4444)
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.size(56.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PowerSettingsNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = showSimulateButton) {
+                Button(
+                    onClick = onSimulateClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6),
+                        contentColor = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151)
+                    ),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .requiredHeight(56.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "模拟",
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = onStartNavigation,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (startRunning) Color(0xFF10B981) else HtmlReplicaColors.Primary,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .weight(if (showSimulateButton) 1.4f else 1f)
+                    .requiredHeight(56.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Navigation,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = if (startRunning) "导航推流中..." else "开始导航",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HtmlRouteCard(
+    darkMode: Boolean,
+    kind: RideRouteOptionKind,
+    option: RideRouteOption?,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    placeholderText: String,
+    onClick: () -> Unit
+) {
+    val selectedContainer = if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
+    val container = when {
+        selected -> selectedContainer
+        darkMode -> HtmlReplicaColors.CardDark
+        else -> Color.White
+    }
+    val border = if (selected) HtmlReplicaColors.Primary else Color.Transparent
+    val iconContainer = if (selected) {
+        if (darkMode) Color(0xFF1F2937) else Color.White
+    } else {
+        if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6)
+    }
+    val iconTint = if (selected) HtmlReplicaColors.Primary else Color(0xFF6B7280)
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = if (darkMode) 0.dp else 2.dp,
+                shape = RoundedCornerShape(22.dp)
+            )
+            .clip(RoundedCornerShape(22.dp))
+            .background(container)
+            .border(2.dp, border, RoundedCornerShape(22.dp))
+            .clickable(enabled = option != null) { onClick() }
+    ) {
+        if (kind == RideRouteOptionKind.GoodRide) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .clip(RoundedCornerShape(bottomStart = 8.dp, topEnd = 14.dp))
+                    .background(HtmlReplicaColors.Primary)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = "推荐",
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(if (kind == RideRouteOptionKind.GoodRide) 8.dp else 16.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(iconContainer)
+                    .padding(8.dp)
+            ) {
+                Icon(
+                    imageVector = when (kind) {
+                        RideRouteOptionKind.GoodRide -> Icons.Default.DirectionsBike
+                        RideRouteOptionKind.SmallRoad -> Icons.Default.AltRoute
+                        RideRouteOptionKind.AvoidSmallRoad -> Icons.Default.Route
+                    },
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = when (kind) {
+                    RideRouteOptionKind.GoodRide -> "好骑车"
+                    RideRouteOptionKind.SmallRoad -> "有小路"
+                    RideRouteOptionKind.AvoidSmallRoad -> "避开小路"
+                },
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(
+                text = when {
+                    option == null -> placeholderText
+                    kind == RideRouteOptionKind.SmallRoad -> "${option.timeMinutes}分钟 (较短)"
+                    kind == RideRouteOptionKind.AvoidSmallRoad -> "${option.timeMinutes}分钟 (大路)"
+                    else -> "${option.timeMinutes}分钟"
+                },
+                color = if (selected) HtmlReplicaColors.Primary else Color(0xFF6B7280),
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+    }
+
+}
+
+@Composable
+private fun ZoomControlReplica(
+    darkMode: Boolean,
+    zoomLevel: Int,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ZoomStepButtonReplica(
+            darkMode = darkMode,
+            label = "-",
+            modifier = Modifier.weight(1f),
+            onClick = onZoomOut
+        )
+        Box(
+            modifier = Modifier
+                .weight(1.5f)
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
+                .padding(vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "视距 $zoomLevel",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp
+            )
+        }
+        ZoomStepButtonReplica(
+            darkMode = darkMode,
+            label = "+",
+            modifier = Modifier.weight(1f),
+            onClick = onZoomIn
+        )
+    }
+}
+
+@Composable
+private fun ZoomStepButtonReplica(
+    darkMode: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
+            .clickable { onClick() }
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp
+        )
+    }
+}
+
+@Composable
+private fun PreviewWindowReplica(
+    darkMode: Boolean,
+    previewImage: ImageBitmap?,
+    showGpsOverlay: Boolean,
+    gpsOverlayText: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(164.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFE5E7EB))
+            .border(
+                width = 1.dp,
+                color = if (darkMode) Color(0xFF374151) else Color(0xFFF3F4F6),
+                shape = RoundedCornerShape(28.dp)
+            )
+    ) {
+        DottedPatternBackdrop(
+            darkMode = darkMode,
+            dotAlpha = 0.14f,
+            spacing = 15.dp
+        )
+        if (previewImage != null) {
+            Image(
+                bitmap = previewImage,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.Cast,
+                        contentDescription = null,
+                        tint = Color(0xFF6B7280),
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = "画面投屏就绪",
+                        color = Color(0xFF6B7280),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.8.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+        }
+        if (showGpsOverlay) {
+            Text(
+                text = gpsOverlayText,
+                color = Color(0xFF4ADE80),
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                modifier = Modifier
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xB3000000))
+                    .border(1.dp, Color(0x66416641), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsScreenReplica(
+    darkMode: Boolean,
+    onDarkModeChange: (Boolean) -> Unit,
+    pairingState: PairingUiState,
+    onStartPairingClick: () -> Unit,
+    streamModeSelected: Boolean,
+    onSelectStreamMode: () -> Unit,
+    onSelectDashboardMode: () -> Unit,
+    onOpenUserProfile: () -> Unit
+) {
+    val bg = if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bg)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 96.dp)
+    ) {
+        Text(
+            text = "设置",
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 24.dp)
+        )
+
+        SettingsEntryCard(
+            darkMode = darkMode,
+            leading = Icons.Default.Person,
+            leadingTint = HtmlReplicaColors.Primary,
+            title = "GT_Rider_8891",
+            subtitle = "查看账号与安全设置",
+            onClick = onOpenUserProfile
+        )
+
+        HtmlCard(
+            darkMode = darkMode,
+            modifier = Modifier.padding(top = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LeadingBadge(darkMode = darkMode, icon = Icons.Default.Link, tint = HtmlReplicaColors.Primary)
+                Column(modifier = Modifier.padding(start = 12.dp)) {
+                    Text(
+                        text = "设备配对",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "状态: ${pairingStatusSummary(pairingState)}",
+                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .padding(top = 16.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (darkMode) Color(0xFF1A1A1A) else Color(0xFFF9FAFB))
+                    .padding(12.dp)
+            ) {
+                Button(
+                    onClick = onStartPairingClick,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = HtmlReplicaColors.Primary,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.QrCodeScanner,
+                        contentDescription = null
+                    )
+                    Text(
+                        text = "扫描设备二维码",
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+        }
+
+        HtmlCard(
+            darkMode = darkMode,
+            modifier = Modifier.padding(top = 16.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Cast,
+                    contentDescription = null,
+                    tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "显示模式",
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            ModeSegmentReplica(
+                darkMode = darkMode,
+                leftLabel = "仪表模式",
+                rightLabel = "投屏模式",
+                leftSelected = !streamModeSelected,
+                onLeftClick = onSelectDashboardMode,
+                onRightClick = onSelectStreamMode,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+        }
+
+        HtmlCard(
+            darkMode = darkMode,
+            modifier = Modifier.padding(top = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Route,
+                            contentDescription = null,
+                            tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "避开限行",
+                            color = if (darkMode) Color.White else Color(0xFF111827),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                        FeatureTagChip(
+                            darkMode = darkMode,
+                            text = "未实装",
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    Text(
+                        text = "自动避开当前限行路段",
+                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+                DisabledSwitchReplica(darkMode = darkMode)
+            }
+        }
+
+        HtmlCard(
+            darkMode = darkMode,
+            modifier = Modifier.padding(top = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LeadingBadge(
+                        darkMode = darkMode,
+                        icon = Icons.Default.DarkMode,
+                        tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563)
+                    )
+                    Text(
+                        text = "深色模式",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        modifier = Modifier.padding(start = 12.dp)
+                    )
+                }
+                Switch(
+                    checked = darkMode,
+                    onCheckedChange = onDarkModeChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = HtmlReplicaColors.Primary
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserProfileScreenReplica(
+    darkMode: Boolean,
+    onBack: () -> Unit,
+    onLogout: () -> Unit,
+    onOpenPermissionManager: () -> Unit,
+    onRegionClicked: () -> Unit
+) {
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = "账号与安全",
+        titleColor = if (darkMode) Color.White else Color(0xFF111827),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Button(
+                onClick = onLogout,
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFEF4444),
+                    contentColor = Color.White
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(imageVector = Icons.Default.ExitToApp, contentDescription = null)
+                Text(
+                    text = "退出登录",
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+
+            SimpleInfoCard(
+                darkMode = darkMode,
+                rows = listOf(
+                    "当前手机号" to "138****8891",
+                    "上次登录时间" to "2023-10-25 14:30"
+                )
+            )
+
+            ArrowListCard(
+                darkMode = darkMode,
+                items = listOf(
+                    ArrowListItem(label = "系统权限管理", onClick = onOpenPermissionManager),
+                    ArrowListItem(label = "意见反馈")
+                )
+            )
+
+            MixedSettingsCard(
+                darkMode = darkMode,
+                onRegionClicked = onRegionClicked
+            )
+        }
+    }
+}
+
+@Composable
+private fun AdvancedOptionsScreenReplica(
+    darkMode: Boolean,
+    sessionRunning: Boolean,
+    castEnabled: Boolean,
+    sessionStats: ScreencastStats,
+    devSimEnabled: Boolean,
+    onDevSimEnabledChange: (Boolean) -> Unit,
+    showGpsInfo: Boolean,
+    onShowGpsInfoChange: (Boolean) -> Unit,
+    castJpegQuality: Int,
+    onCastJpegQualityChange: (Int) -> Unit,
+    castGrayscale: Boolean,
+    onCastGrayscaleChange: (Boolean) -> Unit,
+    castRoiEnabled: Boolean,
+    onCastRoiEnabledChange: (Boolean) -> Unit,
+    castRoiBlockW: Int,
+    castRoiBlockH: Int,
+    onCastRoiBlockChange: (Int, Int) -> Unit,
+    castPosterizeStep: Int,
+    onCastPosterizeStepChange: (Int) -> Unit,
+    castContrastPercent: Int,
+    onCastContrastPercentChange: (Int) -> Unit,
+    castSaturationPercent: Int,
+    onCastSaturationPercentChange: (Int) -> Unit,
+    castSharpenPercent: Int,
+    onCastSharpenPercentChange: (Int) -> Unit,
+    onBack: () -> Unit,
+    onOpenStreamStatus: () -> Unit,
+    pairingState: PairingUiState
+) {
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = "高级选项",
+        titleColor = if (darkMode) Color(0xFFF87171) else Color(0xFFDC2626),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            HtmlCard(darkMode = darkMode) {
+                SectionTitle(text = "系统运行状态")
+                ExpandableLikeRow(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Wifi,
+                    iconTint = Color(0xFF16A34A),
+                    title = "联机状态",
+                    subtitle = if (pairingState.status == PairingStatus.DeviceReady) {
+                        "已连接 (${pairingState.deviceId.ifBlank { "ESP32-GT-Dash" }})"
+                    } else {
+                        "未连接"
+                    }
+                )
+                DetailsBlock(
+                    darkMode = darkMode,
+                    rows = listOf(
+                        "当前创建的热点名称" to pairingState.hotspotSsid.ifBlank { "GT_Dash_Hotspot" },
+                        "热点密码" to pairingState.hotspotPassword.ifBlank { "12345678" },
+                        "设备标识" to pairingState.deviceId.ifBlank { "ESP32-GT-A1B2" },
+                        "蓝牙地址" to pairingState.bleMac.ifBlank { "24:6F:28:XX:XX:XX" },
+                        "WIFI地址" to pairingState.discoveredIp.orEmpty().ifBlank { "192.168.4.1" },
+                        "设备地址" to pairingState.discoveredIp.orEmpty().ifBlank { "192.168.4.2" }
+                    )
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { onOpenStreamStatus() }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LeadingBadge(darkMode = darkMode, icon = Icons.Default.Cast, tint = HtmlReplicaColors.Primary)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 12.dp)
+                    ) {
+                        Text(
+                            text = "网络与推流诊断",
+                            color = if (darkMode) Color.White else Color(0xFF111827),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = if (sessionRunning) {
+                                "推流中 (数据传输活跃) - 点击查看详情"
+                            } else if (castEnabled) {
+                                "待命 (保持心跳) - 点击查看详情"
+                            } else {
+                                "未开启投屏 - 点击查看详情"
+                            },
+                            color = if (sessionRunning) Color(0xFF16A34A) else if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = Color(0xFF9CA3AF)
+                    )
+                }
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                SectionTitle(text = "控制中心挂载功能")
+                SwitchRowReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.PlayCircle,
+                    iconTint = HtmlReplicaColors.Primary,
+                    title = "启用模拟导航",
+                    subtitle = "控制界面底部将显示【模拟】按钮",
+                    checked = devSimEnabled,
+                    onCheckedChange = onDevSimEnabledChange
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                SwitchRowReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.MyLocation,
+                    iconTint = Color(0xFFEF4444),
+                    title = "显示 GPS 信息",
+                    subtitle = "悬浮显示经纬度等传感器数据层",
+                    checked = showGpsInfo,
+                    onCheckedChange = onShowGpsInfoChange
+                )
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                SectionTitle(text = "投屏与差分控制")
+                SwitchRowReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Image,
+                    iconTint = Color(0xFF6B7280),
+                    title = "灰度模式",
+                    subtitle = "强制黑白传输，大幅降低带宽",
+                    checked = castGrayscale,
+                    onCheckedChange = onCastGrayscaleChange
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                SliderSettingReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Image,
+                    iconTint = HtmlReplicaColors.Primary,
+                    title = "JPEG 画面压缩质量",
+                    subtitle = "调整图像压缩率，平衡画质与传输延迟",
+                    valueLabel = "$castJpegQuality%",
+                    value = castJpegQuality.toFloat(),
+                    valueRange = 0f..100f,
+                    onValueChange = { onCastJpegQualityChange(it.roundToInt()) }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                SwitchRowReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.GridView,
+                    iconTint = Color(0xFF6366F1),
+                    title = "差分模式 (ROI)",
+                    subtitle = "改变局部刷新颗粒度，越细致占用带宽越高",
+                    checked = castRoiEnabled,
+                    onCheckedChange = onCastRoiEnabledChange
+                )
+                RoiPickerReplica(
+                    darkMode = darkMode,
+                    currentW = castRoiBlockW,
+                    currentH = castRoiBlockH,
+                    onSelect = onCastRoiBlockChange,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                SectionTitle(text = "图像预处理参数")
+                SliderSettingReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Tune,
+                    iconTint = Color(0xFF8B5CF6),
+                    title = "色调分离步长",
+                    subtitle = "减少色彩层级以降低图像数据量",
+                    valueLabel = castPosterizeStep.toString(),
+                    value = castPosterizeStep.toFloat(),
+                    valueRange = 1f..32f,
+                    onValueChange = { onCastPosterizeStepChange(it.roundToInt().coerceIn(1, 32)) }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                SliderSettingReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Tune,
+                    iconTint = Color(0xFFEC4899),
+                    title = "对比度",
+                    subtitle = "调整画面明暗对比，增强仪表盘可读性",
+                    valueLabel = "$castContrastPercent%",
+                    value = castContrastPercent.toFloat(),
+                    valueRange = 100f..220f,
+                    onValueChange = { onCastContrastPercentChange(it.roundToInt().coerceIn(100, 220)) }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                SliderSettingReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Tune,
+                    iconTint = Color(0xFF14B8A6),
+                    title = "饱和度",
+                    subtitle = "调节色彩鲜艳度，适应不同光照环境",
+                    valueLabel = "$castSaturationPercent%",
+                    value = castSaturationPercent.toFloat(),
+                    valueRange = 100f..180f,
+                    onValueChange = { onCastSaturationPercentChange(it.roundToInt().coerceIn(100, 180)) }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+                SliderSettingReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Tune,
+                    iconTint = Color(0xFFF97316),
+                    title = "锐化",
+                    subtitle = "增强图像边缘清晰度，弥补压缩损失",
+                    valueLabel = "$castSharpenPercent%",
+                    value = castSharpenPercent.toFloat(),
+                    valueRange = 0f..100f,
+                    onValueChange = { onCastSharpenPercentChange(it.roundToInt().coerceIn(0, 100)) }
+                )
+            }
+
+            ExperimentalOptionsCard(darkMode = darkMode)
+        }
+    }
+}
+
+@Composable
+private fun PermissionManagerScreenReplica(
+    darkMode: Boolean,
+    items: List<ManagedPermissionUiItem>,
+    onBack: () -> Unit,
+    onEnablePermission: (ManagedPermissionType) -> Unit,
+    onDisablePermission: (ManagedPermissionType) -> Unit
+) {
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = "系统权限管理",
+        titleColor = if (darkMode) Color.White else Color(0xFF111827),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            HtmlCard(darkMode = darkMode) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LeadingBadge(
+                        darkMode = darkMode,
+                        icon = Icons.Default.PrivacyTip,
+                        tint = HtmlReplicaColors.Primary
+                    )
+                    Column(modifier = Modifier.padding(start = 12.dp)) {
+                        Text(
+                            text = "统一管理应用能力",
+                            color = if (darkMode) Color.White else Color(0xFF111827),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "关闭权限后，相关功能会立即受限。部分权限受系统限制，关闭时会跳转到系统设置完成最终关闭。",
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                items.forEachIndexed { index, item ->
+                    PermissionManagerRowReplica(
+                        darkMode = darkMode,
+                        item = item,
+                        onToggle = { enabled ->
+                            if (enabled) {
+                                onEnablePermission(item.type)
+                            } else {
+                                onDisablePermission(item.type)
+                            }
+                        }
+                    )
+                    if (index != items.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 16.dp),
+                            color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamStatusScreenReplica(
+    darkMode: Boolean,
+    sessionRunning: Boolean,
+    sessionStats: ScreencastStats,
+    streamHistory: List<StreamPoint>,
+    onBack: () -> Unit
+) {
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = "网络与推流诊断",
+        titleColor = if (darkMode) Color.White else Color(0xFF111827),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            HtmlCard(darkMode = darkMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "实时传输状态监控",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (sessionRunning) {
+                                    if (darkMode) Color(0xFF0F2E1E) else Color(0xFFDCFCE7)
+                                } else {
+                                    if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6)
+                                }
+                            )
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (sessionRunning) "推流传输中" else "待命",
+                            color = if (sessionRunning) Color(0xFF16A34A) else Color(0xFF6B7280),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(top = 16.dp)
+                        .fillMaxWidth()
+                        .height(160.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (darkMode) Color(0xFF1A1A1A) else Color(0xFFF9FAFB))
+                        .border(
+                            width = 1.dp,
+                            color = if (darkMode) Color(0xFF374151) else Color(0xFFE5E7EB),
+                            shape = RoundedCornerShape(20.dp)
+                        )
+                ) {
+                    StreamChartReplica(
+                        darkMode = darkMode,
+                        points = streamHistory,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                MetricsGridReplica(
+                    darkMode = darkMode,
+                    stats = sessionStats,
+                    errors = if (sessionStats.lastError != null) 1 else sessionStats.sendFails
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteLoadingOverlay(darkMode: Boolean) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (darkMode) Color(0xE6121212) else Color(0xE6FFFFFF)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(HtmlReplicaColors.Primary.copy(alpha = 0.1f))
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Route,
+                    contentDescription = null,
+                    tint = HtmlReplicaColors.Primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Text(
+                text = "正在规划多条路线...",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoginModalReplica(
+    darkMode: Boolean,
+    submitting: Boolean,
+    onClose: () -> Unit,
+    onSubmit: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .shadow(
+                elevation = if (darkMode) 0.dp else 12.dp,
+                shape = RoundedCornerShape(28.dp)
+            )
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+            .padding(24.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PhoneAndroid,
+                    contentDescription = null,
+                    tint = HtmlReplicaColors.Primary,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text(
+                text = "手机验证码登录",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                modifier = Modifier.padding(top = 14.dp)
+            )
+            Text(
+                text = "未注册的手机号验证后将自动创建账号",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        ModalInputReplica(
+            darkMode = darkMode,
+            value = "138****8891",
+            leading = "+86",
+            modifier = Modifier.padding(top = 20.dp)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ModalInputReplica(
+                darkMode = darkMode,
+                value = "输入验证码",
+                modifier = Modifier.weight(1f)
+            )
+            Button(
+                onClick = {},
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6),
+                    contentColor = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151)
+                ),
+                modifier = Modifier.height(52.dp)
+            ) {
+                Text("获取", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        Button(
+            onClick = onSubmit,
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (submitting) Color(0xFF10B981) else HtmlReplicaColors.Primary,
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp)
+        ) {
+            Text(
+                text = if (submitting) "登录成功" else "验证并登录",
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(
+            text = "暂不登录",
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .clickable { onClose() }
+                .padding(vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun AdvancedWarningModalReplica(
+    darkMode: Boolean,
+    countdown: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val confirmEnabled = countdown == 0 && checked
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .shadow(
+                elevation = if (darkMode) 0.dp else 12.dp,
+                shape = RoundedCornerShape(28.dp)
+            )
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+            .padding(24.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (darkMode) Color(0xFF3A1212) else Color(0xFFFEE2E2))
+                    .padding(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = Color(0xFFEF4444),
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text(
+                text = "高危操作警告",
+                color = Color(0xFFDC2626),
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                modifier = Modifier.padding(top = 14.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .padding(top = 20.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (darkMode) Color(0xFF331010) else Color(0xFFFEF2F2))
+                .border(
+                    width = 1.dp,
+                    color = if (darkMode) Color(0xFF5C1B1B) else Color(0xFFFEE2E2),
+                    shape = RoundedCornerShape(18.dp)
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "您即将进入的“高级选项”包含核心控制系统及底层协议参数。",
+                color = if (darkMode) Color(0xFFF3F4F6) else Color(0xFF6B7280),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Text(
+                text = "在未获得官方技术支持或厂商指导的情况下，擅自修改可能导致：",
+                color = if (darkMode) Color(0xFFF3F4F6) else Color(0xFF6B7280),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Text(
+                text = "1. 设备死机或异常重启\n2. 投屏画面永久性卡顿或花屏\n3. 导航数据传输中断",
+                color = Color(0xFFEF4444),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 19.sp
+            )
+            Text(
+                text = "因违规操作产生的设备损坏与安全事故，需由用户自行承担后果。",
+                color = Color(0xFF9CA3AF),
+                fontSize = 10.sp,
+                lineHeight = 16.sp
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = Color(0xFFDC2626)
+                )
+            )
+            Text(
+                text = "我已知悉以上风险声明",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = onCancel,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6),
+                    contentColor = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151)
+                ),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("放弃进入", fontWeight = FontWeight.Bold)
+            }
+            Button(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (confirmEnabled) Color(0xFFDC2626) else Color(0xFFD1D5DB),
+                    contentColor = Color.White,
+                    disabledContainerColor = if (darkMode) Color(0xFF374151) else Color(0xFFD1D5DB),
+                    disabledContentColor = Color(0xFF6B7280)
+                ),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = if (countdown > 0) "确定 (${countdown}s)" else "确定",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HtmlBottomBar(
+    darkMode: Boolean,
+    selectedTab: HtmlReplicaTab,
+    onTabSelected: (HtmlReplicaTab) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (darkMode) 0.dp else 10.dp
+            )
+            .background(if (darkMode) Color(0xE61E1E1E) else Color(0xE6FFFFFF))
+    ) {
+        HorizontalDivider(color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            BottomTabItemReplica(
+                darkMode = darkMode,
+                selected = selectedTab == HtmlReplicaTab.Home,
+                label = "首页",
+                icon = Icons.Default.Place,
+                onClick = { onTabSelected(HtmlReplicaTab.Home) },
+                modifier = Modifier.weight(1f)
+            )
+            BottomTabItemReplica(
+                darkMode = darkMode,
+                selected = selectedTab == HtmlReplicaTab.Settings,
+                label = "设置",
+                icon = Icons.Default.Settings,
+                onClick = { onTabSelected(HtmlReplicaTab.Settings) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.BottomTabItemReplica(
+    darkMode: Boolean,
+    selected: Boolean,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (selected) HtmlReplicaColors.Primary else if (darkMode) Color(0xFF9CA3AF) else Color(0xFF6B7280)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+            .padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (selected) {
+                        if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
+                    } else {
+                        Color.Transparent
+                    }
+                )
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun FeatureTagChip(
+    darkMode: Boolean,
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 9.sp
+        )
+    }
+}
+
+@Composable
+private fun DottedPatternBackdrop(
+    darkMode: Boolean,
+    dotAlpha: Float,
+    spacing: androidx.compose.ui.unit.Dp
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val gap = spacing.toPx()
+        val radius = 1.dp.toPx()
+        val dotColor = if (darkMode) {
+            Color.Black.copy(alpha = dotAlpha)
+        } else {
+            Color.Black.copy(alpha = dotAlpha)
+        }
+        var y = gap / 2f
+        while (y < size.height) {
+            var x = gap / 2f
+            while (x < size.width) {
+                drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
+                x += gap
+            }
+            y += gap
+        }
+    }
+}
+
+@Composable
+private fun SlideInOverlay(
+    visible: Boolean,
+    darkMode: Boolean,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CenterModal(
+    darkMode: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (darkMode) Color(0xB2000000) else Color(0x99000000))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun FullScreenPanel(
+    darkMode: Boolean,
+    title: String,
+    titleColor: Color,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (darkMode) Color(0xE6121212) else Color(0xE6F3F4F6))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowBack,
+                        contentDescription = null,
+                        tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563)
+                    )
+                }
+                Text(
+                    text = title,
+                    color = titleColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
+            HorizontalDivider(color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFE5E7EB))
+        }
+        content()
+    }
+}
+
+@Composable
+private fun HtmlCard(
+    darkMode: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = if (darkMode) 0.dp else 2.dp,
+                shape = RoundedCornerShape(28.dp)
+            )
+            .clip(RoundedCornerShape(28.dp))
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+            .border(
+                width = 1.dp,
+                color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6),
+                shape = RoundedCornerShape(28.dp)
+            )
+            .padding(20.dp),
+        verticalArrangement = Arrangement.Top,
+        content = content
+    )
+}
+
+@Composable
+private fun LeadingBadge(
+    darkMode: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (darkMode) tint.copy(alpha = 0.18f) else tint.copy(alpha = 0.12f)
+            )
+            .padding(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsEntryCard(
+    darkMode: Boolean,
+    leading: androidx.compose.ui.graphics.vector.ImageVector,
+    leadingTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    HtmlCard(
+        darkMode = darkMode,
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (darkMode) leadingTint.copy(alpha = 0.18f) else leadingTint.copy(alpha = 0.12f))
+                    .padding(12.dp)
+            ) {
+                Icon(
+                    imageVector = leading,
+                    contentDescription = null,
+                    tint = leadingTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    text = subtitle,
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Color(0xFF9CA3AF)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeSegmentReplica(
+    darkMode: Boolean,
+    leftLabel: String,
+    rightLabel: String,
+    leftSelected: Boolean,
+    onLeftClick: () -> Unit,
+    onRightClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
+            .padding(4.dp)
+    ) {
+        SegmentButtonReplica(
+            darkMode = darkMode,
+            selected = leftSelected,
+            label = leftLabel,
+            modifier = Modifier.weight(1f),
+            onClick = onLeftClick
+        )
+        SegmentButtonReplica(
+            darkMode = darkMode,
+            selected = !leftSelected,
+            label = rightLabel,
+            modifier = Modifier.weight(1f),
+            onClick = onRightClick
+        )
+    }
+}
+
+@Composable
+private fun RowScope.SegmentButtonReplica(
+    darkMode: Boolean,
+    selected: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) {
+                    if (darkMode) Color(0xFF4B5563) else Color.White
+                } else {
+                    Color.Transparent
+                }
+            )
+            .clickable { onClick() }
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) {
+                if (darkMode) Color.White else Color(0xFF111827)
+            } else {
+                if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
+            },
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun DisabledSwitchReplica(darkMode: Boolean) {
+    Box(modifier = Modifier.scale(0.95f)) {
+        Switch(
+            checked = false,
+            onCheckedChange = {},
+            enabled = false,
+            colors = SwitchDefaults.colors(
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = if (darkMode) Color(0xFF374151) else Color(0xFFE5E7EB)
+            )
+        )
+    }
+}
+
+@Composable
+private fun SimpleInfoCard(
+    darkMode: Boolean,
+    rows: List<Pair<String, String>>
+) {
+    HtmlCard(darkMode = darkMode) {
+        rows.forEachIndexed { index, (label, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = value,
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 14.sp
+                )
+            }
+            if (index != rows.lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 16.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArrowListCard(
+    darkMode: Boolean,
+    items: List<ArrowListItem>
+) {
+    HtmlCard(darkMode = darkMode) {
+        items.forEachIndexed { index, item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = item.onClick != null) {
+                        item.onClick?.invoke()
+                    },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = item.label,
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color(0xFF9CA3AF)
+                )
+            }
+            if (index != items.lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 16.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionManagerRowReplica(
+    darkMode: Boolean,
+    item: ManagedPermissionUiItem,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LeadingBadge(
+            darkMode = darkMode,
+            icon = permissionIcon(item.type),
+            tint = permissionTint(item.type)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp, end = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = item.title,
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+                PermissionStatusChip(
+                    darkMode = darkMode,
+                    text = item.status,
+                    active = item.granted,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            Text(
+                text = item.summary,
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+        Switch(
+            checked = item.granted,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = HtmlReplicaColors.Primary
+            )
+        )
+    }
+}
+
+@Composable
+private fun PermissionStatusChip(
+    darkMode: Boolean,
+    text: String,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (active) Color(0xFF16A34A) else Color(0xFF9CA3AF)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (darkMode) tint.copy(alpha = 0.16f) else tint.copy(alpha = 0.12f))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = text,
+            color = tint,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+private fun permissionIcon(type: ManagedPermissionType) =
+    when (type) {
+        ManagedPermissionType.Location -> Icons.Default.MyLocation
+        ManagedPermissionType.Camera -> Icons.Default.QrCodeScanner
+        ManagedPermissionType.BluetoothConnect -> Icons.Default.Link
+        ManagedPermissionType.NearbyDevices -> Icons.Default.Wifi
+        ManagedPermissionType.Notifications -> Icons.Default.Description
+    }
+
+private fun permissionTint(type: ManagedPermissionType): Color =
+    when (type) {
+        ManagedPermissionType.Location -> Color(0xFF0066FF)
+        ManagedPermissionType.Camera -> Color(0xFFF97316)
+        ManagedPermissionType.BluetoothConnect -> Color(0xFF14B8A6)
+        ManagedPermissionType.NearbyDevices -> Color(0xFF8B5CF6)
+        ManagedPermissionType.Notifications -> Color(0xFF16A34A)
+    }
+
+@Composable
+private fun MixedSettingsCard(
+    darkMode: Boolean,
+    onRegionClicked: () -> Unit
+) {
+    HtmlCard(darkMode = darkMode) {
+        MixedSettingsRowReplica(darkMode = darkMode, label = "用户协议")
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 16.dp),
+            color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+        )
+        MixedSettingsRowReplica(darkMode = darkMode, label = "隐私协议")
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 16.dp),
+            color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "用户体验改进计划",
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "自动发送诊断数据以帮助我们改进应用",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 10.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            Switch(
+                checked = true,
+                onCheckedChange = {},
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = HtmlReplicaColors.Primary
+                )
+            )
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 16.dp),
+            color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onRegionClicked() },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "地区",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "中国大陆",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 14.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun MixedSettingsRowReplica(
+    darkMode: Boolean,
+    label: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = Color(0xFF9CA3AF)
+        )
+    }
+}
+
+@Composable
+private fun ExpandableLikeRow(
+    darkMode: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        LeadingBadge(darkMode = darkMode, icon = icon, tint = iconTint)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        ) {
+            Text(
+                text = title,
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = subtitle,
+                color = iconTint,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = Color(0xFF9CA3AF)
+        )
+    }
+}
+
+@Composable
+private fun DetailsBlock(
+    darkMode: Boolean,
+    rows: List<Pair<String, String>>
+) {
+    Column(
+        modifier = Modifier.padding(start = 52.dp, top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        rows.forEach { (label, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "$label：",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = value,
+                    color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.End
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        color = HtmlReplicaColors.Primary,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.3.sp
+    )
+}
+
+@Composable
+private fun SwitchRowReplica(
+    darkMode: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.padding(start = 10.dp)) {
+                Text(
+                    text = title,
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = subtitle,
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = HtmlReplicaColors.Primary
+            )
+        )
+    }
+}
+
+@Composable
+private fun SliderSettingReplica(
+    darkMode: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    valueLabel: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.padding(start = 10.dp)) {
+                    Text(
+                        text = title,
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = subtitle,
+                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = valueLabel,
+                    color = HtmlReplicaColors.Primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = HtmlReplicaColors.Primary,
+                inactiveTrackColor = if (darkMode) Color(0xFF374151) else Color(0xFFD1D5DB)
+            ),
+            modifier = Modifier.padding(top = 12.dp)
+        )
+    }
+}
+
+@Composable
+private fun RoiPickerReplica(
+    darkMode: Boolean,
+    currentW: Int,
+    currentH: Int,
+    onSelect: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = "当前块大小：${currentW}x${currentH}",
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 12.sp
+        )
+        val options = listOf(
+            16 to 16,
+            32 to 16,
+            48 to 32,
+            64 to 32,
+            64 to 64,
+            96 to 64
+        )
+        options.chunked(3).forEach { row ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEach { (w, h) ->
+                    val selected = currentW == w && currentH == h
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (selected) {
+                                    if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
+                                } else {
+                                    if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6)
+                                }
+                            )
+                            .clickable { onSelect(w, h) }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "${w}x${h}",
+                            color = if (selected) HtmlReplicaColors.Primary else if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExperimentalOptionsCard(darkMode: Boolean) {
+    HtmlCard(darkMode = darkMode) {
+        listOf(
+            "干扰抵抗" to "在复杂无线环境下自动降低帧率并动态增加前向纠错 (FEC) 冗余包",
+            "画面降噪" to "使用算法平滑图像噪点，可能会轻微增加设备发热与编码延迟",
+            "强制关键帧心跳同步" to "在丢包严重时强制同步全量画面，防止出现长时间的局部花屏",
+            "运动矢量的可变刷新率" to "根据画面动态变化幅度自动调整传输帧率，降低功耗节省电量",
+            "KCP 协议动态防拥塞" to "使用基于 UDP 的 KCP 协议替换 TCP，有效降低弱网传输延迟"
+        ).forEachIndexed { index, (title, subtitle) ->
+            DisabledFeatureRowReplica(
+                darkMode = darkMode,
+                title = title,
+                subtitle = subtitle
+            )
+            if (index != 4) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
+            }
+        }
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 14.dp),
+            color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+        )
+        SwitchRowReplica(
+            darkMode = darkMode,
+            icon = Icons.Default.Speed,
+            iconTint = Color(0xFFDC2626),
+            title = "发送端超频功能",
+            subtitle = "伪装成游戏为部分性能不足的机型临时解除温度与频率限制以获得可用体验",
+            checked = false,
+            onCheckedChange = {}
+        )
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 14.dp),
+            color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+        )
+        SwitchRowReplica(
+            darkMode = darkMode,
+            icon = Icons.Default.Cast,
+            iconTint = Color(0xFFEAB308),
+            title = "强制兼容模式",
+            subtitle = "强制开启投屏，利用手机原生录制功能捕获画面并传输",
+            checked = false,
+            onCheckedChange = {}
+        )
+    }
+}
+
+@Composable
+private fun DisabledFeatureRowReplica(
+    darkMode: Boolean,
+    title: String,
+    subtitle: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "$title  未实装",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        DisabledSwitchReplica(darkMode = darkMode)
+    }
+}
+
+@Composable
+private fun StreamChartReplica(
+    darkMode: Boolean,
+    points: List<StreamPoint>,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.padding(8.dp)) {
+        val width = size.width
+        val height = size.height
+        val gridColor = if (darkMode) Color(0xFF333333) else Color(0xFFE5E7EB)
+
+        for (i in 1 until 4) {
+            val y = height * i / 4f
+            drawLine(
+                color = gridColor,
+                start = Offset(0f, y),
+                end = Offset(width, y),
+                strokeWidth = 1f
+            )
+        }
+        for (i in 1 until 8) {
+            val x = width * i / 8f
+            drawLine(
+                color = gridColor,
+                start = Offset(x, 0f),
+                end = Offset(x, height),
+                strokeWidth = 1f
+            )
+        }
+
+        drawMetricArea(
+            points = points,
+            width = width,
+            height = height,
+            max = 1200f,
+            selector = { it.kbps },
+            color = Color(0x403B82F6)
+        )
+
+        drawMetricLine(points, width, height, 100f, { it.total }, Color(0xCC8B5CF6), 2f)
+        drawMetricLine(points, width, height, 100f, { it.enc }, Color(0xCCF59E0B), 2f)
+        drawMetricLine(points, width, height, 100f, { it.send }, Color(0xCCF43F5E), 2f)
+        drawMetricLine(points, width, height, 100f, { it.last }, Color(0xCC06B6D4), 2f)
+        drawMetricLine(points, width, height, 60f, { it.fps }, Color(0xE510B981), 2.4f)
+        drawMetricLine(points, width, height, 1200f, { it.kbps }, Color(0xFF3B82F6), 3f)
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMetricLine(
+    points: List<StreamPoint>,
+    width: Float,
+    height: Float,
+    max: Float,
+    selector: (StreamPoint) -> Float,
+    color: Color,
+    strokeWidth: Float
+) {
+    if (points.isEmpty()) return
+    val path = Path()
+    points.forEachIndexed { index, point ->
+        val x = if (points.size == 1) 0f else width * index / (points.size - 1).toFloat()
+        val y = height - ((selector(point) / max).coerceIn(0f, 1f) * height)
+        if (index == 0) {
+            path.moveTo(x, y)
+        } else {
+            path.lineTo(x, y)
+        }
+    }
+    drawPath(
+        path = path,
+        color = color,
+        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawMetricArea(
+    points: List<StreamPoint>,
+    width: Float,
+    height: Float,
+    max: Float,
+    selector: (StreamPoint) -> Float,
+    color: Color
+) {
+    if (points.isEmpty()) return
+    val path = Path()
+    path.moveTo(0f, height)
+    points.forEachIndexed { index, point ->
+        val x = if (points.size == 1) 0f else width * index / (points.size - 1).toFloat()
+        val y = height - ((selector(point) / max).coerceIn(0f, 1f) * height)
+        path.lineTo(x, y)
+    }
+    path.lineTo(width, height)
+    path.close()
+    drawPath(path = path, color = color)
+}
+
+@Composable
+private fun MetricsGridReplica(
+    darkMode: Boolean,
+    stats: ScreencastStats,
+    errors: Long
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricTileReplica(
+                title = "FPS (推流帧率)",
+                value = String.format("%.1f", stats.fps),
+                accent = Color(0xFF10B981),
+                darkMode = darkMode,
+                modifier = Modifier.weight(1f)
+            )
+            MetricTileReplica(
+                title = "Bitrate (当前码率)",
+                value = "${stats.kbps.roundToInt()} kbps",
+                accent = Color(0xFF3B82F6),
+                darkMode = darkMode,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricTileReplica(
+                title = "Last (截屏耗时)",
+                value = "${stats.avgCopyMs.roundToInt()} ms",
+                accent = Color(0xFF06B6D4),
+                darkMode = darkMode,
+                modifier = Modifier.weight(1f)
+            )
+            MetricTileReplica(
+                title = "Enc (编码耗时)",
+                value = "${stats.avgEncodeMs.roundToInt()} ms",
+                accent = Color(0xFFF59E0B),
+                darkMode = darkMode,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            MetricTileReplica(
+                title = "Send (发送耗时)",
+                value = "${stats.avgSendMs.roundToInt()} ms",
+                accent = Color(0xFFF43F5E),
+                darkMode = darkMode,
+                modifier = Modifier.weight(1f)
+            )
+            MetricTileReplica(
+                title = "Total (总计链路)",
+                value = "${stats.avgTotalMs.roundToInt()} ms",
+                accent = Color(0xFF8B5CF6),
+                darkMode = darkMode,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        HorizontalDivider(color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column {
+                Text(
+                    text = "Errors (丢包/错误)",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = errors.toString(),
+                    color = Color(0xFFEF4444),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.Speed,
+                contentDescription = null,
+                tint = if (darkMode) Color(0xFF374151) else Color(0xFFD1D5DB),
+                modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MetricTileReplica(
+    title: String,
+    value: String,
+    accent: Color,
+    darkMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+            Text(
+                text = title,
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+        Text(
+            text = value,
+            color = accent,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun ModalInputReplica(
+    darkMode: Boolean,
+    value: String,
+    leading: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF9FAFB))
+            .border(
+                width = 1.dp,
+                color = if (darkMode) Color(0xFF374151) else Color(0xFFF3F4F6),
+                shape = RoundedCornerShape(16.dp)
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (leading != null) {
+            Text(
+                text = leading,
+                color = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+                fontWeight = FontWeight.Medium
+            )
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .width(1.dp)
+                    .height(20.dp)
+                    .background(if (darkMode) Color(0xFF4B5563) else Color(0xFFD1D5DB))
+            )
+        }
+        Text(
+            text = value,
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 14.sp
+        )
+    }
+}
+
+private fun pairingStatusSummary(pairingState: PairingUiState): String {
+    return when (pairingState.status) {
+        PairingStatus.DeviceReady -> pairingState.discoveredIp ?: "已连接"
+        PairingStatus.Error -> "异常"
+        PairingStatus.Idle -> "未连接"
+        else -> "连接中"
+    }
+}
+
+private fun buildPreviewGpsOverlay(location: Location?): String {
+    location ?: return "LAT: --\nLON: --\nALT: --\nSPD: --"
+    val speedKmh = location.speed * 3.6f
+    return buildString {
+        append("LAT: ").append(String.format("%.4f", location.latitude))
+        append("\nLON: ").append(String.format("%.4f", location.longitude))
+        append("\nALT: ").append(String.format("%.1f", location.altitude)).append("m")
+        append("\nSPD: ").append(String.format("%.0f", speedKmh)).append("km/h")
+    }
+}
+
+private fun buildStreamPoint(
+    running: Boolean,
+    stats: ScreencastStats
+): StreamPoint {
+    return if (running) {
+        StreamPoint(
+            kbps = stats.kbps.coerceAtLeast(0f),
+            fps = stats.fps.coerceAtLeast(0f),
+            last = stats.avgCopyMs.coerceAtLeast(0f),
+            enc = stats.avgEncodeMs.coerceAtLeast(0f),
+            send = stats.avgSendMs.coerceAtLeast(0f),
+            total = stats.avgTotalMs.coerceAtLeast(0f),
+            errors = if (stats.lastError != null) 1 else stats.sendFails
+        )
+    } else {
+        StreamPoint(
+            kbps = 5f + Random.nextFloat() * 10f,
+            fps = 0.8f + Random.nextFloat() * 0.4f,
+            last = 2f + Random.nextFloat() * 1.5f,
+            enc = 1f + Random.nextFloat() * 0.6f,
+            send = 1f + Random.nextFloat() * 1.1f,
+            total = 4f + Random.nextFloat() * 2.4f,
+            errors = 0L
+        )
+    }
+}

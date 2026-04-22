@@ -20,6 +20,7 @@ object SettingsStore {
     private const val KEY_CAST_CONTRAST_PERCENT = "cast_contrast_percent"
     private const val KEY_CAST_SATURATION_PERCENT = "cast_saturation_percent"
     private const val KEY_CAST_SHARPEN_PERCENT = "cast_sharpen_percent"
+    private const val KEY_PERMISSION_REQUESTED_PREFIX = "permission_requested_"
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -198,6 +199,22 @@ object SettingsStore {
             .edit()
             .putString(KEY_CAST_TRANSPORT, TransportMode.KCP.name)
             .apply()
+    }
+
+    fun hasRequestedPermission(context: Context, permission: String): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(permissionRequestKey(permission), false)
+    }
+
+    fun markPermissionRequested(context: Context, permission: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(permissionRequestKey(permission), true)
+            .apply()
+    }
+
+    private fun permissionRequestKey(permission: String): String {
+        return KEY_PERMISSION_REQUESTED_PREFIX + permission.replace('.', '_')
     }
 
 }

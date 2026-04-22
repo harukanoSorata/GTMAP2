@@ -1150,10 +1150,10 @@ class ScreenCaptureService : Service() {
         private const val ROI_BLOCK_FULL_THRESHOLD_RATIO = 0.80f
         private const val ROI_TILE_FULL_AREA_THRESHOLD_RATIO = 0.80
         private const val PREPROCESS_SHARPEN_THRESHOLD = 6
-        private const val PREVIEW_PUBLISH_INTERVAL_MS = 400L
+        private const val PREVIEW_PUBLISH_INTERVAL_MS = 1000L
         private const val PREVIEW_WIDTH = 320
         private const val PREVIEW_HEIGHT = 192
-        private const val PREVIEW_JPEG_QUALITY = 45
+        private const val PREVIEW_JPEG_QUALITY = 35
         private const val CHANNEL_ID = "gtmap_screen_capture"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_START = "com.gtapp.gtmap.screencast.START"

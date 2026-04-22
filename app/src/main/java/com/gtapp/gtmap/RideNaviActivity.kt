@@ -1,14 +1,17 @@
 package com.gtapp.gtmap
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -21,6 +24,7 @@ class RideNaviActivity : ComponentActivity() {
     private lateinit var viewHost: RideNaviViewHost
     private lateinit var startNavigationButton: Button
     private lateinit var simulateRouteButton: Button
+    private lateinit var promptDialogController: AppPromptDialogController
     private var endPoint: NaviLatLng? = null
 
     private val locationPermissions = arrayOf(
@@ -32,8 +36,7 @@ class RideNaviActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
             val granted = locationPermissions.any { result[it] == true }
             if (!granted) {
-                Toast.makeText(this, R.string.location_permission_required, Toast.LENGTH_LONG).show()
-                finish()
+                showLocationPermissionPrompt()
             } else {
                 RideNaviSession.onLocationPermissionAvailable(applicationContext)
             }
@@ -41,16 +44,21 @@ class RideNaviActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        promptDialogController = AppPromptDialogController(this)
         readIntentConfig()
         val destination = endPoint
         if (destination == null) {
-            Toast.makeText(this, R.string.route_request_failed, Toast.LENGTH_LONG).show()
-            finish()
+            showPromptAndFinish(
+                title = "路线请求失败",
+                message = getString(R.string.route_request_failed)
+            )
             return
         }
         if (!RideNaviSession.ensureInitialized(applicationContext)) {
-            Toast.makeText(this, R.string.navi_init_failed, Toast.LENGTH_LONG).show()
-            finish()
+            showPromptAndFinish(
+                title = "导航初始化失败",
+                message = getString(R.string.navi_init_failed)
+            )
             return
         }
 
@@ -59,11 +67,12 @@ class RideNaviActivity : ComponentActivity() {
             setOnClickListener {
                 val started = RideNaviSession.startGpsNavigation()
                 if (!started) {
-                    Toast.makeText(
-                        this@RideNaviActivity,
-                        R.string.begin_navi_unavailable,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    showPrompt(
+                        AppPromptState(
+                            title = "暂时不能开始导航",
+                            message = getString(R.string.begin_navi_unavailable)
+                        )
+                    )
                 }
             }
         }
@@ -71,11 +80,12 @@ class RideNaviActivity : ComponentActivity() {
             setOnClickListener {
                 val started = RideNaviSession.startSimulationNavigation()
                 if (!started) {
-                    Toast.makeText(
-                        this@RideNaviActivity,
-                        R.string.simulate_route_unavailable,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    showPrompt(
+                        AppPromptState(
+                            title = "暂时不能开始模拟",
+                            message = getString(R.string.simulate_route_unavailable)
+                        )
+                    )
                 }
             }
         }
@@ -120,6 +130,9 @@ class RideNaviActivity : ComponentActivity() {
 
     override fun onDestroy() {
         val shouldEndNavigation = isFinishing
+        if (::promptDialogController.isInitialized) {
+            promptDialogController.dismiss()
+        }
         if (::viewHost.isInitialized) {
             viewHost.destroy()
         }
@@ -143,6 +156,7 @@ class RideNaviActivity : ComponentActivity() {
         if (hasAnyLocationPermission()) {
             RideNaviSession.onLocationPermissionAvailable(applicationContext)
         } else {
+            locationPermissions.forEach { SettingsStore.markPermissionRequested(this, it) }
             permissionLauncher.launch(locationPermissions)
         }
     }
@@ -153,6 +167,53 @@ class RideNaviActivity : ComponentActivity() {
 
     private fun hasPermission(permission: String): Boolean {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun showPrompt(state: AppPromptState) {
+        promptDialogController.show(state)
+    }
+
+    private fun showPromptAndFinish(title: String, message: String) {
+        showPrompt(
+            AppPromptState(
+                title = title,
+                message = message,
+                onConfirm = { finish() },
+                onDismiss = { finish() }
+            )
+        )
+    }
+
+    private fun showLocationPermissionPrompt() {
+        val missing = locationPermissions.filterNot(::hasPermission)
+        val openSettings = missing.all { permission ->
+            SettingsStore.hasRequestedPermission(this, permission) &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(this, permission)
+        }
+        showPrompt(
+            AppPromptState(
+                title = "需要定位权限",
+                message = "没有定位权限时，导航页无法拿到当前位置，也就不能正常规划路线和开始骑行导航。",
+                tone = AppPromptTone.Warning,
+                confirmLabel = if (openSettings) "去设置" else "开启权限",
+                dismissLabel = "返回",
+                onConfirm = {
+                    if (openSettings) {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null)
+                            )
+                        )
+                        finish()
+                    } else {
+                        locationPermissions.forEach { SettingsStore.markPermissionRequested(this, it) }
+                        permissionLauncher.launch(locationPermissions)
+                    }
+                },
+                onDismiss = { finish() }
+            )
+        )
     }
 
     private fun observeUiState() {

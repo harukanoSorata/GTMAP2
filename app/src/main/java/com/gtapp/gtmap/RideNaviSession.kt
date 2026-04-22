@@ -4,6 +4,7 @@ import android.content.Context
 import com.amap.api.maps.AMapException
 import com.amap.api.maps.model.LatLng
 import com.amap.api.navi.AMapNavi
+import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.SimpleNaviListener
 import com.amap.api.navi.enums.AMapNaviViewShowMode
 import com.amap.api.navi.enums.NaviType
@@ -69,14 +70,18 @@ data class RideNaviDisplayState(
     val naviMode: Int? = null,
     val showMode: Int? = null,
     val mapType: Int? = null,
-    val trafficLine: Boolean? = null
+    val trafficLine: Boolean? = null,
+    val tilt: Int? = null,
+    val zoom: Int? = null
 ) {
     fun mergeFrom(other: RideNaviDisplayState): RideNaviDisplayState {
         return RideNaviDisplayState(
             naviMode = other.naviMode ?: naviMode,
             showMode = other.showMode ?: showMode,
             mapType = other.mapType ?: mapType,
-            trafficLine = other.trafficLine ?: trafficLine
+            trafficLine = other.trafficLine ?: trafficLine,
+            tilt = other.tilt ?: tilt,
+            zoom = other.zoom ?: zoom
         )
     }
 
@@ -96,8 +101,11 @@ object RideNaviSession {
     private val _uiState = MutableStateFlow(RideNaviUiState())
     private val _displayState = MutableStateFlow(
         RideNaviDisplayState(
+            naviMode = AMapNaviView.CAR_UP_MODE,
             showMode = AMapNaviViewShowMode.SHOW_MODE_LOCK_CAR,
-            trafficLine = true
+            trafficLine = true,
+            tilt = DEFAULT_NAVI_TILT,
+            zoom = DEFAULT_NAVI_ZOOM
         )
     )
 
@@ -225,6 +233,28 @@ object RideNaviSession {
 
     fun currentDestination(): NaviLatLng? = endPoint ?: _uiState.value.destination
 
+    fun setPerspectiveMode(useThreeDimensionalView: Boolean) {
+        updateDisplayState(
+            RideNaviDisplayState(
+                naviMode = if (useThreeDimensionalView) {
+                    AMapNaviView.CAR_UP_MODE
+                } else {
+                    AMapNaviView.NORTH_UP_MODE
+                },
+                tilt = if (useThreeDimensionalView) DEFAULT_NAVI_TILT else 0
+            )
+        )
+    }
+
+    fun adjustZoom(delta: Int) {
+        val currentZoom = _displayState.value.zoom ?: DEFAULT_NAVI_ZOOM
+        val nextZoom = (currentZoom + delta).coerceIn(MIN_NAVI_ZOOM, MAX_NAVI_ZOOM)
+        if (nextZoom == currentZoom) {
+            return
+        }
+        updateDisplayState(RideNaviDisplayState(zoom = nextZoom))
+    }
+
     fun selectRoute(routeId: Int): Boolean {
         val current = _uiState.value
         val selectedOption = current.routeOptions.firstOrNull { it.routeId == routeId } ?: return false
@@ -297,7 +327,7 @@ object RideNaviSession {
     fun startGpsNavigation(): Boolean {
         val navi = aMapNavi ?: return false
         val state = _uiState.value
-        if (!state.routeReady || state.destination == null || !state.requiredViewLoaded) {
+        if (!canStartNavigationWithCurrentView(state)) {
             return false
         }
         if (state.naviStarted && !state.isSimulating) {
@@ -348,7 +378,7 @@ object RideNaviSession {
     fun startSimulationNavigation(speedKmh: Int = DEFAULT_RIDE_EMULATOR_SPEED_KMH): Boolean {
         val navi = aMapNavi ?: return false
         val state = _uiState.value
-        if (!state.routeReady || state.destination == null || !state.requiredViewLoaded) {
+        if (!canStartNavigationWithCurrentView(state)) {
             return false
         }
         if (state.isSimulating && state.naviStarted) {
@@ -389,11 +419,30 @@ object RideNaviSession {
         }
     }
 
+    private fun isRequiredViewAttached(): Boolean {
+        val requiredView = requiredLoadedViewId ?: return synchronized(viewLock) {
+            attachedViewIds.isNotEmpty()
+        }
+        return synchronized(viewLock) {
+            requiredView in attachedViewIds
+        }
+    }
+
     private fun isRequiredViewLoaded(): Boolean {
         val requiredView = requiredLoadedViewId ?: return hasLoadedView()
         return synchronized(viewLock) {
             requiredView in loadedViewIds
         }
+    }
+
+    private fun canStartNavigationWithCurrentView(state: RideNaviUiState): Boolean {
+        if (!state.routeReady || state.destination == null) {
+            return false
+        }
+        if (state.requiredViewLoaded) {
+            return true
+        }
+        return requiredLoadedViewId == RideNaviPresentation.VIEW_ID && isRequiredViewAttached()
     }
 
     private fun refreshRequiredViewLoaded() {
@@ -563,6 +612,20 @@ object RideNaviSession {
         }
     }
 
+    private fun buildSingleRouteFallbackOption(
+        routeId: Int,
+        path: AMapNaviPath
+    ): RideRouteOption {
+        return RideRouteOption(
+            routeId = routeId,
+            kind = RideRouteOptionKind.GoodRide,
+            path = path,
+            distanceKm = path.allLength / 1000.0,
+            timeMinutes = path.allTime / 60,
+            turnDensity = turnDensity(path)
+        )
+    }
+
     private fun goodRideScore(
         path: AMapNaviPath,
         allPaths: List<AMapNaviPath>
@@ -635,15 +698,27 @@ object RideNaviSession {
             val routeIds = routeResult?.routeid?.toList().orEmpty().ifEmpty {
                 routeMap.keys.sorted()
             }
-            val routeOptions = buildRouteOptions(routeIds, routeMap)
+            val fallbackPath = aMapNavi?.naviPath
+            val routeOptions = buildRouteOptions(routeIds, routeMap).ifEmpty {
+                fallbackPath?.let { path ->
+                    listOf(
+                        buildSingleRouteFallbackOption(
+                            routeId = routeIds.firstOrNull()
+                                ?: routeMap.keys.firstOrNull()
+                                ?: SINGLE_ROUTE_FALLBACK_ID,
+                            path = path
+                        )
+                    )
+                }.orEmpty()
+            }
             val selectedRouteId = current.selectedRouteId
                 ?.takeIf { routeOptions.any { option -> option.routeId == it } }
                 ?: routeOptions.firstOrNull()?.routeId
-            if (selectedRouteId != null && routeOptions.size > 1) {
+            if (selectedRouteId != null && routeOptions.map { it.routeId }.distinct().size > 1) {
                 runCatching { aMapNavi?.selectRouteId(selectedRouteId) }
             }
             val selectedPath = routeOptions.firstOrNull { it.routeId == selectedRouteId }?.path
-                ?: aMapNavi?.naviPath
+                ?: fallbackPath
             val shouldKeepNavigating = current.naviStarted
             _uiState.value = current.copy(
                 pendingRoute = false,
@@ -744,4 +819,9 @@ object RideNaviSession {
     private const val MAX_LOCATION_AGE_MS = 15_000L
     private const val MAX_LOCATION_ACCURACY_METERS = 80f
     private const val DEFAULT_RIDE_EMULATOR_SPEED_KMH = 35
+    private const val SINGLE_ROUTE_FALLBACK_ID = -1
+    private const val DEFAULT_NAVI_TILT = 55
+    private const val DEFAULT_NAVI_ZOOM = 16
+    private const val MIN_NAVI_ZOOM = 14
+    private const val MAX_NAVI_ZOOM = 19
 }

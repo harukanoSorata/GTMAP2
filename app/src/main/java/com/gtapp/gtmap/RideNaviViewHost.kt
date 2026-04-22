@@ -41,6 +41,7 @@ class RideNaviViewHost(
     private var lastMapType: Int? = null
     private var lastShowMode: Int? = null
     private var syncJob: Job? = null
+    private var lastSecondaryCenterY: Int? = null
 
     fun create(savedInstanceState: Bundle?) {
         if (started) {
@@ -162,6 +163,14 @@ class RideNaviViewHost(
         state.isNightMode?.let { isNight ->
             options.setAutoNaviViewNightMode(false)
             options.setNaviNight(isNight)
+            optionsChanged = true
+        }
+        state.tilt?.let { tilt ->
+            options.setTilt(tilt.coerceIn(0, 60))
+            optionsChanged = true
+        }
+        state.zoom?.let { zoom ->
+            options.setZoom(zoom)
             optionsChanged = true
         }
 
@@ -298,9 +307,22 @@ class RideNaviViewHost(
     private fun applyInitialViewOptions() {
         val options = naviView.viewOptions ?: return
         var optionsChanged = false
-        val trafficEnabled = RideNaviSession.displayState.value.trafficLine ?: true
+        val displayState = RideNaviSession.displayState.value
+        val trafficEnabled = displayState.trafficLine ?: true
         if (runCatching { options.isTrafficLine() }.getOrNull() != trafficEnabled) {
             options.setTrafficLine(trafficEnabled)
+            optionsChanged = true
+        }
+        displayState.naviMode?.let { mode ->
+            naviView.setNaviMode(mode)
+            optionsChanged = true
+        }
+        displayState.tilt?.let { tilt ->
+            options.setTilt(tilt.coerceIn(0, 60))
+            optionsChanged = true
+        }
+        displayState.zoom?.let { zoom ->
+            options.setZoom(zoom)
             optionsChanged = true
         }
         if (isSecondaryDisplay) {
@@ -335,15 +357,23 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
 
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.55f)
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.55f)
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.55f)
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.55f)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.38f, 0.8f)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.38f, 0.8f)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.4f, 0.82f)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.4f, 0.82f)
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
+        uiSettings.isZoomControlsEnabled = false
         uiSettings.setLogoPosition(AMapOptions.LOGO_POSITION_BOTTOM_RIGHT)
         val viewHeight = naviView.height
+        if (naviView.width > 0 && viewHeight > 0) {
+            val desiredCenterY = (viewHeight * SECONDARY_POINT_TO_CENTER_Y_RATIO).toInt()
+            if (lastSecondaryCenterY != desiredCenterY) {
+                map.setPointToCenter(naviView.width / 2, desiredCenterY)
+                lastSecondaryCenterY = desiredCenterY
+            }
+        }
         if (viewHeight > 0) {
             val topMargin = dp(18)
             val estimatedLogoHeight = dp(28)
@@ -356,15 +386,36 @@ class RideNaviViewHost(
         naviView.findViewById<View>(id)?.visibility = View.GONE
     }
 
-    private fun scaleViewIfPresent(id: Int, scale: Float) {
+    private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float) {
         val view = naviView.findViewById<View>(id) ?: return
-        view.pivotX = 0f
-        view.pivotY = 0f
-        if (view.scaleX != scale) {
-            view.scaleX = scale
+        val target = (view.parent as? View) ?: view
+        val desiredWidth = if (naviView.width > 0) {
+            (naviView.width * widthFraction).toInt().coerceAtLeast(dp(104))
+        } else {
+            0
         }
-        if (view.scaleY != scale) {
-            view.scaleY = scale
+        val layoutParams = target.layoutParams
+        if (layoutParams != null && desiredWidth > 0) {
+            var changed = false
+            if (layoutParams.width != desiredWidth) {
+                layoutParams.width = desiredWidth
+                changed = true
+            }
+            if (layoutParams.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+                layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                changed = true
+            }
+            if (changed) {
+                target.layoutParams = layoutParams
+            }
+        }
+        target.pivotX = 0f
+        target.pivotY = 0f
+        if (target.scaleX != scale) {
+            target.scaleX = scale
+        }
+        if (target.scaleY != scale) {
+            target.scaleY = scale
         }
     }
 
@@ -374,6 +425,7 @@ class RideNaviViewHost(
 
     private companion object {
         const val VIEW_SYNC_INTERVAL_MS = 500L
+        const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
     }
 }
 

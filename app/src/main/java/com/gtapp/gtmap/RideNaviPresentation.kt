@@ -5,26 +5,40 @@ import android.content.Context
 import android.os.Bundle
 import android.view.Display
 import android.view.View
-import com.amap.api.navi.AMapNaviView
 import com.amap.api.maps.MapView
+import com.amap.api.navi.AMapNaviView
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class RideNaviPresentation(
     outerContext: Context,
     display: Display
 ) : Presentation(outerContext, display) {
+    private data class DisplayMode(
+        val showOfficialNavigation: Boolean,
+        val warmOfficialNavigation: Boolean
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val clockFormatter = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private var locationViewHost: SecondaryLocationViewHost? = null
     private var viewHost: RideNaviViewHost? = null
-    private var clockView: View? = null
+    private var clockView: TextView? = null
     private var locationContainer: View? = null
     private var navigationContainer: View? = null
+    private var clockJob: Job? = null
+    private var displayMode: DisplayMode? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,7 +56,6 @@ class RideNaviPresentation(
             statusSubtitleView = findViewById<TextView>(R.id.secondary_status_subtitle)
         ).also { host ->
             host.create(savedInstanceState)
-            host.resume()
         }
 
         viewHost = RideNaviViewHost(
@@ -60,15 +73,16 @@ class RideNaviPresentation(
             }
         ).also { host ->
             host.create(savedInstanceState)
-            host.resume()
         }
+
+        startClock()
         observeUiState()
-        updateDisplayedMode(
-            RideNaviSession.uiState.value.naviStarted || RideNaviSession.uiState.value.isSimulating
-        )
+        updateDisplayedMode(RideNaviSession.uiState.value)
     }
 
     override fun dismiss() {
+        clockJob?.cancel()
+        clockJob = null
         locationViewHost?.pause()
         locationViewHost?.destroy()
         locationViewHost = null
@@ -85,20 +99,54 @@ class RideNaviPresentation(
     private fun observeUiState() {
         scope.launch {
             RideNaviSession.uiState.collect { state ->
-                updateDisplayedMode(state.naviStarted || state.isSimulating)
+                updateDisplayedMode(state)
             }
         }
     }
 
-    private fun updateDisplayedMode(showOfficialNavigation: Boolean) {
-        navigationContainer?.visibility = View.VISIBLE
-        locationContainer?.visibility = if (showOfficialNavigation) View.GONE else View.VISIBLE
-        if (showOfficialNavigation) {
-            navigationContainer?.bringToFront()
-        } else {
-            locationContainer?.bringToFront()
+    private fun updateDisplayedMode(state: RideNaviUiState) {
+        val nextMode = DisplayMode(
+            showOfficialNavigation = state.naviStarted || state.isSimulating,
+            warmOfficialNavigation = state.destination != null &&
+                !state.naviStarted &&
+                !state.isSimulating &&
+                !state.requiredViewLoaded
+        )
+        if (displayMode != nextMode) {
+            displayMode = nextMode
+            if (nextMode.showOfficialNavigation) {
+                navigationContainer?.visibility = View.VISIBLE
+                locationContainer?.visibility = View.GONE
+                locationViewHost?.pause()
+                viewHost?.resume()
+                navigationContainer?.bringToFront()
+            } else {
+                navigationContainer?.visibility =
+                    if (nextMode.warmOfficialNavigation) View.INVISIBLE else View.GONE
+                locationContainer?.visibility = View.VISIBLE
+                locationViewHost?.resume()
+                if (nextMode.warmOfficialNavigation) {
+                    viewHost?.resume()
+                } else {
+                    viewHost?.pause()
+                }
+                locationContainer?.bringToFront()
+            }
         }
         clockView?.bringToFront()
+    }
+
+    private fun startClock() {
+        if (clockJob?.isActive == true) {
+            return
+        }
+        clockJob = scope.launch {
+            while (isActive) {
+                clockView?.text = clockFormatter.format(Date())
+                val remainder = System.currentTimeMillis() % 1000L
+                delay(if (remainder == 0L) 1000L else 1000L - remainder)
+            }
+        }
     }
 
     companion object {
