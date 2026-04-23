@@ -80,6 +80,7 @@ object DevicePairingCoordinator {
 
     private var discoveryJob: Job? = null
     private var discoveryGenerationCounter = 0L
+    private var hotspotGenerationCounter = 0L
     private var expectedDeviceId: String? = null
     private var expectedSessionToken: String? = null
 
@@ -116,6 +117,8 @@ object DevicePairingCoordinator {
 
     fun start(context: Context, payload: PairingQrPayload) {
         stop(clearState = false)
+        hotspotGenerationCounter += 1
+        val hotspotGeneration = hotspotGenerationCounter
 
         val appContext = context.applicationContext
         val wifiManager = appContext.getSystemService(WifiManager::class.java)
@@ -148,6 +151,10 @@ object DevicePairingCoordinator {
             wifiManager.startLocalOnlyHotspot(
                 object : WifiManager.LocalOnlyHotspotCallback() {
                     override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                        if (hotspotGeneration != hotspotGenerationCounter) {
+                            runCatching { reservation.close() }
+                            return
+                        }
                         this@DevicePairingCoordinator.reservation = reservation
                         val config = reservation.softApConfiguration
                         val hotspotSsid = config.ssid.orEmpty()
@@ -177,6 +184,14 @@ object DevicePairingCoordinator {
                     }
 
                     override fun onStopped() {
+                        if (hotspotGeneration != hotspotGenerationCounter) {
+                            if (this@DevicePairingCoordinator.reservation != null &&
+                                hotspotGeneration <= hotspotGenerationCounter
+                            ) {
+                                this@DevicePairingCoordinator.reservation = null
+                            }
+                            return
+                        }
                         stopGatt()
                         stopDiscoveryListener()
                         _state.value = _state.value.copy(
@@ -187,6 +202,9 @@ object DevicePairingCoordinator {
                     }
 
                     override fun onFailed(reason: Int) {
+                        if (hotspotGeneration != hotspotGenerationCounter) {
+                            return
+                        }
                         stopGatt()
                         stopDiscoveryListener()
                         this@DevicePairingCoordinator.reservation = null
@@ -201,6 +219,7 @@ object DevicePairingCoordinator {
     }
 
     fun stop(clearState: Boolean = true) {
+        hotspotGenerationCounter += 1
         stopGatt()
         stopDiscoveryListener()
         runCatching { reservation?.close() }

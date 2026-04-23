@@ -46,12 +46,16 @@ enum class AppPromptTone {
 }
 
 data class AppPromptState(
+    val tag: String? = null,
     val title: String,
     val message: String,
     val tone: AppPromptTone = AppPromptTone.Info,
     val confirmLabel: String = "知道了",
     val dismissLabel: String? = null,
     val autoDismissMillis: Long? = null,
+    val confirmEnabled: Boolean = true,
+    val dismissEnabled: Boolean = true,
+    val barrierDismissible: Boolean = true,
     val onConfirm: (() -> Unit)? = null,
     val onDismiss: (() -> Unit)? = null
 )
@@ -95,6 +99,9 @@ fun AppPromptHost(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
+                if (!prompt.barrierDismissible) {
+                    return@clickable
+                }
                 prompt.onDismiss?.invoke()
                 onClear()
             },
@@ -154,8 +161,10 @@ fun AppPromptHost(
                         PromptActionButton(
                             label = prompt.dismissLabel,
                             primary = false,
+                            enabled = prompt.dismissEnabled,
                             modifier = Modifier.weight(1f),
                             onClick = {
+                                if (!prompt.dismissEnabled) return@PromptActionButton
                                 prompt.onDismiss?.invoke()
                                 onClear()
                             }
@@ -165,9 +174,11 @@ fun AppPromptHost(
                         PromptActionButton(
                             label = prompt.confirmLabel,
                             primary = true,
+                            enabled = prompt.confirmEnabled,
                             tone = prompt.tone,
                             modifier = Modifier.weight(1f),
                             onClick = {
+                                if (!prompt.confirmEnabled) return@PromptActionButton
                                 prompt.onConfirm?.invoke()
                                 onClear()
                             }
@@ -245,19 +256,32 @@ private fun PromptBadge(
 private fun PromptActionButton(
     label: String,
     primary: Boolean,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
     tone: AppPromptTone = AppPromptTone.Info,
     onClick: () -> Unit
 ) {
-    val background = if (primary) tone.color() else Color.Transparent
-    val contentColor = if (primary) Color.White else Color(0xFF4B5563)
-    val border = if (primary) Color.Transparent else Color(0xFFE5E7EB)
+    val background = when {
+        !enabled && primary -> tone.color().copy(alpha = 0.35f)
+        primary -> tone.color()
+        else -> Color.Transparent
+    }
+    val contentColor = when {
+        !enabled -> Color(0xFF9CA3AF)
+        primary -> Color.White
+        else -> Color(0xFF4B5563)
+    }
+    val border = when {
+        !enabled -> Color(0xFFE5E7EB)
+        primary -> Color.Transparent
+        else -> Color(0xFFE5E7EB)
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(background)
             .border(1.dp, border, RoundedCornerShape(18.dp))
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {

@@ -127,6 +127,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
+import com.gtapp.gtmap.pairing.RememberedPairingDevice
 import com.gtapp.gtmap.screencast.ScreencastStats
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -220,6 +221,10 @@ fun GtHtmlReplicaApp(
     onShowGpsInfoChange: (Boolean) -> Unit,
     pairingState: PairingUiState,
     onStartPairingClick: () -> Unit,
+    rememberedPairingDevices: List<RememberedPairingDevice>,
+    connectingPairingDeviceBleMac: String?,
+    onConnectRememberedPairingDevice: (RememberedPairingDevice) -> Unit,
+    onDisconnectRememberedPairingDevice: () -> Unit,
     permissionItems: List<ManagedPermissionUiItem>,
     onEnablePermission: (ManagedPermissionType) -> Unit,
     onDisablePermission: (ManagedPermissionType) -> Unit,
@@ -421,6 +426,10 @@ fun GtHtmlReplicaApp(
                     onDarkModeChange = onDarkModeChange,
                     pairingState = pairingState,
                     onStartPairingClick = onStartPairingClick,
+                    rememberedPairingDevices = rememberedPairingDevices,
+                    connectingPairingDeviceBleMac = connectingPairingDeviceBleMac,
+                    onConnectRememberedPairingDevice = onConnectRememberedPairingDevice,
+                    onDisconnectRememberedPairingDevice = onDisconnectRememberedPairingDevice,
                     streamModeSelected = streamModeSelected,
                     onSelectStreamMode = onSelectStreamMode,
                     onSelectDashboardMode = onSelectDashboardMode,
@@ -1279,21 +1288,34 @@ private fun SmallActionChip(
     label: String,
     active: Boolean,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    activeColor: Color = HtmlReplicaColors.Primary,
     onClick: () -> Unit
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (active) HtmlReplicaColors.Primary else if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6)
+                when {
+                    active && enabled -> activeColor
+                    active -> activeColor.copy(alpha = 0.38f)
+                    darkMode -> Color(0xFF1F2937)
+                    else -> Color(0xFFF3F4F6)
+                }
             )
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (active) Color.White else if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+            color = when {
+                active && enabled -> Color.White
+                active -> Color.White.copy(alpha = 0.82f)
+                !enabled -> Color(0xFF9CA3AF)
+                darkMode -> Color(0xFFD1D5DB)
+                else -> Color(0xFF4B5563)
+            },
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
@@ -1333,6 +1355,86 @@ private fun CompactStateReplica(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 6.dp)
         )
+    }
+}
+
+@Composable
+private fun RememberedPairingDeviceRowReplica(
+    darkMode: Boolean,
+    device: RememberedPairingDevice,
+    connected: Boolean,
+    connecting: Boolean,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = device.displayName,
+                color = HtmlReplicaColors.Primary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp, end = 12.dp)
+        ) {
+            Text(
+                text = "设备 ${device.displayName}",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+            Text(
+                text = "BLE ${device.bleMac}",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 3.dp)
+            )
+        }
+        when {
+            connected -> {
+                SmallActionChip(
+                    darkMode = darkMode,
+                    label = "断开",
+                    active = true,
+                    activeColor = Color(0xFFEF4444),
+                    onClick = onDisconnect
+                )
+            }
+
+            connecting -> {
+                SmallActionChip(
+                    darkMode = darkMode,
+                    label = "连接中",
+                    active = true,
+                    enabled = false,
+                    onClick = {}
+                )
+            }
+
+            else -> {
+                SmallActionChip(
+                    darkMode = darkMode,
+                    label = "连接",
+                    active = false,
+                    onClick = onConnect
+                )
+            }
+        }
     }
 }
 
@@ -1973,6 +2075,10 @@ private fun SettingsScreenReplica(
     onDarkModeChange: (Boolean) -> Unit,
     pairingState: PairingUiState,
     onStartPairingClick: () -> Unit,
+    rememberedPairingDevices: List<RememberedPairingDevice>,
+    connectingPairingDeviceBleMac: String?,
+    onConnectRememberedPairingDevice: (RememberedPairingDevice) -> Unit,
+    onDisconnectRememberedPairingDevice: () -> Unit,
     streamModeSelected: Boolean,
     onSelectStreamMode: () -> Unit,
     onSelectDashboardMode: () -> Unit,
@@ -2006,17 +2112,6 @@ private fun SettingsScreenReplica(
             subtitle = "查看账号与安全设置",
             onClick = onOpenUserProfile
         )
-
-        if (advancedUnlocked) {
-            SettingsEntryCard(
-                darkMode = darkMode,
-                leading = Icons.Default.Tune,
-                leadingTint = Color(0xFFF97316),
-                title = "高级选项",
-                subtitle = "已解锁，直接进入推流与诊断控制",
-                onClick = onOpenAdvancedOptions
-            )
-        }
 
         HtmlCard(
             darkMode = darkMode,
@@ -2064,6 +2159,47 @@ private fun SettingsScreenReplica(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(start = 8.dp)
                     )
+                }
+            }
+            HorizontalDivider(
+                modifier = Modifier.padding(top = 16.dp),
+                color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+            )
+            Text(
+                text = "已记住设备",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            if (rememberedPairingDevices.isEmpty()) {
+                Text(
+                    text = "首次扫码连接成功后，设备会自动出现在这里。",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier.padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    rememberedPairingDevices.forEach { device ->
+                        val connected =
+                            pairingState.status == PairingStatus.DeviceReady &&
+                                pairingState.bleMac == device.bleMac
+                        val connecting =
+                            !connected && connectingPairingDeviceBleMac == device.bleMac
+                        RememberedPairingDeviceRowReplica(
+                            darkMode = darkMode,
+                            device = device,
+                            connected = connected,
+                            connecting = connecting,
+                            onConnect = { onConnectRememberedPairingDevice(device) },
+                            onDisconnect = onDisconnectRememberedPairingDevice
+                        )
+                    }
                 }
             }
         }
@@ -2171,6 +2307,18 @@ private fun SettingsScreenReplica(
                     )
                 )
             }
+        }
+
+        if (advancedUnlocked) {
+            SettingsEntryCard(
+                darkMode = darkMode,
+                leading = Icons.Default.Tune,
+                leadingTint = Color(0xFFF97316),
+                title = "高级选项",
+                subtitle = "已解锁，直接进入推流与诊断控制",
+                onClick = onOpenAdvancedOptions,
+                modifier = Modifier.padding(top = 24.dp)
+            )
         }
     }
 }
@@ -3442,11 +3590,12 @@ private fun SettingsEntryCard(
     leadingTint: Color,
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     HtmlCard(
         darkMode = darkMode,
-        modifier = Modifier.clickable { onClick() }
+        modifier = modifier.clickable { onClick() }
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
