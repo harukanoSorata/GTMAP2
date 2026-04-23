@@ -190,6 +190,18 @@ class MainActivity : ComponentActivity() {
                     var castSharpenPercent by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastSharpenPercent(context))
                     }
+                    var savedHomePlace by remember {
+                        mutableStateOf(SettingsStore.getHomePlace(context))
+                    }
+                    var savedCompanyPlaces by remember {
+                        mutableStateOf(SettingsStore.getCompanyPlaces(context))
+                    }
+                    var savedFrequentPlaces by remember {
+                        mutableStateOf(SettingsStore.getFrequentPlaces(context))
+                    }
+                    var advancedOptionsUnlocked by rememberSaveable {
+                        mutableStateOf(SettingsStore.isAdvancedOptionsUnlocked(context))
+                    }
                     var screenCaptureToken by remember { mutableStateOf<ScreenCaptureToken?>(null) }
                     var screenCaptureRequested by remember { mutableStateOf(false) }
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
@@ -437,9 +449,11 @@ class MainActivity : ComponentActivity() {
                     var searchPerformed by remember { mutableStateOf(false) }
                     var selectedDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     var suppressNextSearch by remember { mutableStateOf(false) }
+                    var phoneNavigationVisible by rememberSaveable { mutableStateOf(false) }
                     val activity = this@MainActivity
                     val permissionVersion = permissionRefreshTick.value
-                    val showPhoneNavigationControl = sessionRunning && rideNaviState.destination != null
+                    val hasPhoneNavigationSession = sessionRunning && rideNaviState.destination != null
+                    val showPhoneNavigationControl = hasPhoneNavigationSession && phoneNavigationVisible
                     val permissionItems = remember(permissionVersion, hasLocationPermission) {
                         activity.buildManagedPermissionItems()
                     }
@@ -469,6 +483,13 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(sessionRunning) {
                         if (!sessionRunning && castEnabled) {
                             castEnabled = false
+                        }
+                    }
+                    LaunchedEffect(hasPhoneNavigationSession) {
+                        if (!hasPhoneNavigationSession) {
+                            phoneNavigationVisible = false
+                        } else {
+                            phoneNavigationVisible = true
                         }
                     }
                     LaunchedEffect(showPhoneNavigationControl) {
@@ -699,6 +720,79 @@ class MainActivity : ComponentActivity() {
                                 preferSecondaryOnly = sessionRunning
                             )
                         },
+                        homePlace = savedHomePlace,
+                        companyPlaces = savedCompanyPlaces,
+                        frequentPlaces = savedFrequentPlaces,
+                        onSaveHomePlace = { place ->
+                            savedHomePlace = place
+                            SettingsStore.setHomePlace(context, place)
+                            showPrompt(
+                                AppPromptState(
+                                    title = "家的地点已保存",
+                                    message = place.name,
+                                    tone = AppPromptTone.Success,
+                                    confirmLabel = "",
+                                    autoDismissMillis = 1200L
+                                )
+                            )
+                        },
+                        onRemoveHomePlace = {
+                            savedHomePlace = null
+                            SettingsStore.setHomePlace(context, null)
+                        },
+                        onAddCompanyPlace = { place ->
+                            val updated = savedCompanyPlaces.appendUniquePlace(place)
+                            savedCompanyPlaces = updated
+                            SettingsStore.setCompanyPlaces(context, updated)
+                            showPrompt(
+                                AppPromptState(
+                                    title = "公司地点已加入列表",
+                                    message = place.name,
+                                    tone = AppPromptTone.Success,
+                                    confirmLabel = "",
+                                    autoDismissMillis = 1200L
+                                )
+                            )
+                        },
+                        onRemoveCompanyPlace = { place ->
+                            val updated = savedCompanyPlaces.removePlace(place)
+                            savedCompanyPlaces = updated
+                            SettingsStore.setCompanyPlaces(context, updated)
+                        },
+                        onAddFrequentPlace = { place ->
+                            val updated = savedFrequentPlaces.appendUniquePlace(place)
+                            savedFrequentPlaces = updated
+                            SettingsStore.setFrequentPlaces(context, updated)
+                            showPrompt(
+                                AppPromptState(
+                                    title = "常去地点已加入列表",
+                                    message = place.name,
+                                    tone = AppPromptTone.Success,
+                                    confirmLabel = "",
+                                    autoDismissMillis = 1200L
+                                )
+                            )
+                        },
+                        onRemoveFrequentPlace = { place ->
+                            val updated = savedFrequentPlaces.removePlace(place)
+                            savedFrequentPlaces = updated
+                            SettingsStore.setFrequentPlaces(context, updated)
+                        },
+                        onSearchSavedPlace = { keyword, onResult, onError ->
+                            activity.performPoiSearch(keyword, onResult, onError)
+                        },
+                        onNavigateToSavedPlace = { destination ->
+                            if (!hasLocationPermission) {
+                                showLocationPermissionPrompt(
+                                    onRequest = { activity.ensureLocationPermission() }
+                                )
+                            } else {
+                                activity.startRideNavigation(
+                                    destination = destination,
+                                    preferSecondaryOnly = sessionRunning
+                                )
+                            }
+                        },
                         onSelectRoute = { routeId ->
                             if (!RideNaviSession.selectRoute(routeId)) {
                                 showInfoPrompt(
@@ -727,6 +821,13 @@ class MainActivity : ComponentActivity() {
                         },
                         onEndNavigation = {
                             RideNaviSession.endNavigation(stopGps = false)
+                        },
+                        navigationSessionAvailable = hasPhoneNavigationSession,
+                        onHidePhoneNavigationControl = {
+                            phoneNavigationVisible = false
+                        },
+                        onReenterPhoneNavigationControl = {
+                            phoneNavigationVisible = true
                         },
                         isThreeDimensionalView = (rideDisplayState.tilt ?: 55) > 0,
                         zoomLevel = rideDisplayState.zoom ?: 16,
@@ -768,6 +869,11 @@ class MainActivity : ComponentActivity() {
                         },
                         onDisablePermission = { type ->
                             activity.confirmDisableManagedPermission(type)
+                        },
+                        advancedOptionsUnlocked = advancedOptionsUnlocked,
+                        onUnlockAdvancedOptions = {
+                            advancedOptionsUnlocked = true
+                            SettingsStore.setAdvancedOptionsUnlocked(context, true)
                         },
                         streamModeSelected = streamModeSelected,
                         onSelectStreamMode = {
@@ -2395,3 +2501,23 @@ data class SearchResultItem(
     val lat: Double,
     val lng: Double
 )
+
+private fun List<SearchResultItem>.appendUniquePlace(item: SearchResultItem): List<SearchResultItem> {
+    val existingIndex = indexOfFirst { it.matchesPlace(item) }
+    return if (existingIndex >= 0) {
+        toMutableList().apply { this[existingIndex] = item }
+    } else {
+        this + item
+    }
+}
+
+private fun List<SearchResultItem>.removePlace(item: SearchResultItem): List<SearchResultItem> {
+    return filterNot { it.matchesPlace(item) }
+}
+
+private fun SearchResultItem.matchesPlace(other: SearchResultItem): Boolean {
+    return lat == other.lat &&
+        lng == other.lng &&
+        name == other.name &&
+        address == other.address
+}

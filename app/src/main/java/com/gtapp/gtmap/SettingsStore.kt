@@ -3,6 +3,8 @@ package com.gtapp.gtmap
 import android.content.Context
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
+import org.json.JSONArray
+import org.json.JSONObject
 
 object SettingsStore {
     private const val PREFS_NAME = "gtmap_settings"
@@ -21,6 +23,10 @@ object SettingsStore {
     private const val KEY_CAST_SATURATION_PERCENT = "cast_saturation_percent"
     private const val KEY_CAST_SHARPEN_PERCENT = "cast_sharpen_percent"
     private const val KEY_PERMISSION_REQUESTED_PREFIX = "permission_requested_"
+    private const val KEY_SAVED_HOME_PLACE = "saved_home_place"
+    private const val KEY_SAVED_COMPANY_PLACES = "saved_company_places"
+    private const val KEY_SAVED_FREQUENT_PLACES = "saved_frequent_places"
+    private const val KEY_ADVANCED_OPTIONS_UNLOCKED = "advanced_options_unlocked"
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -217,4 +223,106 @@ object SettingsStore {
         return KEY_PERMISSION_REQUESTED_PREFIX + permission.replace('.', '_')
     }
 
+    fun getHomePlace(context: Context): SearchResultItem? {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_HOME_PLACE, null)
+            ?: return null
+        return raw.toSearchResultItemOrNull()
+    }
+
+    fun setHomePlace(context: Context, item: SearchResultItem?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_HOME_PLACE, item?.toJsonString())
+            .apply()
+    }
+
+    fun getCompanyPlaces(context: Context): List<SearchResultItem> {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_COMPANY_PLACES, "[]")
+            .orEmpty()
+            .toSearchResultItemList()
+    }
+
+    fun setCompanyPlaces(context: Context, items: List<SearchResultItem>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_COMPANY_PLACES, items.toJsonArrayString())
+            .apply()
+    }
+
+    fun getFrequentPlaces(context: Context): List<SearchResultItem> {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_SAVED_FREQUENT_PLACES, "[]")
+            .orEmpty()
+            .toSearchResultItemList()
+    }
+
+    fun setFrequentPlaces(context: Context, items: List<SearchResultItem>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SAVED_FREQUENT_PLACES, items.toJsonArrayString())
+            .apply()
+    }
+
+    fun isAdvancedOptionsUnlocked(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ADVANCED_OPTIONS_UNLOCKED, false)
+    }
+
+    fun setAdvancedOptionsUnlocked(context: Context, unlocked: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ADVANCED_OPTIONS_UNLOCKED, unlocked)
+            .apply()
+    }
+
+}
+
+private fun SearchResultItem.toJsonString(): String {
+    return JSONObject()
+        .put("name", name)
+        .put("address", address)
+        .put("lat", lat)
+        .put("lng", lng)
+        .toString()
+}
+
+private fun List<SearchResultItem>.toJsonArrayString(): String {
+    return JSONArray().apply {
+        forEach { item ->
+            put(JSONObject(item.toJsonString()))
+        }
+    }.toString()
+}
+
+private fun String.toSearchResultItemOrNull(): SearchResultItem? {
+    return runCatching {
+        val json = JSONObject(this)
+        SearchResultItem(
+            name = json.optString("name"),
+            address = json.optString("address"),
+            lat = json.optDouble("lat"),
+            lng = json.optDouble("lng")
+        )
+    }.getOrNull()
+}
+
+private fun String.toSearchResultItemList(): List<SearchResultItem> {
+    return runCatching {
+        val array = JSONArray(this)
+        buildList {
+            for (index in 0 until array.length()) {
+                val json = array.optJSONObject(index) ?: continue
+                add(
+                    SearchResultItem(
+                        name = json.optString("name"),
+                        address = json.optString("address"),
+                        lat = json.optDouble("lat"),
+                        lng = json.optDouble("lng")
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
 }

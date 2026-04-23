@@ -152,6 +152,12 @@ private data class ArrowListItem(
     val onClick: (() -> Unit)? = null
 )
 
+private enum class SavedPlaceCategory {
+    Home,
+    Company,
+    Frequent
+}
+
 private object HtmlReplicaColors {
     val Primary = Color(0xFF0066FF)
     val PrimaryDark = Color(0xFF0052CC)
@@ -187,10 +193,24 @@ fun GtHtmlReplicaApp(
     selectedDestination: SearchResultItem?,
     onSelectResult: (SearchResultItem) -> Unit,
     onRequestNavigation: () -> Unit,
+    homePlace: SearchResultItem?,
+    companyPlaces: List<SearchResultItem>,
+    frequentPlaces: List<SearchResultItem>,
+    onSaveHomePlace: (SearchResultItem) -> Unit,
+    onRemoveHomePlace: () -> Unit,
+    onAddCompanyPlace: (SearchResultItem) -> Unit,
+    onRemoveCompanyPlace: (SearchResultItem) -> Unit,
+    onAddFrequentPlace: (SearchResultItem) -> Unit,
+    onRemoveFrequentPlace: (SearchResultItem) -> Unit,
+    onSearchSavedPlace: (String, (List<SearchResultItem>) -> Unit, (String) -> Unit) -> Unit,
+    onNavigateToSavedPlace: (SearchResultItem) -> Unit,
     onSelectRoute: (Int) -> Unit,
     onStartNavigation: () -> Unit,
     onSimulateClick: () -> Unit,
     onEndNavigation: () -> Unit,
+    navigationSessionAvailable: Boolean,
+    onHidePhoneNavigationControl: () -> Unit,
+    onReenterPhoneNavigationControl: () -> Unit,
     isThreeDimensionalView: Boolean,
     zoomLevel: Int,
     onSetThreeDimensionalView: (Boolean) -> Unit,
@@ -203,6 +223,8 @@ fun GtHtmlReplicaApp(
     permissionItems: List<ManagedPermissionUiItem>,
     onEnablePermission: (ManagedPermissionType) -> Unit,
     onDisablePermission: (ManagedPermissionType) -> Unit,
+    advancedOptionsUnlocked: Boolean,
+    onUnlockAdvancedOptions: () -> Unit,
     streamModeSelected: Boolean,
     onSelectStreamMode: () -> Unit,
     onSelectDashboardMode: () -> Unit,
@@ -234,12 +256,12 @@ fun GtHtmlReplicaApp(
     var selectedTab by rememberSaveable { mutableStateOf(HtmlReplicaTab.Home) }
     var searchPanelOpen by rememberSaveable { mutableStateOf(false) }
     var showUserProfile by rememberSaveable { mutableStateOf(false) }
+    var activeSavedPlaceCategory by remember { mutableStateOf<SavedPlaceCategory?>(null) }
     var showPermissionManager by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
     var showStreamStatus by rememberSaveable { mutableStateOf(false) }
     var showLoginModal by rememberSaveable { mutableStateOf(false) }
     var showAdvancedWarning by rememberSaveable { mutableStateOf(false) }
-    var advancedAccepted by rememberSaveable { mutableStateOf(false) }
     var advancedWarningChecked by rememberSaveable { mutableStateOf(false) }
     var advancedCountdown by rememberSaveable { mutableIntStateOf(8) }
     var regionTapCount by rememberSaveable { mutableIntStateOf(0) }
@@ -263,6 +285,7 @@ fun GtHtmlReplicaApp(
         }
         if (showPhoneNavigationControl) {
             searchPanelOpen = false
+            activeSavedPlaceCategory = null
             val elapsed = System.currentTimeMillis() - routeLoadingStartAt
             val remaining = (1200L - elapsed).coerceAtLeast(0L)
             delay(remaining)
@@ -379,6 +402,14 @@ fun GtHtmlReplicaApp(
                             )
                         }
                     },
+                    homePlace = homePlace,
+                    companyPlaces = companyPlaces,
+                    frequentPlaces = frequentPlaces,
+                    onOpenHome = { activeSavedPlaceCategory = SavedPlaceCategory.Home },
+                    onOpenCompany = { activeSavedPlaceCategory = SavedPlaceCategory.Company },
+                    onOpenFrequent = { activeSavedPlaceCategory = SavedPlaceCategory.Frequent },
+                    navigationSessionAvailable = navigationSessionAvailable,
+                    onReenterNavigation = onReenterPhoneNavigationControl,
                     pairingState = pairingState,
                     showBottomNav = !showPhoneNavigationControl && !searchPanelOpen
                 )
@@ -393,7 +424,9 @@ fun GtHtmlReplicaApp(
                     streamModeSelected = streamModeSelected,
                     onSelectStreamMode = onSelectStreamMode,
                     onSelectDashboardMode = onSelectDashboardMode,
-                    onOpenUserProfile = { showUserProfile = true }
+                    onOpenUserProfile = { showUserProfile = true },
+                    advancedUnlocked = advancedOptionsUnlocked,
+                    onOpenAdvancedOptions = { showAdvancedPanel = true }
                 )
             }
         }
@@ -429,10 +462,13 @@ fun GtHtmlReplicaApp(
                 onStartNavigation = onStartNavigation,
                 onSimulateClick = onSimulateClick,
                 onEndNavigation = onEndNavigation,
+                onHideNavigationControl = onHidePhoneNavigationControl,
                 isThreeDimensionalView = isThreeDimensionalView,
                 zoomLevel = zoomLevel,
                 onSetThreeDimensionalView = onSetThreeDimensionalView,
                 onAdjustZoom = onAdjustZoom,
+                showAdvancedOptionsEntry = advancedOptionsUnlocked,
+                onOpenAdvancedOptions = { showAdvancedPanel = true },
                 showSimulateButton = devSimEnabled,
                 showGpsOverlay = showGpsInfo,
                 gpsOverlayText = buildPreviewGpsOverlay(lastLocation)
@@ -449,15 +485,58 @@ fun GtHtmlReplicaApp(
                 onLogout = { showLoginModal = true },
                 onOpenPermissionManager = { showPermissionManager = true },
                 onRegionClicked = {
-                    regionTapCount += 1
-                    if (regionTapCount >= 8) {
-                        regionTapCount = 0
-                        if (advancedAccepted) {
-                            showAdvancedPanel = true
-                        } else {
-                            advancedWarningChecked = false
+                        regionTapCount += 1
+                        if (regionTapCount >= 8) {
+                            regionTapCount = 0
+                            if (advancedOptionsUnlocked) {
+                                showAdvancedPanel = true
+                            } else {
+                                advancedWarningChecked = false
                             showAdvancedWarning = true
                         }
+                    }
+                }
+            )
+        }
+
+        SlideInOverlay(
+            visible = activeSavedPlaceCategory != null,
+            darkMode = darkMode
+        ) {
+            SavedPlacesScreenReplica(
+                darkMode = darkMode,
+                category = activeSavedPlaceCategory ?: SavedPlaceCategory.Home,
+                homePlace = homePlace,
+                companyPlaces = companyPlaces,
+                frequentPlaces = frequentPlaces,
+                onBack = { activeSavedPlaceCategory = null },
+                onSaveHomePlace = onSaveHomePlace,
+                onRemoveHomePlace = onRemoveHomePlace,
+                onAddCompanyPlace = onAddCompanyPlace,
+                onRemoveCompanyPlace = onRemoveCompanyPlace,
+                onAddFrequentPlace = onAddFrequentPlace,
+                onRemoveFrequentPlace = onRemoveFrequentPlace,
+                onSearchPlace = onSearchSavedPlace,
+                onNavigateToSavedPlace = { destination ->
+                    if (navigationEnabled) {
+                        activeSavedPlaceCategory = null
+                        routeLoadingStartAt = System.currentTimeMillis()
+                        routeLoadingVisible = true
+                        onNavigateToSavedPlace(destination)
+                    } else {
+                        onShowPrompt(
+                            AppPromptState(
+                                title = "请先连接设备",
+                                message = context.getString(R.string.cast_mode_requires_device),
+                                tone = AppPromptTone.Warning,
+                                confirmLabel = "去设置",
+                                dismissLabel = "稍后",
+                                onConfirm = {
+                                    activeSavedPlaceCategory = null
+                                    selectedTab = HtmlReplicaTab.Settings
+                                }
+                            )
+                        )
                     }
                 }
             )
@@ -563,7 +642,7 @@ fun GtHtmlReplicaApp(
                     onCheckedChange = { advancedWarningChecked = it },
                     onCancel = { showAdvancedWarning = false },
                     onConfirm = {
-                        advancedAccepted = true
+                        onUnlockAdvancedOptions()
                         showAdvancedWarning = false
                         showAdvancedPanel = true
                     }
@@ -595,6 +674,14 @@ private fun HomeScreenReplica(
     selectedDestination: SearchResultItem?,
     onSelectResult: (SearchResultItem) -> Unit,
     onRequestNavigation: () -> Unit,
+    homePlace: SearchResultItem?,
+    companyPlaces: List<SearchResultItem>,
+    frequentPlaces: List<SearchResultItem>,
+    onOpenHome: () -> Unit,
+    onOpenCompany: () -> Unit,
+    onOpenFrequent: () -> Unit,
+    navigationSessionAvailable: Boolean,
+    onReenterNavigation: () -> Unit,
     pairingState: PairingUiState,
     showBottomNav: Boolean
 ) {
@@ -621,6 +708,14 @@ private fun HomeScreenReplica(
         ) {
             IdlePanelReplica(
                 darkMode = darkMode,
+                homePlace = homePlace,
+                companyPlaces = companyPlaces,
+                frequentPlaces = frequentPlaces,
+                onOpenHome = onOpenHome,
+                onOpenCompany = onOpenCompany,
+                onOpenFrequent = onOpenFrequent,
+                navigationSessionAvailable = navigationSessionAvailable,
+                onReenterNavigation = onReenterNavigation,
                 pairingState = pairingState,
                 showBottomNav = showBottomNav
             )
@@ -697,6 +792,14 @@ private fun TopSearchBarReplica(
 @Composable
 private fun IdlePanelReplica(
     darkMode: Boolean,
+    homePlace: SearchResultItem?,
+    companyPlaces: List<SearchResultItem>,
+    frequentPlaces: List<SearchResultItem>,
+    onOpenHome: () -> Unit,
+    onOpenCompany: () -> Unit,
+    onOpenFrequent: () -> Unit,
+    navigationSessionAvailable: Boolean,
+    onReenterNavigation: () -> Unit,
     pairingState: PairingUiState,
     showBottomNav: Boolean
 ) {
@@ -754,53 +857,60 @@ private fun IdlePanelReplica(
                     )
                 }
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Navigation,
-                        contentDescription = null,
-                        tint = HtmlReplicaColors.Primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (connected) "待命" else "未连接",
-                        color = HtmlReplicaColors.Primary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = null,
+                            tint = HtmlReplicaColors.Primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (connected) "待命" else "未连接",
+                            color = HtmlReplicaColors.Primary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
+                    AnimatedVisibility(visible = navigationSessionAvailable) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (darkMode) Color(0xFF1F2937) else Color.White)
+                                .border(
+                                    width = 1.dp,
+                                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFE5E7EB),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable { onReenterNavigation() }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Cast,
+                                contentDescription = null,
+                                tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "重新进入",
+                                color = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                    }
                 }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                HomeShortcutCard(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Home,
-                    title = "设置家",
-                    tint = Color(0xFFF97316),
-                    background = if (darkMode) Color(0xFF3A1E0B) else Color(0xFFFFF7ED)
-                )
-                HomeShortcutCard(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Business,
-                    title = "设置公司",
-                    tint = HtmlReplicaColors.Primary,
-                    background = if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
-                )
-                HomeShortcutCard(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Star,
-                    title = "常去地点",
-                    tint = Color(0xFF8B5CF6),
-                    background = if (darkMode) Color(0xFF25133C) else Color(0xFFF5F3FF)
-                )
             }
         }
     }
@@ -811,45 +921,56 @@ private fun RowScope.HomeShortcutCard(
     darkMode: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
+    subtitle: String,
     tint: Color,
-    background: Color
+    background: Color,
+    onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .weight(1f)
             .shadow(
                 elevation = if (darkMode) 0.dp else 2.dp,
-                shape = RoundedCornerShape(22.dp)
+                shape = RoundedCornerShape(18.dp)
             )
-            .clip(RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
             .border(
                 width = 1.dp,
                 color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6),
-                shape = RoundedCornerShape(22.dp)
+                shape = RoundedCornerShape(18.dp)
             )
-            .padding(vertical = 14.dp),
+            .clickable { onClick() }
+            .padding(vertical = 11.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(background)
-                .padding(10.dp)
+                .padding(8.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
         Text(
             text = title,
             color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
             fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(top = 10.dp)
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        Text(
+            text = subtitle,
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 3.dp, start = 8.dp, end = 8.dp)
         )
     }
 }
@@ -1089,6 +1210,133 @@ private fun SearchResultItemReplica(
 }
 
 @Composable
+private fun SavedPlaceItemReplica(
+    darkMode: Boolean,
+    item: SearchResultItem,
+    navLabel: String,
+    onNavigate: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
+                .padding(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Place,
+                contentDescription = null,
+                tint = HtmlReplicaColors.Primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 12.dp, end = 12.dp)
+        ) {
+            Text(
+                text = item.name,
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = item.address.ifBlank { "无详细地址" },
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+        SmallActionChip(
+            darkMode = darkMode,
+            label = navLabel,
+            active = true,
+            onClick = onNavigate
+        )
+        SmallActionChip(
+            darkMode = darkMode,
+            label = "删除",
+            active = false,
+            modifier = Modifier.padding(start = 8.dp),
+            onClick = onRemove
+        )
+    }
+}
+
+@Composable
+private fun SmallActionChip(
+    darkMode: Boolean,
+    label: String,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (active) HtmlReplicaColors.Primary else if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (active) Color.White else if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun CompactStateReplica(
+    darkMode: Boolean,
+    title: String,
+    subtitle: String
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = Icons.Default.Map,
+            contentDescription = null,
+            tint = Color(0xFF9CA3AF),
+            modifier = Modifier.size(32.dp)
+        )
+        Text(
+            text = title,
+            color = if (darkMode) Color.White else Color(0xFF1F2937),
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            modifier = Modifier.padding(top = 14.dp)
+        )
+        Text(
+            text = subtitle,
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+    }
+}
+
+@Composable
 private fun SearchStateReplica(
     darkMode: Boolean,
     title: String,
@@ -1137,10 +1385,13 @@ private fun ControlScreenReplica(
     onStartNavigation: () -> Unit,
     onSimulateClick: () -> Unit,
     onEndNavigation: () -> Unit,
+    onHideNavigationControl: () -> Unit,
     isThreeDimensionalView: Boolean,
     zoomLevel: Int,
     onSetThreeDimensionalView: (Boolean) -> Unit,
     onAdjustZoom: (Int) -> Unit,
+    showAdvancedOptionsEntry: Boolean,
+    onOpenAdvancedOptions: () -> Unit,
     showSimulateButton: Boolean,
     showGpsOverlay: Boolean,
     gpsOverlayText: String
@@ -1166,7 +1417,7 @@ private fun ControlScreenReplica(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onEndNavigation) {
+                IconButton(onClick = onHideNavigationControl) {
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = null,
@@ -1177,7 +1428,7 @@ private fun ControlScreenReplica(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 20.dp),
+                        .padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -1193,6 +1444,16 @@ private fun ControlScreenReplica(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(top = 2.dp)
                     )
+                }
+                if (showAdvancedOptionsEntry) {
+                    SmallActionChip(
+                        darkMode = darkMode,
+                        label = "高级",
+                        active = false,
+                        onClick = onOpenAdvancedOptions
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(74.dp))
                 }
             }
 
@@ -1539,6 +1800,80 @@ private fun ZoomControlReplica(
     }
 }
 
+private fun SavedPlaceCategory.screenTitle(): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> "设置家"
+        SavedPlaceCategory.Company -> "设置公司"
+        SavedPlaceCategory.Frequent -> "常去地点"
+    }
+}
+
+private fun SavedPlaceCategory.icon() =
+    when (this) {
+        SavedPlaceCategory.Home -> Icons.Default.Home
+        SavedPlaceCategory.Company -> Icons.Default.Business
+        SavedPlaceCategory.Frequent -> Icons.Default.Star
+    }
+
+private fun SavedPlaceCategory.tint(): Color {
+    return when (this) {
+        SavedPlaceCategory.Home -> Color(0xFFF97316)
+        SavedPlaceCategory.Company -> HtmlReplicaColors.Primary
+        SavedPlaceCategory.Frequent -> Color(0xFF8B5CF6)
+    }
+}
+
+private fun SavedPlaceCategory.headerTitle(
+    count: Int,
+    homePlace: SearchResultItem?
+): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> homePlace?.name ?: "还没有设置家的地点"
+        SavedPlaceCategory.Company -> "已保存 $count 个公司地点"
+        SavedPlaceCategory.Frequent -> "已保存 $count 个常去地点"
+    }
+}
+
+private fun SavedPlaceCategory.headerSubtitle(): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> "保存后可以直接从这里发起导航，重新搜索会替换当前家的地点。"
+        SavedPlaceCategory.Company -> "公司地点支持保存多个，适合不同办公点、仓库或站点。"
+        SavedPlaceCategory.Frequent -> "把常跑的地点收进列表，后面直接点就能开始导航。"
+    }
+}
+
+private fun SavedPlaceCategory.emptyTitle(): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> "还没有设置家的地点"
+        SavedPlaceCategory.Company -> "公司地点列表还是空的"
+        SavedPlaceCategory.Frequent -> "常去地点列表还是空的"
+    }
+}
+
+private fun SavedPlaceCategory.emptySubtitle(): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> "下面搜索一个地点，点一下就能把它设成家。"
+        SavedPlaceCategory.Company -> "下面搜索地点，点一下就会加入公司列表。"
+        SavedPlaceCategory.Frequent -> "下面搜索地点，点一下就会加入常去地点列表。"
+    }
+}
+
+private fun SavedPlaceCategory.searchTitle(): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> "搜索并设置家"
+        SavedPlaceCategory.Company -> "搜索并加入公司列表"
+        SavedPlaceCategory.Frequent -> "搜索并加入常去地点"
+    }
+}
+
+private fun SavedPlaceCategory.searchSubtitle(): String {
+    return when (this) {
+        SavedPlaceCategory.Home -> "点搜索结果会直接替换当前家的地点。"
+        SavedPlaceCategory.Company -> "点搜索结果会直接加入公司地点列表。"
+        SavedPlaceCategory.Frequent -> "点搜索结果会直接加入常去地点列表。"
+    }
+}
+
 @Composable
 private fun ZoomStepButtonReplica(
     darkMode: Boolean,
@@ -1641,7 +1976,9 @@ private fun SettingsScreenReplica(
     streamModeSelected: Boolean,
     onSelectStreamMode: () -> Unit,
     onSelectDashboardMode: () -> Unit,
-    onOpenUserProfile: () -> Unit
+    onOpenUserProfile: () -> Unit,
+    advancedUnlocked: Boolean,
+    onOpenAdvancedOptions: () -> Unit
 ) {
     val bg = if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight
     Column(
@@ -1669,6 +2006,17 @@ private fun SettingsScreenReplica(
             subtitle = "查看账号与安全设置",
             onClick = onOpenUserProfile
         )
+
+        if (advancedUnlocked) {
+            SettingsEntryCard(
+                darkMode = darkMode,
+                leading = Icons.Default.Tune,
+                leadingTint = Color(0xFFF97316),
+                title = "高级选项",
+                subtitle = "已解锁，直接进入推流与诊断控制",
+                onClick = onOpenAdvancedOptions
+            )
+        }
 
         HtmlCard(
             darkMode = darkMode,
@@ -2216,6 +2564,229 @@ private fun PermissionManagerScreenReplica(
 }
 
 @Composable
+private fun SavedPlacesScreenReplica(
+    darkMode: Boolean,
+    category: SavedPlaceCategory,
+    homePlace: SearchResultItem?,
+    companyPlaces: List<SearchResultItem>,
+    frequentPlaces: List<SearchResultItem>,
+    onBack: () -> Unit,
+    onSaveHomePlace: (SearchResultItem) -> Unit,
+    onRemoveHomePlace: () -> Unit,
+    onAddCompanyPlace: (SearchResultItem) -> Unit,
+    onRemoveCompanyPlace: (SearchResultItem) -> Unit,
+    onAddFrequentPlace: (SearchResultItem) -> Unit,
+    onRemoveFrequentPlace: (SearchResultItem) -> Unit,
+    onSearchPlace: (String, (List<SearchResultItem>) -> Unit, (String) -> Unit) -> Unit,
+    onNavigateToSavedPlace: (SearchResultItem) -> Unit
+) {
+    var keyword by rememberSaveable(category.name) { mutableStateOf("") }
+    var searchResults by remember(category) { mutableStateOf(emptyList<SearchResultItem>()) }
+    var searchError by remember(category) { mutableStateOf<String?>(null) }
+    var searching by remember(category) { mutableStateOf(false) }
+    var searched by remember(category) { mutableStateOf(false) }
+    var requestGeneration by remember(category) { mutableIntStateOf(0) }
+
+    val currentItems = when (category) {
+        SavedPlaceCategory.Home -> listOfNotNull(homePlace)
+        SavedPlaceCategory.Company -> companyPlaces
+        SavedPlaceCategory.Frequent -> frequentPlaces
+    }
+
+    LaunchedEffect(category) {
+        keyword = ""
+        searchResults = emptyList()
+        searchError = null
+        searching = false
+        searched = false
+        requestGeneration = 0
+    }
+
+    LaunchedEffect(keyword, category) {
+        val query = keyword.trim()
+        if (query.isEmpty()) {
+            searchResults = emptyList()
+            searchError = null
+            searching = false
+            searched = false
+            requestGeneration += 1
+            return@LaunchedEffect
+        }
+        delay(300L)
+        val requestId = ++requestGeneration
+        searching = true
+        searched = true
+        searchError = null
+        onSearchPlace(
+            query,
+            onResult@{ results ->
+                if (requestId != requestGeneration) return@onResult
+                searching = false
+                searchResults = results
+                searchError = null
+            },
+            onError@{ error ->
+                if (requestId != requestGeneration) return@onError
+                searching = false
+                searchResults = emptyList()
+                searchError = error
+            }
+        )
+    }
+
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = category.screenTitle(),
+        titleColor = if (darkMode) Color.White else Color(0xFF111827),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            HtmlCard(darkMode = darkMode) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    LeadingBadge(
+                        darkMode = darkMode,
+                        icon = category.icon(),
+                        tint = category.tint()
+                    )
+                    Column(modifier = Modifier.padding(start = 12.dp)) {
+                        Text(
+                            text = category.headerTitle(currentItems.size, homePlace),
+                            color = if (darkMode) Color.White else Color(0xFF111827),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = category.headerSubtitle(),
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            if (currentItems.isNotEmpty()) {
+                HtmlCard(darkMode = darkMode) {
+                    currentItems.forEachIndexed { index, item ->
+                        SavedPlaceItemReplica(
+                            darkMode = darkMode,
+                            item = item,
+                            navLabel = if (category == SavedPlaceCategory.Home) "回家" else "导航",
+                            onNavigate = { onNavigateToSavedPlace(item) },
+                            onRemove = {
+                                when (category) {
+                                    SavedPlaceCategory.Home -> onRemoveHomePlace()
+                                    SavedPlaceCategory.Company -> onRemoveCompanyPlace(item)
+                                    SavedPlaceCategory.Frequent -> onRemoveFrequentPlace(item)
+                                }
+                            }
+                        )
+                        if (index != currentItems.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(vertical = 16.dp),
+                                color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                            )
+                        }
+                    }
+                }
+            } else {
+                HtmlCard(darkMode = darkMode) {
+                    CompactStateReplica(
+                        darkMode = darkMode,
+                        title = category.emptyTitle(),
+                        subtitle = category.emptySubtitle()
+                    )
+                }
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                Text(
+                    text = category.searchTitle(),
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp
+                )
+                Text(
+                    text = category.searchSubtitle(),
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                SearchInputReplica(
+                    darkMode = darkMode,
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    modifier = Modifier.padding(top = 14.dp)
+                )
+
+                val errorMessage = searchError
+
+                when {
+                    searching -> {
+                        CompactStateReplica(
+                            darkMode = darkMode,
+                            title = "正在搜索...",
+                            subtitle = "请稍候，马上为你整理候选地点"
+                        )
+                    }
+
+                    errorMessage != null -> {
+                        CompactStateReplica(
+                            darkMode = darkMode,
+                            title = "搜索失败",
+                            subtitle = errorMessage
+                        )
+                    }
+
+                    searched && searchResults.isEmpty() -> {
+                        CompactStateReplica(
+                            darkMode = darkMode,
+                            title = "没有找到结果",
+                            subtitle = "试试更完整的地点名称或附近地标"
+                        )
+                    }
+
+                    else -> {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            searchResults.forEach { item ->
+                                SearchResultItemReplica(
+                                    darkMode = darkMode,
+                                    item = item,
+                                    selected = false,
+                                    onClick = {
+                                        when (category) {
+                                            SavedPlaceCategory.Home -> onSaveHomePlace(item)
+                                            SavedPlaceCategory.Company -> onAddCompanyPlace(item)
+                                            SavedPlaceCategory.Frequent -> onAddFrequentPlace(item)
+                                        }
+                                        keyword = ""
+                                        searchResults = emptyList()
+                                        searchError = null
+                                        searching = false
+                                        searched = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StreamStatusScreenReplica(
     darkMode: Boolean,
     sessionRunning: Boolean,
@@ -2596,7 +3167,7 @@ private fun HtmlBottomBar(
             .shadow(
                 elevation = if (darkMode) 0.dp else 10.dp
             )
-            .background(if (darkMode) Color(0xE61E1E1E) else Color(0xE6FFFFFF))
+            .background(Color.White)
     ) {
         HorizontalDivider(color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6))
         Row(
