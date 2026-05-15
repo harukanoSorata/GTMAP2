@@ -2,8 +2,6 @@ package com.gtapp.gtmap
 
 import android.Manifest
 import android.app.Activity
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -13,7 +11,6 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,7 +51,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -92,11 +88,8 @@ import com.gtapp.gtmap.pairing.DevicePairingCoordinator
 import com.gtapp.gtmap.pairing.PairingQrPayload
 import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
-import com.gtapp.gtmap.pairing.RememberedPairingDevice
 import com.gtapp.gtmap.pairing.RemoteDisplayMode
 import com.gtapp.gtmap.pairing.parsePairingQrPayload
-import com.gtapp.gtmap.pairing.toPairingQrPayload
-import com.gtapp.gtmap.pairing.toRememberedPairingDevice
 import com.gtapp.gtmap.screencast.CaptureMode
 import com.gtapp.gtmap.screencast.ScreencastConfig
 import com.gtapp.gtmap.screencast.ScreencastProtocol
@@ -121,16 +114,6 @@ private enum class MainTab {
     Navigation,
     Settings
 }
-
-private const val PAIRING_CONNECT_PROMPT_TAG = "pairing_connect"
-private const val MAX_PAIRING_ATTEMPTS = 3
-
-private data class PairingConnectFlow(
-    val requestId: Long,
-    val payload: PairingQrPayload,
-    val attempt: Int,
-    val startedAtMs: Long,
-)
 
 class MainActivity : ComponentActivity() {
     private val hasLocationPermissionState = mutableStateOf(false)
@@ -171,7 +154,7 @@ class MainActivity : ComponentActivity() {
                         mutableStateOf(SettingsStore.isShowGpsInfo(context))
                     }
                     var streamModeSelected by rememberSaveable {
-                        mutableStateOf(SettingsStore.isStreamModeSelected(context))
+                        mutableStateOf(SettingsStore.isCastEnabled(context))
                     }
                     var castEnabled by remember { mutableStateOf(false) }
                     var castTargetIp by rememberSaveable {
@@ -228,12 +211,6 @@ class MainActivity : ComponentActivity() {
                     val rideDisplayState by RideNaviSession.displayState.collectAsState()
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
-                    var rememberedPairingDevices by remember {
-                        mutableStateOf(SettingsStore.getRememberedPairingDevices(context))
-                    }
-                    var activePairingFlow by remember { mutableStateOf<PairingConnectFlow?>(null) }
-                    var pairingFlowCounter by remember { mutableLongStateOf(0L) }
-                    var pairingUiNowMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                     }
@@ -246,81 +223,6 @@ class MainActivity : ComponentActivity() {
                     var requestCameraPermission by remember {
                         mutableStateOf<(() -> Unit)?>(null)
                     }
-                    var requestBluetoothEnable by remember {
-                        mutableStateOf<(() -> Unit)?>(null)
-                    }
-
-                    fun dismissPairingConnectPromptIfNeeded() {
-                        if (promptState.value?.tag == PAIRING_CONNECT_PROMPT_TAG) {
-                            dismissPrompt()
-                        }
-                    }
-
-                    fun cancelActivePairingFlow(clearPrompt: Boolean = true) {
-                        activePairingFlow = null
-                        pendingPairingPayload = null
-                        DevicePairingCoordinator.stop()
-                        if (clearPrompt) {
-                            dismissPairingConnectPromptIfNeeded()
-                        }
-                    }
-
-                    fun startPairingFlow(payload: PairingQrPayload) {
-                        pairingFlowCounter += 1
-                        activePairingFlow = PairingConnectFlow(
-                            requestId = pairingFlowCounter,
-                            payload = payload,
-                            attempt = 1,
-                            startedAtMs = SystemClock.elapsedRealtime()
-                        )
-                        pendingPairingPayload = null
-                        DevicePairingCoordinator.start(context, payload)
-                    }
-
-                    fun continuePairingFlow(payload: PairingQrPayload) {
-                        val missingPermissions = buildList {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.NEARBY_WIFI_DEVICES
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                add(Manifest.permission.NEARBY_WIFI_DEVICES)
-                            }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.BLUETOOTH_CONNECT
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                add(Manifest.permission.BLUETOOTH_CONNECT)
-                            }
-                        }
-                        when {
-                            missingPermissions.isNotEmpty() -> {
-                                pendingPairingPayload = payload
-                                showPairingPermissionsPrompt(
-                                    missingPermissions = missingPermissions,
-                                    onRequest = {
-                                        requestPairingPermissions?.invoke(missingPermissions)
-                                    }
-                                )
-                            }
-
-                            !isBluetoothEnabled() -> {
-                                pendingPairingPayload = payload
-                                showBluetoothEnablePrompt(
-                                    onRequest = { requestBluetoothEnable?.invoke() },
-                                    onCancel = { pendingPairingPayload = null }
-                                )
-                            }
-
-                            else -> {
-                                startPairingFlow(payload)
-                            }
-                        }
-                    }
-
                     val screenCaptureLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.StartActivityForResult()
                     ) { result ->
@@ -357,6 +259,7 @@ class MainActivity : ComponentActivity() {
                             screenCaptureToken = null
                             castEnabled = false
                             ScreenCaptureService.stop(context)
+                            SettingsStore.setCastEnabled(context, false)
                             showInfoPrompt(
                                 title = "录屏未开启",
                                 message = context.getString(R.string.cast_screen_capture_permission_denied)
@@ -396,10 +299,12 @@ class MainActivity : ComponentActivity() {
                             pendingScreenCaptureEnable = false
                             castEnabled = false
                             ScreenCaptureService.stop(context)
+                            SettingsStore.setCastEnabled(context, false)
                             showNotificationPermissionPrompt(
                                 onRequest = requestNotificationPermission,
                                 onCancel = {
                                     castEnabled = false
+                                    SettingsStore.setCastEnabled(context, false)
                                 }
                             )
                         }
@@ -418,20 +323,42 @@ class MainActivity : ComponentActivity() {
                                     onCancel = {
                                         pendingScreenCaptureEnable = false
                                         castEnabled = false
+                                        SettingsStore.setCastEnabled(context, false)
                                     }
                                 )
                             }
                             granted
                         }
                     }
+                    fun missingPairingPermissions(): List<String> {
+                        val permissions = mutableListOf<String>()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.NEARBY_WIFI_DEVICES
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissions += Manifest.permission.NEARBY_WIFI_DEVICES
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.BLUETOOTH_CONNECT
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permissions += Manifest.permission.BLUETOOTH_CONNECT
+                        }
+                        return permissions
+                    }
                     val pairingPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestMultiplePermissions()
                     ) { result ->
                         permissionRefreshTick.value += 1
                         val payload = pendingPairingPayload
+                        pendingPairingPayload = null
                         val denied = result.any { !it.value }
                         if (!denied && payload != null) {
-                            continuePairingFlow(payload)
+                            DevicePairingCoordinator.start(context, payload)
                         } else if (denied) {
                             showPairingPermissionsPrompt(
                                 missingPermissions = result.filterValues { !it }.keys.toList(),
@@ -440,20 +367,6 @@ class MainActivity : ComponentActivity() {
                                         result.filterValues { !it }.keys.toList()
                                     )
                                 }
-                            )
-                        }
-                    }
-                    val bluetoothEnableLauncher = rememberLauncherForActivityResult(
-                        ActivityResultContracts.StartActivityForResult()
-                    ) {
-                        val payload = pendingPairingPayload
-                        if (payload != null && isBluetoothEnabled()) {
-                            continuePairingFlow(payload)
-                        } else if (payload != null) {
-                            pendingPairingPayload = null
-                            showInfoPrompt(
-                                title = "蓝牙未开启",
-                                message = "蓝牙仍未打开，暂时无法继续连接副屏设备。"
                             )
                         }
                     }
@@ -470,7 +383,17 @@ class MainActivity : ComponentActivity() {
                             )
                             return@rememberLauncherForActivityResult
                         }
-                        continuePairingFlow(payload)
+                        val missingPermissions = missingPairingPermissions()
+                        if (missingPermissions.isNotEmpty()) {
+                            pendingPairingPayload = payload
+                            showPairingPermissionsPrompt(
+                                missingPermissions = missingPermissions,
+                                onRequest = { requestPairingPermissions?.invoke(missingPermissions) }
+                            )
+                        } else {
+                            pendingPairingPayload = null
+                            DevicePairingCoordinator.start(context, payload)
+                        }
                     }
                     val cameraPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()
@@ -487,25 +410,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     val launchPairingScanner = {
-                        if (activePairingFlow != null) {
-                            showInfoPrompt(
-                                title = "设备连接中",
-                                message = "当前正在连接副屏设备，请等待完成，或在连接弹窗中取消后再试。"
+                        val hasCameraPermission = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasCameraPermission) {
+                            scanLauncher.launch(
+                                buildPairingScanOptions(
+                                    context.getString(R.string.pairing_scan_prompt)
+                                )
                             )
                         } else {
-                            val hasCameraPermission = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasCameraPermission) {
-                                scanLauncher.launch(
-                                    buildPairingScanOptions(
-                                        context.getString(R.string.pairing_scan_prompt)
-                                    )
-                                )
-                            } else {
-                                showCameraPermissionPrompt(onRequest = requestCameraPermission)
-                            }
+                            showCameraPermissionPrompt(onRequest = requestCameraPermission)
                         }
                     }
                     requestNotificationPermission = {
@@ -517,14 +433,6 @@ class MainActivity : ComponentActivity() {
                         val request = permissions.toTypedArray()
                         markPermissionsRequested(request)
                         pairingPermissionLauncher.launch(request)
-                    }
-                    requestBluetoothEnable = {
-                        val intent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-                        if (intent.resolveActivity(packageManager) != null) {
-                            bluetoothEnableLauncher.launch(intent)
-                        } else {
-                            openBluetoothSettings()
-                        }
                     }
                     requestCameraPermission = {
                         markPermissionsRequested(arrayOf(Manifest.permission.CAMERA))
@@ -572,6 +480,11 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                    LaunchedEffect(sessionRunning) {
+                        if (!sessionRunning && castEnabled) {
+                            castEnabled = false
+                        }
+                    }
                     LaunchedEffect(hasPhoneNavigationSession) {
                         if (!hasPhoneNavigationSession) {
                             phoneNavigationVisible = false
@@ -595,96 +508,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    LaunchedEffect(activePairingFlow?.requestId) {
-                        if (activePairingFlow == null) {
-                            pairingUiNowMs = SystemClock.elapsedRealtime()
-                            return@LaunchedEffect
-                        }
-                        while (activePairingFlow != null) {
-                            pairingUiNowMs = SystemClock.elapsedRealtime()
-                            delay(250L)
-                        }
-                    }
-
-                    LaunchedEffect(
-                        activePairingFlow?.requestId,
-                        activePairingFlow?.attempt,
-                        pairingState.status,
-                        pairingState.errorDetail,
-                        pairingUiNowMs
-                    ) {
-                        val flow = activePairingFlow
-                        if (flow == null) {
-                            dismissPairingConnectPromptIfNeeded()
-                            return@LaunchedEffect
-                        }
-                        val cancelRemainMs =
-                            (2000L - (pairingUiNowMs - flow.startedAtMs)).coerceAtLeast(0L)
-                        val cancelEnabled = cancelRemainMs <= 0L
-                        val cancelLabel = if (cancelEnabled) {
-                            "取消"
-                        } else {
-                            "取消 (${((cancelRemainMs + 999L) / 1000L).toInt()}s)"
-                        }
-                        val message = buildString {
-                            append(pairingConnectStatusMessage(pairingState.status, pairingState.errorDetail))
-                            append("\n\n当前尝试 ")
-                            append(flow.attempt)
-                            append("/")
-                            append(MAX_PAIRING_ATTEMPTS)
-                            append(" 次")
-                        }
-                        showPrompt(
-                            AppPromptState(
-                                tag = PAIRING_CONNECT_PROMPT_TAG,
-                                title = "连接中",
-                                message = message,
-                                tone = if (pairingState.status == PairingStatus.Error) {
-                                    AppPromptTone.Warning
-                                } else {
-                                    AppPromptTone.Info
-                                },
-                                confirmLabel = "",
-                                dismissLabel = cancelLabel,
-                                dismissEnabled = cancelEnabled,
-                                barrierDismissible = false,
-                                onDismiss = { cancelActivePairingFlow(clearPrompt = false) }
-                            )
-                        )
-                    }
-
-                    LaunchedEffect(
-                        pairingState.status,
-                        pairingState.errorDetail,
-                        activePairingFlow?.requestId,
-                        activePairingFlow?.attempt
-                    ) {
-                        val flow = activePairingFlow ?: return@LaunchedEffect
-                        if (pairingState.status != PairingStatus.Error) {
-                            return@LaunchedEffect
-                        }
-                        if (flow.attempt >= MAX_PAIRING_ATTEMPTS) {
-                            activePairingFlow = null
-                            pendingPairingPayload = null
-                            showInfoPrompt(
-                                title = "连接失败",
-                                message = pairingState.errorDetail
-                                    ?: "设备在多次尝试后仍未连接成功，请稍后重试。"
-                            )
-                            return@LaunchedEffect
-                        }
-                        delay(900L)
-                        val latest = activePairingFlow
-                        if (latest == null ||
-                            latest.requestId != flow.requestId ||
-                            latest.attempt != flow.attempt
-                        ) {
-                            return@LaunchedEffect
-                        }
-                        activePairingFlow = flow.copy(attempt = flow.attempt + 1)
-                        DevicePairingCoordinator.start(context, flow.payload)
-                    }
-
                     LaunchedEffect(pairingState.discoveryGeneration) {
                         if (pairingState.discoveryGeneration <= 0L) {
                             return@LaunchedEffect
@@ -695,16 +518,6 @@ class MainActivity : ComponentActivity() {
                         castTargetPort = discoveredPort.toString()
                         SettingsStore.setCastTargetIp(context, discoveredIp)
                         SettingsStore.setCastTargetPort(context, discoveredPort)
-                        activePairingFlow?.payload?.let { payload ->
-                            SettingsStore.upsertRememberedPairingDevice(
-                                context,
-                                payload.toRememberedPairingDevice()
-                            )
-                            rememberedPairingDevices =
-                                SettingsStore.getRememberedPairingDevices(context)
-                            activePairingFlow = null
-                            pendingPairingPayload = null
-                        }
                         if (streamModeSelected) {
                             DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
                             castEnabled = true
@@ -763,6 +576,7 @@ class MainActivity : ComponentActivity() {
                                 message = context.getString(R.string.cast_config_invalid)
                             )
                             castEnabled = false
+                            SettingsStore.setCastEnabled(context, false)
                             ScreenCaptureService.stop(context)
                             return@LaunchedEffect
                         }
@@ -1031,23 +845,6 @@ class MainActivity : ComponentActivity() {
                         },
                         pairingState = pairingState,
                         onStartPairingClick = launchPairingScanner,
-                        rememberedPairingDevices = rememberedPairingDevices,
-                        connectingPairingDeviceBleMac = activePairingFlow?.payload?.bleMac,
-                        onConnectRememberedPairingDevice = { device ->
-                            if (activePairingFlow != null) {
-                                showInfoPrompt(
-                                    title = "设备连接中",
-                                    message = "当前正在连接副屏设备，请等待完成，或在连接弹窗中取消后再试。"
-                                )
-                            } else {
-                                continuePairingFlow(device.toPairingQrPayload())
-                            }
-                        },
-                        onDisconnectRememberedPairingDevice = {
-                            cancelActivePairingFlow()
-                            castEnabled = false
-                            ScreenCaptureService.stop(context)
-                        },
                         permissionItems = permissionItems,
                         onEnablePermission = { type ->
                             activity.requestManagedPermission(
@@ -1087,13 +884,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             } else {
                                 streamModeSelected = true
-                                SettingsStore.setStreamModeSelected(context, true)
+                                SettingsStore.setCastEnabled(context, true)
                                 castEnabled = true
                             }
                         },
                         onSelectDashboardMode = {
                             streamModeSelected = false
-                            SettingsStore.setStreamModeSelected(context, false)
+                            SettingsStore.setCastEnabled(context, false)
                             castEnabled = false
                             ScreenCaptureService.stop(context)
                             if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
@@ -1204,20 +1001,6 @@ class MainActivity : ComponentActivity() {
                 tone = tone
             )
         )
-    }
-
-    private fun bluetoothAdapterOrNull(): BluetoothAdapter? {
-        return getSystemService(BluetoothManager::class.java)?.adapter
-    }
-
-    private fun isBluetoothEnabled(): Boolean {
-        return bluetoothAdapterOrNull()?.isEnabled == true
-    }
-
-    private fun openBluetoothSettings() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-        }
     }
 
     private fun buildManagedPermissionItems(): List<ManagedPermissionUiItem> {
@@ -1411,25 +1194,6 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun showBluetoothEnablePrompt(
-        onRequest: (() -> Unit)? = null,
-        onCancel: (() -> Unit)? = null
-    ) {
-        showPrompt(
-            AppPromptState(
-                title = "需要打开蓝牙",
-                message = "蓝牙关闭时，无法把本次热点信息发送到设备，也无法继续连接已记住的副屏设备。",
-                tone = AppPromptTone.Warning,
-                confirmLabel = "去打开",
-                dismissLabel = "稍后",
-                onConfirm = {
-                    onRequest?.invoke() ?: openBluetoothSettings()
-                },
-                onDismiss = onCancel
-            )
-        )
-    }
-
     private fun showPairingPermissionsPrompt(
         missingPermissions: List<String>,
         onRequest: (() -> Unit)? = null
@@ -1438,7 +1202,7 @@ class MainActivity : ComponentActivity() {
         showPrompt(
             AppPromptState(
                 title = "需要设备连接权限",
-                message = "没有蓝牙连接或附近设备权限时，无法把热点信息发送到设备，也无法继续连接副屏设备。",
+                message = "没有蓝牙连接或附近设备权限时，扫码后无法把热点信息发送到设备，也无法完成副屏连接。",
                 tone = AppPromptTone.Warning,
                 confirmLabel = if (openSettings) "去设置" else "开启权限",
                 dismissLabel = "稍后",
@@ -2651,21 +2415,6 @@ private fun buildPairingScanOptions(prompt: String): ScanOptions {
         setBeepEnabled(false)
         setCaptureActivity(QrScanActivity::class.java)
         setOrientationLocked(true)
-    }
-}
-
-private fun pairingConnectStatusMessage(
-    status: PairingStatus,
-    errorDetail: String?
-): String {
-    return when (status) {
-        PairingStatus.Idle -> "正在准备新的连接流程。"
-        PairingStatus.StartingHotspot -> "正在创建手机热点，并准备下发给设备。"
-        PairingStatus.ConnectingBluetooth -> "正在通过蓝牙连接设备。"
-        PairingStatus.ProvisioningDevice -> "正在向设备发送本次连接信息。"
-        PairingStatus.WaitingForDevice -> "设备已收到信息，正在等待它主动回连。"
-        PairingStatus.DeviceReady -> "设备已回连成功，正在切换到副屏链路。"
-        PairingStatus.Error -> errorDetail ?: "本次连接失败，正在准备自动重试。"
     }
 }
 

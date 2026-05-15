@@ -1,7 +1,6 @@
 package com.gtapp.gtmap
 
 import android.content.Context
-import com.gtapp.gtmap.pairing.RememberedPairingDevice
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
 import org.json.JSONArray
@@ -11,7 +10,6 @@ object SettingsStore {
     private const val PREFS_NAME = "gtmap_settings"
     private const val KEY_SHOW_GPS_INFO = "show_gps_info"
     private const val KEY_CAST_ENABLED = "cast_enabled"
-    private const val KEY_STREAM_MODE_SELECTED = "stream_mode_selected"
     private const val KEY_CAST_TARGET_IP = "cast_target_ip"
     private const val KEY_CAST_TARGET_PORT = "cast_target_port"
     private const val KEY_CAST_JPEG_QUALITY = "cast_jpeg_quality"
@@ -29,7 +27,6 @@ object SettingsStore {
     private const val KEY_SAVED_COMPANY_PLACES = "saved_company_places"
     private const val KEY_SAVED_FREQUENT_PLACES = "saved_frequent_places"
     private const val KEY_ADVANCED_OPTIONS_UNLOCKED = "advanced_options_unlocked"
-    private const val KEY_REMEMBERED_PAIRING_DEVICES = "remembered_pairing_devices"
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -52,23 +49,6 @@ object SettingsStore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CAST_ENABLED, enabled)
-            .apply()
-    }
-
-    fun isStreamModeSelected(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs.contains(KEY_STREAM_MODE_SELECTED)) {
-            return prefs.getBoolean(KEY_STREAM_MODE_SELECTED, true)
-        }
-        // `cast_enabled` used to be polluted by transient runtime failures, so do not
-        // migrate its `false` value forward. Default to stream mode for stability.
-        return true
-    }
-
-    fun setStreamModeSelected(context: Context, selected: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_STREAM_MODE_SELECTED, selected)
             .apply()
     }
 
@@ -297,25 +277,6 @@ object SettingsStore {
             .apply()
     }
 
-    fun getRememberedPairingDevices(context: Context): List<RememberedPairingDevice> {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_REMEMBERED_PAIRING_DEVICES, "[]")
-            .orEmpty()
-            .toRememberedPairingDeviceList()
-            .sortedByDescending(RememberedPairingDevice::lastConnectedAt)
-    }
-
-    fun upsertRememberedPairingDevice(context: Context, device: RememberedPairingDevice) {
-        val updated = getRememberedPairingDevices(context)
-            .filterNot { it.bleMac == device.bleMac }
-            .plus(device)
-            .sortedByDescending(RememberedPairingDevice::lastConnectedAt)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_REMEMBERED_PAIRING_DEVICES, updated.toRememberedPairingDeviceArrayString())
-            .apply()
-    }
-
 }
 
 private fun SearchResultItem.toJsonString(): String {
@@ -359,46 +320,6 @@ private fun String.toSearchResultItemList(): List<SearchResultItem> {
                         address = json.optString("address"),
                         lat = json.optDouble("lat"),
                         lng = json.optDouble("lng")
-                    )
-                )
-            }
-        }
-    }.getOrDefault(emptyList())
-}
-
-private fun RememberedPairingDevice.toJsonString(): String {
-    return JSONObject()
-        .put("deviceId", deviceId)
-        .put("wifiMac", wifiMac)
-        .put("bleMac", bleMac)
-        .put("version", version)
-        .put("displayName", displayName)
-        .put("lastConnectedAt", lastConnectedAt)
-        .toString()
-}
-
-private fun List<RememberedPairingDevice>.toRememberedPairingDeviceArrayString(): String {
-    return JSONArray().apply {
-        forEach { item ->
-            put(JSONObject(item.toJsonString()))
-        }
-    }.toString()
-}
-
-private fun String.toRememberedPairingDeviceList(): List<RememberedPairingDevice> {
-    return runCatching {
-        val array = JSONArray(this)
-        buildList {
-            for (index in 0 until array.length()) {
-                val json = array.optJSONObject(index) ?: continue
-                add(
-                    RememberedPairingDevice(
-                        deviceId = json.optString("deviceId"),
-                        wifiMac = json.optString("wifiMac"),
-                        bleMac = json.optString("bleMac"),
-                        version = json.optInt("version", 1),
-                        displayName = json.optString("displayName"),
-                        lastConnectedAt = json.optLong("lastConnectedAt")
                     )
                 )
             }
