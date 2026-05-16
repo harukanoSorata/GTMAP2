@@ -10,6 +10,7 @@ object SettingsStore {
     private const val PREFS_NAME = "gtmap_settings"
     private const val KEY_SHOW_GPS_INFO = "show_gps_info"
     private const val KEY_CAST_ENABLED = "cast_enabled"
+    private const val KEY_STREAM_MODE_SELECTED = "stream_mode_selected"
     private const val KEY_CAST_TARGET_IP = "cast_target_ip"
     private const val KEY_CAST_TARGET_PORT = "cast_target_port"
     private const val KEY_CAST_JPEG_QUALITY = "cast_jpeg_quality"
@@ -49,6 +50,22 @@ object SettingsStore {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_CAST_ENABLED, enabled)
+            .apply()
+    }
+
+    fun isStreamModeSelected(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return if (prefs.contains(KEY_STREAM_MODE_SELECTED)) {
+            prefs.getBoolean(KEY_STREAM_MODE_SELECTED, true)
+        } else {
+            isCastEnabled(context)
+        }
+    }
+
+    fun setStreamModeSelected(context: Context, selected: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_STREAM_MODE_SELECTED, selected)
             .apply()
     }
 

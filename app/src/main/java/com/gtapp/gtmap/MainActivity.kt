@@ -88,6 +88,7 @@ import com.gtapp.gtmap.pairing.DevicePairingCoordinator
 import com.gtapp.gtmap.pairing.PairingQrPayload
 import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
+import com.gtapp.gtmap.pairing.RememberedPairingDevice
 import com.gtapp.gtmap.pairing.RemoteDisplayMode
 import com.gtapp.gtmap.pairing.parsePairingQrPayload
 import com.gtapp.gtmap.screencast.CaptureMode
@@ -154,7 +155,7 @@ class MainActivity : ComponentActivity() {
                         mutableStateOf(SettingsStore.isShowGpsInfo(context))
                     }
                     var streamModeSelected by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastEnabled(context))
+                        mutableStateOf(SettingsStore.isStreamModeSelected(context))
                     }
                     var castEnabled by remember { mutableStateOf(false) }
                     var castTargetIp by rememberSaveable {
@@ -508,6 +509,10 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    LaunchedEffect(Unit) {
+                        DevicePairingCoordinator.ensureRememberedDevicesLoaded(context)
+                    }
+
                     LaunchedEffect(pairingState.discoveryGeneration) {
                         if (pairingState.discoveryGeneration <= 0L) {
                             return@LaunchedEffect
@@ -520,6 +525,7 @@ class MainActivity : ComponentActivity() {
                         SettingsStore.setCastTargetPort(context, discoveredPort)
                         if (streamModeSelected) {
                             DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
+                            SettingsStore.setCastEnabled(context, true)
                             castEnabled = true
                         }
                         showPrompt(
@@ -884,12 +890,14 @@ class MainActivity : ComponentActivity() {
                                 )
                             } else {
                                 streamModeSelected = true
+                                SettingsStore.setStreamModeSelected(context, true)
                                 SettingsStore.setCastEnabled(context, true)
                                 castEnabled = true
                             }
                         },
                         onSelectDashboardMode = {
                             streamModeSelected = false
+                            SettingsStore.setStreamModeSelected(context, false)
                             SettingsStore.setCastEnabled(context, false)
                             castEnabled = false
                             ScreenCaptureService.stop(context)
@@ -2035,7 +2043,9 @@ private fun SettingsScreen(
                 PairingStatus.Idle -> stringResource(R.string.pairing_status_idle)
                 PairingStatus.StartingHotspot -> stringResource(R.string.pairing_status_starting_hotspot)
                 PairingStatus.ConnectingBluetooth -> stringResource(R.string.pairing_status_connecting_bluetooth)
+                PairingStatus.DiscoveringBluetoothService -> stringResource(R.string.pairing_status_discovering_bluetooth_service)
                 PairingStatus.ProvisioningDevice -> stringResource(R.string.pairing_status_provisioning_device)
+                PairingStatus.BluetoothHandover -> stringResource(R.string.pairing_status_bluetooth_handover)
                 PairingStatus.WaitingForDevice -> stringResource(R.string.pairing_status_waiting_for_device)
                 PairingStatus.DeviceReady -> stringResource(
                     R.string.pairing_status_device_ready,
@@ -2049,6 +2059,22 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        pairingState.phaseDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.pairing_phase_value, detail),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        pairingState.deviceStatusText?.takeIf { it.isNotBlank() }?.let { deviceStatus ->
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.pairing_device_status_value, deviceStatus),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         if (pairingState.hotspotSsid.isNotBlank()) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -2101,6 +2127,8 @@ private fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Spacer(modifier = Modifier.height(20.dp))
+        RememberedPairingDevicesSection(pairingState.rememberedDevices)
         Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = stringResource(R.string.cast_title),
@@ -2261,6 +2289,77 @@ private fun SettingsScreen(
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = stringResource(R.string.cast_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun RememberedPairingDevicesSection(devices: List<RememberedPairingDevice>) {
+    Text(
+        text = stringResource(R.string.pairing_remembered_title),
+        style = MaterialTheme.typography.titleSmall
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    if (devices.isEmpty()) {
+        Text(
+            text = stringResource(R.string.pairing_remembered_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            devices.forEach { device ->
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = device.deviceId,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(
+                                R.string.pairing_remembered_endpoint,
+                                device.ip,
+                                device.port
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(R.string.pairing_remembered_ble, device.bleMac),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (device.lastSeenAtMillis > 0L) {
+                            Text(
+                                text = stringResource(
+                                    R.string.pairing_remembered_last_seen,
+                                    DateFormat.getDateTimeInstance(
+                                        DateFormat.SHORT,
+                                        DateFormat.SHORT
+                                    ).format(Date(device.lastSeenAtMillis))
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.pairing_remembered_manual_disabled),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

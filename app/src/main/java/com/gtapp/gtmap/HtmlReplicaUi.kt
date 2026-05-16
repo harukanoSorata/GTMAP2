@@ -2066,6 +2066,16 @@ private fun SettingsScreenReplica(
                     )
                 }
             }
+            PairingPhaseDetailsReplica(
+                darkMode = darkMode,
+                pairingState = pairingState,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            RememberedPairingDevicesReplica(
+                darkMode = darkMode,
+                pairingState = pairingState,
+                modifier = Modifier.padding(top = 14.dp)
+            )
         }
 
         HtmlCard(
@@ -2290,22 +2300,11 @@ private fun AdvancedOptionsScreenReplica(
                     icon = Icons.Default.Wifi,
                     iconTint = Color(0xFF16A34A),
                     title = "联机状态",
-                    subtitle = if (pairingState.status == PairingStatus.DeviceReady) {
-                        "已连接 (${pairingState.deviceId.ifBlank { "ESP32-GT-Dash" }})"
-                    } else {
-                        "未连接"
-                    }
+                    subtitle = pairingStatusSummary(pairingState)
                 )
                 DetailsBlock(
                     darkMode = darkMode,
-                    rows = listOf(
-                        "当前创建的热点名称" to pairingState.hotspotSsid.ifBlank { "GT_Dash_Hotspot" },
-                        "热点密码" to pairingState.hotspotPassword.ifBlank { "12345678" },
-                        "设备标识" to pairingState.deviceId.ifBlank { "ESP32-GT-A1B2" },
-                        "蓝牙地址" to pairingState.bleMac.ifBlank { "24:6F:28:XX:XX:XX" },
-                        "WIFI地址" to pairingState.discoveredIp.orEmpty().ifBlank { "192.168.4.1" },
-                        "设备地址" to pairingState.discoveredIp.orEmpty().ifBlank { "192.168.4.2" }
-                    )
+                    rows = pairingDetailRows(pairingState)
                 )
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 14.dp),
@@ -3906,6 +3905,104 @@ private fun DetailsBlock(
 }
 
 @Composable
+private fun PairingPhaseDetailsReplica(
+    darkMode: Boolean,
+    pairingState: PairingUiState,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        pairingDetailRows(pairingState).forEach { (label, value) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "$label：",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = value,
+                    color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RememberedPairingDevicesReplica(
+    darkMode: Boolean,
+    pairingState: PairingUiState,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "已配对设备",
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        if (pairingState.rememberedDevices.isEmpty()) {
+            Text(
+                text = "暂无记忆设备，扫码配网成功后会自动记录",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pairingState.rememberedDevices.forEach { device ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = device.deviceId,
+                            color = if (darkMode) Color.White else Color(0xFF111827),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${device.ip}:${device.port}",
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "BLE ${device.bleMac}",
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "当前阶段暂不支持手动连接",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun SectionTitle(text: String) {
     Text(
         text = text,
@@ -4437,10 +4534,36 @@ private fun ModalInputReplica(
 
 private fun pairingStatusSummary(pairingState: PairingUiState): String {
     return when (pairingState.status) {
-        PairingStatus.DeviceReady -> pairingState.discoveredIp ?: "已连接"
+        PairingStatus.DeviceReady -> pairingState.discoveredIp?.let { "已连接 ($it)" } ?: "已连接"
         PairingStatus.Error -> "异常"
         PairingStatus.Idle -> "未连接"
+        PairingStatus.StartingHotspot -> "正在创建热点"
+        PairingStatus.ConnectingBluetooth -> "正在连接 BLE"
+        PairingStatus.DiscoveringBluetoothService -> "正在发现 BLE 服务"
+        PairingStatus.ProvisioningDevice -> "正在下发配网"
+        PairingStatus.BluetoothHandover -> "正在交接到 Wi-Fi"
+        PairingStatus.WaitingForDevice -> "等待设备接入"
         else -> "连接中"
+    }
+}
+
+private fun pairingDetailRows(pairingState: PairingUiState): List<Pair<String, String>> {
+    fun valueOrPending(value: String?): String = value?.takeIf { it.isNotBlank() } ?: "未获取"
+    return buildList {
+        add("当前阶段" to valueOrPending(pairingState.phaseDetail ?: pairingStatusSummary(pairingState)))
+        pairingState.deviceStatusText?.takeIf { it.isNotBlank() }?.let {
+            add("设备状态" to it)
+        }
+        pairingState.errorDetail?.takeIf { it.isNotBlank() }?.let {
+            add("错误原因" to it)
+        }
+        add("热点名称" to valueOrPending(pairingState.hotspotSsid))
+        add("热点密码" to valueOrPending(pairingState.hotspotPassword))
+        add("设备标识" to valueOrPending(pairingState.deviceId))
+        add("蓝牙地址" to valueOrPending(pairingState.bleMac))
+        add("Wi-Fi 地址" to valueOrPending(pairingState.wifiMac))
+        val endpoint = pairingState.discoveredIp?.let { "$it:${pairingState.discoveredPort}" }
+        add("设备地址" to valueOrPending(endpoint))
     }
 }
 
