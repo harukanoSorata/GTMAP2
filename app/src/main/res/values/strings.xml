@@ -66,6 +66,8 @@
     <string name="pairing_status_bluetooth_handover">配网信息已发送，等待 ESP32 关闭 BLE 并拉起 Wi‑Fi…</string>
     <string name="pairing_status_waiting_for_device">蓝牙下发完成，等待 ESP32 接入热点并上报地址…</string>
     <string name="pairing_status_device_ready">ESP32 已接入，准备投屏：%1$s</string>
+    <string name="pairing_status_link_unstable">设备心跳中断，正在等待恢复…</string>
+    <string name="pairing_status_auto_reconnecting">设备断联，正在自动重新推送配网…</string>
     <string name="pairing_status_error">配网失败：%1$s</string>
     <string name="pairing_error_unknown">未知错误</string>
     <string name="pairing_phase_value">当前阶段：%1$s</string>

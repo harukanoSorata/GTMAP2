@@ -1,5 +1,6 @@
 package com.gtapp.gtmap.pairing
 
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
@@ -8,11 +9,16 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothStatusCodes
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.SoftApConfiguration
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.SparseIntArray
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +47,8 @@ enum class PairingStatus {
     BluetoothHandover,
     WaitingForDevice,
     DeviceReady,
+    LinkUnstable,
+    AutoReconnecting,
     Error,
 }
 
@@ -62,6 +70,7 @@ data class PairingUiState(
     val errorDetail: String? = null,
     val phaseDetail: String? = null,
     val deviceStatusText: String? = null,
+    val lastSeenAtMillis: Long = 0L,
     val rememberedDevices: List<RememberedPairingDevice> = emptyList(),
 )
 
@@ -71,8 +80,16 @@ object DevicePairingCoordinator {
     private const val CONTROL_PORT = 37023
     private const val SOCKET_TIMEOUT_MS = 1000
     private const val DISCOVERY_WAIT_TIMEOUT_MS = 45000L
+    private const val LINK_UNSTABLE_TIMEOUT_MS = 3000L
+    private const val LINK_LOST_TIMEOUT_MS = 8000L
+    private const val AUTO_REPROVISION_COOLDOWN_MS = 15000L
+    private const val AUTO_REPROVISION_RETRY_DELAY_MS = 6000L
+    private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
     private const val BLE_STATUS_READ_TIMEOUT_MS = 8000L
     private const val BLE_CHUNK_DATA_BYTES = 14
+    private const val HOTSPOT_24G_MAX_RETRIES = 3
+    private const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
+    private const val WIFI_5GHZ_MIN_FREQUENCY_MHZ = 4900
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val callbackHandler = Handler(Looper.getMainLooper())
@@ -91,6 +108,14 @@ object DevicePairingCoordinator {
     private var discoveryGenerationCounter = 0L
     private var expectedDeviceId: String? = null
     private var expectedSessionToken: String? = null
+    private var suppressHotspotStoppedErrorUntilMillis = 0L
+    private var lastAutoReprovisionAtMillis = 0L
+    private var autoProvisioningActive = false
+    private var autoProvisioningAttempt = 0
+    private var autoProvisioningPayload: PairingQrPayload? = null
+    private var autoProvisioningContext: Context? = null
+    private var autoProvisioningRetryJob: Job? = null
+    private var hotspotBandRetryCount = 0
 
     private val serviceUuid: UUID = UUID.fromString("9d0a0001-7b4f-4ce6-9f7d-1d71b2b1a001")
     private val provisionUuid: UUID = UUID.fromString("9d0a0002-7b4f-4ce6-9f7d-1d71b2b1a001")
@@ -98,10 +123,63 @@ object DevicePairingCoordinator {
 
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
 
+    fun prepareForAppLaunch(context: Context): Boolean {
+        val appContext = context.applicationContext
+        if (reservation != null) {
+            Log.i(TAG, "Closing leftover app LocalOnlyHotspot on launch")
+            stop(clearState = false)
+        }
+        val remembered = PairingDeviceStore.load(appContext)
+        _state.value = _state.value.copy(rememberedDevices = remembered)
+        if (isUserHotspotEnabled(appContext)) {
+            Log.w(TAG, "System hotspot is already enabled; LocalOnlyHotspot provisioning is blocked")
+            _state.value = _state.value.copy(
+                status = PairingStatus.Error,
+                errorDetail = "系统热点已开启，请先关闭手机系统热点后再打开 APP 配网",
+                phaseDetail = "检测到系统热点占用",
+                deviceStatusText = null,
+                rememberedDevices = remembered,
+            )
+            return false
+        }
+        return true
+    }
+
     fun ensureRememberedDevicesLoaded(context: Context) {
         val remembered = PairingDeviceStore.load(context.applicationContext)
         Log.d(TAG, "Loaded remembered pairing devices: ${remembered.size}")
         _state.value = _state.value.copy(rememberedDevices = remembered)
+    }
+
+    fun startRememberedAutoProvisioning(context: Context, reason: String): Boolean {
+        val appContext = context.applicationContext
+        val remembered = PairingDeviceStore.load(appContext)
+        val device = remembered.firstOrNull() ?: run {
+            _state.value = _state.value.copy(rememberedDevices = remembered)
+            Log.i(TAG, "Remembered auto provisioning skipped: no remembered device")
+            return false
+        }
+        val payload = PairingQrPayload(
+            deviceId = device.deviceId,
+            wifiMac = device.wifiMac,
+            bleMac = device.bleMac,
+            version = 2,
+        )
+        _state.value = _state.value.copy(
+            status = PairingStatus.AutoReconnecting,
+            deviceId = device.deviceId,
+            wifiMac = device.wifiMac,
+            bleMac = device.bleMac,
+            discoveredIp = device.ip,
+            discoveredPort = device.port,
+            phaseDetail = reason,
+            errorDetail = null,
+            rememberedDevices = remembered,
+        )
+        Log.i(TAG, "Remembered auto provisioning start deviceId=${device.deviceId}: $reason")
+        hotspotBandRetryCount = 0
+        startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
+        return true
     }
 
     fun sendDisplayMode(mode: RemoteDisplayMode): Boolean {
@@ -138,17 +216,49 @@ object DevicePairingCoordinator {
     }
 
     fun start(context: Context, payload: PairingQrPayload) {
-        stop(clearState = false)
+        hotspotBandRetryCount = 0
+        startInternal(context, payload, autoRecovery = false, forceNewHotspot = true)
+    }
 
+    private fun startInternal(
+        context: Context,
+        payload: PairingQrPayload,
+        autoRecovery: Boolean,
+        forceNewHotspot: Boolean,
+    ) {
         val appContext = context.applicationContext
+        if (forceNewHotspot) {
+            Log.i(TAG, "Force new hotspot for fresh QR provisioning")
+            stop(clearState = false)
+        } else {
+            stopGatt()
+            stopDiscoveryListener()
+        }
+
+        if (autoRecovery) {
+            autoProvisioningActive = true
+            autoProvisioningAttempt += 1
+            autoProvisioningPayload = payload
+            autoProvisioningContext = appContext
+        } else {
+            clearAutoProvisioning()
+        }
         val remembered = PairingDeviceStore.load(appContext)
         Log.i(
             TAG,
-            "Start provisioning deviceId=${payload.deviceId} wifiMac=${payload.wifiMac} bleMac=${payload.bleMac}"
+            "Start provisioning deviceId=${payload.deviceId} wifiMac=${payload.wifiMac} bleMac=${payload.bleMac} auto=$autoRecovery attempt=$autoProvisioningAttempt"
         )
         val wifiManager = appContext.getSystemService(WifiManager::class.java)
         if (wifiManager == null) {
             emitError(payload, "WifiManager unavailable")
+            return
+        }
+        activeWifiHotspotCompatibilityError(appContext)?.let { detail ->
+            emitError(payload, detail)
+            return
+        }
+        if (reservation == null && isUserHotspotEnabled(appContext)) {
+            emitError(payload, "系统热点已开启，请先关闭手机系统热点")
             return
         }
 
@@ -163,6 +273,8 @@ object DevicePairingCoordinator {
             return
         }
 
+        val reusableHotspotSsid = _state.value.hotspotSsid
+        val reusableHotspotPassword = _state.value.hotspotPassword
         expectedDeviceId = payload.deviceId
         expectedSessionToken = randomSessionToken()
         _state.value = PairingUiState(
@@ -174,12 +286,58 @@ object DevicePairingCoordinator {
             rememberedDevices = remembered,
         )
 
+        if (!forceNewHotspot &&
+            reservation != null &&
+            reusableHotspotSsid.isNotBlank()
+        ) {
+            Log.i(TAG, "Reusing LocalOnlyHotspot ssid=$reusableHotspotSsid for provisioning")
+            _state.value = _state.value.copy(
+                status = PairingStatus.ConnectingBluetooth,
+                hotspotSsid = reusableHotspotSsid,
+                hotspotPassword = reusableHotspotPassword,
+                phaseDetail = "复用当前 APP 热点，准备连接设备 BLE",
+                errorDetail = null,
+                deviceStatusText = null,
+            )
+            startDiscoveryListener(
+                appContext = appContext,
+                adapter = bluetoothAdapter,
+                payload = payload,
+                sessionToken = expectedSessionToken.orEmpty(),
+            )
+            scope.launch {
+                provisionDeviceOverBle(
+                    appContext = appContext,
+                    adapter = bluetoothAdapter,
+                    payload = payload,
+                    hotspotSsid = reusableHotspotSsid,
+                    hotspotPassword = reusableHotspotPassword,
+                    sessionToken = expectedSessionToken.orEmpty(),
+                )
+            }
+            return
+        }
+
         try {
-            wifiManager.startLocalOnlyHotspot(
-                object : WifiManager.LocalOnlyHotspotCallback() {
+            val hotspotCallback = object : WifiManager.LocalOnlyHotspotCallback() {
+                    private var ownedReservation: WifiManager.LocalOnlyHotspotReservation? = null
+
                     override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                        ownedReservation = reservation
                         this@DevicePairingCoordinator.reservation = reservation
                         val config = reservation.softApConfiguration
+                        val rejectedReason = non24GHzHotspotReason(config)
+                        if (rejectedReason != null) {
+                            handleNon24GHzHotspot(
+                                appContext = appContext,
+                                payload = payload,
+                                reservation = reservation,
+                                reason = rejectedReason,
+                                autoRecovery = autoRecovery,
+                            )
+                            return
+                        }
+                        hotspotBandRetryCount = 0
                         val hotspotSsid = config.ssid.orEmpty()
                         val hotspotPassword = config.passphrase.orEmpty()
                         if (hotspotSsid.isBlank()) {
@@ -187,7 +345,10 @@ object DevicePairingCoordinator {
                             return
                         }
 
-                        Log.i(TAG, "LocalOnlyHotspot started ssid=$hotspotSsid")
+                        Log.i(
+                            TAG,
+                            "LocalOnlyHotspot started ssid=$hotspotSsid ${describeSoftApConfiguration(config)}"
+                        )
                         _state.value = _state.value.copy(
                             status = PairingStatus.ConnectingBluetooth,
                             hotspotSsid = hotspotSsid,
@@ -215,18 +376,30 @@ object DevicePairingCoordinator {
                     }
 
                     override fun onStopped() {
-                        stopGatt()
-                        stopDiscoveryListener()
+                        val ownsCurrentReservation =
+                            this@DevicePairingCoordinator.reservation === ownedReservation
+                        if (ownsCurrentReservation) {
+                            stopGatt()
+                            stopDiscoveryListener()
+                        }
                         val current = _state.value
-                        Log.w(TAG, "LocalOnlyHotspot stopped while status=${current.status}")
-                        if (current.status != PairingStatus.DeviceReady) {
+                        Log.w(
+                            TAG,
+                            "LocalOnlyHotspot stopped while status=${current.status} ownsCurrent=$ownsCurrentReservation"
+                        )
+                        if (System.currentTimeMillis() <= suppressHotspotStoppedErrorUntilMillis) {
+                            suppressHotspotStoppedErrorUntilMillis = 0L
+                        } else if (ownsCurrentReservation && current.status != PairingStatus.DeviceReady) {
                             _state.value = current.copy(
                                 status = PairingStatus.Error,
                                 errorDetail = "Local-only hotspot stopped",
                                 phaseDetail = "手机本地热点已停止",
                             )
                         }
-                        this@DevicePairingCoordinator.reservation = null
+                        if (ownsCurrentReservation) {
+                            this@DevicePairingCoordinator.reservation = null
+                        }
+                        ownedReservation = null
                     }
 
                     override fun onFailed(reason: Int) {
@@ -236,9 +409,8 @@ object DevicePairingCoordinator {
                         Log.w(TAG, "LocalOnlyHotspot failed reason=$reason")
                         emitError(payload, hotspotFailureReason(reason))
                     }
-                },
-                callbackHandler
-            )
+                }
+            startLocalOnlyHotspotCompat(wifiManager, hotspotCallback)
         } catch (t: Throwable) {
             emitError(payload, t.message ?: t.javaClass.simpleName)
         }
@@ -247,12 +419,52 @@ object DevicePairingCoordinator {
     fun stop(clearState: Boolean = true) {
         stopGatt()
         stopDiscoveryListener()
+        if (reservation != null) {
+            suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
+        }
         runCatching { reservation?.close() }
         reservation = null
         expectedDeviceId = null
         expectedSessionToken = null
         if (clearState) {
             _state.value = PairingUiState(rememberedDevices = _state.value.rememberedDevices)
+        }
+    }
+
+    private fun clearAutoProvisioning() {
+        autoProvisioningActive = false
+        autoProvisioningAttempt = 0
+        autoProvisioningPayload = null
+        autoProvisioningContext = null
+        autoProvisioningRetryJob?.cancel()
+        autoProvisioningRetryJob = null
+    }
+
+    private fun scheduleAutoProvisioningRetry(payload: PairingQrPayload, detail: String) {
+        if (!autoProvisioningActive || autoProvisioningPayload?.deviceId != payload.deviceId) {
+            return
+        }
+        val appContext = autoProvisioningContext ?: return
+        if (autoProvisioningAttempt >= AUTO_REPROVISION_MAX_ATTEMPTS) {
+            Log.w(TAG, "Auto provisioning retry exhausted deviceId=${payload.deviceId}")
+            clearAutoProvisioning()
+            return
+        }
+        if (autoProvisioningRetryJob?.isActive == true) {
+            return
+        }
+        Log.i(
+            TAG,
+            "Schedule auto provisioning retry ${autoProvisioningAttempt + 1}/$AUTO_REPROVISION_MAX_ATTEMPTS after $detail"
+        )
+        autoProvisioningRetryJob = scope.launch {
+            delay(AUTO_REPROVISION_RETRY_DELAY_MS)
+            if (!autoProvisioningActive || autoProvisioningPayload?.deviceId != payload.deviceId) {
+                return@launch
+            }
+            autoProvisioningRetryJob = null
+            hotspotBandRetryCount = 0
+            startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         }
     }
 
@@ -576,7 +788,13 @@ object DevicePairingCoordinator {
                 fallbackDetail: String,
             ) {
                 val parsed = updateDeviceStatus(value)
-                val deviceDetail = parsed?.toUserFacingText()
+                val deviceDetail = parsed?.toHandoverFailureText(fallbackDetail)
+                if (parsed?.isBleFallbackAfterHandover() == true) {
+                    _state.value = _state.value.copy(
+                        phaseDetail = "ESP32 已回到 BLE，但没有发出 Wi-Fi 发现包",
+                        deviceStatusText = "ESP32 已回到 BLE，Wi-Fi 未接入",
+                    )
+                }
                 finish(deviceDetail ?: fallbackDetail)
             }
         }
@@ -661,6 +879,251 @@ object DevicePairingCoordinator {
         }
     }
 
+    private fun DeviceProvisioningStatus.toHandoverFailureText(fallbackDetail: String): String {
+        if (!isBleFallbackAfterHandover()) {
+            return toUserFacingText()
+        }
+        return "$fallbackDetail；ESP32 已回到 BLE，但 Wi-Fi 没有接入手机热点。请确认手机热点为 2.4GHz，必要时先关闭手机 Wi-Fi 后重试"
+    }
+
+    private fun DeviceProvisioningStatus.isBleFallbackAfterHandover(): Boolean {
+        return state == "BLE_CONNECTED" || state == "BLE_ADVERTISING"
+    }
+
+    @SuppressLint("NewApi")
+    private fun startLocalOnlyHotspotCompat(
+        wifiManager: WifiManager,
+        callback: WifiManager.LocalOnlyHotspotCallback,
+    ) {
+        if (Build.VERSION.SDK_INT >= 36) {
+            val channels = SparseIntArray().apply {
+                put(SoftApConfiguration.BAND_2GHZ, 0)
+            }
+            val config = SoftApConfiguration.Builder()
+                .setChannels(channels)
+                .build()
+            runCatching {
+                wifiManager.startLocalOnlyHotspotWithConfiguration(
+                    config,
+                    { command -> callbackHandler.post(command) },
+                    callback,
+                )
+            }.onSuccess {
+                Log.i(TAG, "LocalOnlyHotspot requested with 2.4GHz channel preference")
+                return
+            }.onFailure { error ->
+                Log.w(TAG, "2.4GHz LocalOnlyHotspot request failed, falling back: ${error.message}")
+            }
+        }
+        wifiManager.startLocalOnlyHotspot(callback, callbackHandler)
+    }
+
+    private fun handleNon24GHzHotspot(
+        appContext: Context,
+        payload: PairingQrPayload,
+        reservation: WifiManager.LocalOnlyHotspotReservation,
+        reason: String,
+        autoRecovery: Boolean,
+    ) {
+        Log.w(TAG, "Rejecting non-2.4GHz LocalOnlyHotspot: $reason")
+        stopGatt()
+        stopDiscoveryListener()
+        suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
+        runCatching { reservation.close() }
+        if (this@DevicePairingCoordinator.reservation === reservation) {
+            this@DevicePairingCoordinator.reservation = null
+        }
+
+        val nextRetry = hotspotBandRetryCount + 1
+        if (nextRetry <= HOTSPOT_24G_MAX_RETRIES) {
+            hotspotBandRetryCount = nextRetry
+            val retrySessionToken = expectedSessionToken
+            _state.value = _state.value.copy(
+                status = PairingStatus.StartingHotspot,
+                hotspotSsid = "",
+                hotspotPassword = "",
+                errorDetail = null,
+                phaseDetail = "手机创建了非 2.4GHz 热点，正在重建热点 ($nextRetry/$HOTSPOT_24G_MAX_RETRIES)",
+                deviceStatusText = null,
+            )
+            callbackHandler.postDelayed(
+                {
+                    if (expectedDeviceId == payload.deviceId &&
+                        expectedSessionToken == retrySessionToken
+                    ) {
+                        startInternal(
+                            context = appContext,
+                            payload = payload,
+                            autoRecovery = autoRecovery,
+                            forceNewHotspot = false,
+                        )
+                    }
+                },
+                HOTSPOT_24G_RETRY_DELAY_MS,
+            )
+            return
+        }
+
+        hotspotBandRetryCount = 0
+        emitError(
+            payload,
+            "手机创建了 5GHz/非 2.4GHz 本地热点，ESP32 只支持 2.4GHz。请关闭手机 Wi-Fi/系统热点后重试，或在系统热点设置中固定 2.4GHz",
+        )
+    }
+
+    private fun non24GHzHotspotReason(config: SoftApConfiguration): String? {
+        val channels = reflectNoArg(config, "getChannels")
+        if (channels is SparseIntArray && channels.size() > 0) {
+            var has24GHzBand = false
+            for (index in 0 until channels.size()) {
+                if (bandIncludes24GHz(channels.keyAt(index))) {
+                    has24GHzBand = true
+                    break
+                }
+            }
+            if (!has24GHzBand) {
+                return "channels=${describeChannels(channels)}"
+            }
+            return null
+        }
+
+        val channel = reflectNoArg(config, "getChannel") as? Int
+        if (channel != null && channel > 14) {
+            return "channel=$channel"
+        }
+
+        val bands = reflectNoArg(config, "getBands")
+        if (bands is IntArray && bands.isNotEmpty()) {
+            if (bands.none { bandIncludes24GHz(it) }) {
+                return "bands=${bands.joinToString(prefix = "[", postfix = "]")}"
+            }
+            return null
+        }
+
+        val band = reflectNoArg(config, "getBand") as? Int
+        if (band != null) {
+            if (!bandIncludes24GHz(band)) {
+                return "band=$band"
+            }
+            return null
+        }
+
+        Log.w(TAG, "LocalOnlyHotspot band unknown; continuing without 2.4GHz verification")
+        return null
+    }
+
+    private fun bandIncludes24GHz(band: Int): Boolean {
+        return (band and SoftApConfiguration.BAND_2GHZ) != 0
+    }
+
+    @Suppress("DEPRECATION")
+    private fun activeWifiHotspotCompatibilityError(context: Context): String? {
+        val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
+            ?: return null
+        val activeNetwork = connectivityManager.activeNetwork ?: return null
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return null
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+            return null
+        }
+
+        val frequency = currentWifiFrequencyMhz(context, capabilities)
+        if (frequency >= WIFI_5GHZ_MIN_FREQUENCY_MHZ) {
+            return "当前手机正连接 ${frequency}MHz 的 5GHz Wi-Fi，部分机型会把 APP 本地热点强制切到 5GHz，ESP32 无法扫描。请先关闭手机 Wi-Fi 后再配网"
+        }
+        if (frequency <= 0 && isXiaomiLikeDevice()) {
+            return "当前小米/红米手机正在连接 Wi-Fi，系统可能把 APP 本地热点切到 5GHz。请先关闭手机 Wi-Fi 后再配网"
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentWifiFrequencyMhz(
+        context: Context,
+        capabilities: NetworkCapabilities,
+    ): Int {
+        val fromTransportInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (capabilities.transportInfo as? WifiInfo)?.frequency ?: 0
+        } else {
+            0
+        }
+        if (fromTransportInfo > 0) {
+            return fromTransportInfo
+        }
+        val wifiManager = context.applicationContext.getSystemService(WifiManager::class.java)
+            ?: return 0
+        return runCatching { wifiManager.connectionInfo?.frequency ?: 0 }.getOrDefault(0)
+    }
+
+    private fun isXiaomiLikeDevice(): Boolean {
+        val vendor = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL}".lowercase(Locale.US)
+        return "xiaomi" in vendor || "redmi" in vendor || "poco" in vendor
+    }
+
+    private fun describeSoftApConfiguration(config: Any?): String {
+        if (config == null) {
+            return "config=unavailable"
+        }
+        val parts = listOfNotNull(
+            reflectNoArg(config, "getSecurityType")?.let { "security=$it" },
+            reflectNoArg(config, "getBand")?.let { "band=$it" },
+            reflectNoArg(config, "getChannel")?.let { "channel=$it" },
+            reflectNoArg(config, "getChannels")?.let { "channels=${describeChannels(it)}" },
+        )
+        return if (parts.isEmpty()) {
+            "config=limited"
+        } else {
+            parts.joinToString(prefix = "config[", separator = " ", postfix = "]")
+        }
+    }
+
+    private fun reflectNoArg(target: Any, methodName: String): Any? {
+        return runCatching {
+            target.javaClass.methods
+                .firstOrNull { it.name == methodName && it.parameterTypes.isEmpty() }
+                ?.invoke(target)
+        }.getOrNull()
+    }
+
+    private fun describeChannels(value: Any): String {
+        if (value is SparseIntArray) {
+            return buildString {
+                append("{")
+                for (index in 0 until value.size()) {
+                    if (index > 0) {
+                        append(",")
+                    }
+                    append(value.keyAt(index))
+                    append("=")
+                    append(value.valueAt(index))
+                }
+                append("}")
+            }
+        }
+        return value.toString()
+    }
+
+    private fun isUserHotspotEnabled(context: Context): Boolean {
+        val wifiManager = context.applicationContext.getSystemService(WifiManager::class.java)
+            ?: return false
+        val enabled = runCatching {
+            val method = wifiManager.javaClass.methods.firstOrNull {
+                it.name == "isWifiApEnabled" && it.parameterTypes.isEmpty()
+            } ?: return@runCatching false
+            method.invoke(wifiManager) as? Boolean ?: false
+        }.getOrDefault(false)
+        if (enabled) {
+            return true
+        }
+
+        val apState = runCatching {
+            val method = wifiManager.javaClass.methods.firstOrNull {
+                it.name == "getWifiApState" && it.parameterTypes.isEmpty()
+            } ?: return@runCatching null
+            method.invoke(wifiManager) as? Int
+        }.getOrNull()
+        return apState == 12 || apState == 13
+    }
+
     private fun connectGattCompat(
         context: Context,
         device: BluetoothDevice,
@@ -713,6 +1176,10 @@ object DevicePairingCoordinator {
         Log.i(TAG, "Start UDP discovery listener port=$DISCOVERY_PORT deviceId=${payload.deviceId}")
         discoveryJob = scope.launch {
             val startedAt = System.currentTimeMillis()
+            var acceptedOnce = false
+            var lastSeenAtMillis = 0L
+            var linkUnstableMarked = false
+            var lastRememberedStoreUpdateAtMillis = 0L
             val socket = runCatching {
                 DatagramSocket(null).apply {
                     reuseAddress = true
@@ -738,8 +1205,9 @@ object DevicePairingCoordinator {
                     socket.receive(packet)
                     packet
                 }.getOrNull()
+                val now = System.currentTimeMillis()
                 if (received == null) {
-                    if (System.currentTimeMillis() - startedAt >= DISCOVERY_WAIT_TIMEOUT_MS) {
+                    if (!acceptedOnce && now - startedAt >= DISCOVERY_WAIT_TIMEOUT_MS) {
                         Log.w(TAG, "Discovery timed out after ${DISCOVERY_WAIT_TIMEOUT_MS}ms")
                         _state.value = _state.value.copy(
                             phaseDetail = "等待发现包超时，正在回连 BLE 读取设备错误状态",
@@ -753,6 +1221,26 @@ object DevicePairingCoordinator {
                         )
                         return@launch
                     }
+                    if (acceptedOnce) {
+                        val missingForMillis = now - lastSeenAtMillis
+                        if (missingForMillis >= LINK_LOST_TIMEOUT_MS) {
+                            Log.w(TAG, "GTDISC heartbeat lost for ${missingForMillis}ms; auto reprovisioning")
+                            triggerAutoReprovision(
+                                appContext = appContext,
+                                payload = payload,
+                                detail = "超过 ${missingForMillis / 1000} 秒未收到设备心跳，自动重新推送配网",
+                            )
+                            return@launch
+                        }
+                        if (missingForMillis >= LINK_UNSTABLE_TIMEOUT_MS && !linkUnstableMarked) {
+                            linkUnstableMarked = true
+                            _state.value = _state.value.copy(
+                                status = PairingStatus.LinkUnstable,
+                                phaseDetail = "设备心跳中断 ${missingForMillis / 1000} 秒，等待恢复",
+                                deviceStatusText = "未收到 GTDISC 心跳",
+                            )
+                        }
+                    }
                     continue
                 }
 
@@ -764,31 +1252,104 @@ object DevicePairingCoordinator {
                     expectedDeviceId = payload.deviceId,
                     expectedSessionToken = sessionToken,
                 ) ?: continue
-                discoveryGenerationCounter += 1
-                Log.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
-                val remembered = PairingDeviceStore.upsert(
-                    appContext,
-                    RememberedPairingDevice(
-                        deviceId = payload.deviceId,
-                        wifiMac = payload.wifiMac,
-                        bleMac = payload.bleMac,
-                        ip = device.ip,
-                        port = device.port,
-                        lastSeenAtMillis = System.currentTimeMillis(),
+                lastSeenAtMillis = now
+                if (!acceptedOnce) {
+                    acceptedOnce = true
+                    linkUnstableMarked = false
+                    lastRememberedStoreUpdateAtMillis = now
+                    discoveryGenerationCounter += 1
+                    clearAutoProvisioning()
+                    Log.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
+                    val remembered = PairingDeviceStore.upsert(
+                        appContext,
+                        RememberedPairingDevice(
+                            deviceId = payload.deviceId,
+                            wifiMac = payload.wifiMac,
+                            bleMac = payload.bleMac,
+                            ip = device.ip,
+                            port = device.port,
+                            lastSeenAtMillis = now,
+                        )
                     )
-                )
-                _state.value = _state.value.copy(
-                    status = PairingStatus.DeviceReady,
-                    discoveredIp = device.ip,
-                    discoveredPort = device.port,
-                    discoveryGeneration = discoveryGenerationCounter,
-                    errorDetail = null,
-                    phaseDetail = "设备已接入热点，配网完成",
-                    rememberedDevices = remembered,
-                )
-                stopDiscoveryListener()
-                return@launch
+                    _state.value = _state.value.copy(
+                        status = PairingStatus.DeviceReady,
+                        discoveredIp = device.ip,
+                        discoveredPort = device.port,
+                        discoveryGeneration = discoveryGenerationCounter,
+                        errorDetail = null,
+                        phaseDetail = "设备已接入热点，配网完成",
+                        deviceStatusText = "GTDISC 心跳正常",
+                        lastSeenAtMillis = now,
+                        rememberedDevices = remembered,
+                    )
+                } else {
+                    val remembered = if (now - lastRememberedStoreUpdateAtMillis >= 30000L) {
+                        lastRememberedStoreUpdateAtMillis = now
+                        PairingDeviceStore.upsert(
+                            appContext,
+                            RememberedPairingDevice(
+                                deviceId = payload.deviceId,
+                                wifiMac = payload.wifiMac,
+                                bleMac = payload.bleMac,
+                                ip = device.ip,
+                                port = device.port,
+                                lastSeenAtMillis = now,
+                            )
+                        )
+                    } else {
+                        _state.value.rememberedDevices
+                    }
+                    if (_state.value.status != PairingStatus.DeviceReady || linkUnstableMarked) {
+                        linkUnstableMarked = false
+                        _state.value = _state.value.copy(
+                            status = PairingStatus.DeviceReady,
+                            discoveredIp = device.ip,
+                            discoveredPort = device.port,
+                            errorDetail = null,
+                            phaseDetail = "设备心跳恢复",
+                            deviceStatusText = "GTDISC 心跳正常",
+                            lastSeenAtMillis = now,
+                            rememberedDevices = remembered,
+                        )
+                    } else {
+                        _state.value = _state.value.copy(
+                            discoveredIp = device.ip,
+                            discoveredPort = device.port,
+                            errorDetail = null,
+                            deviceStatusText = "GTDISC 心跳正常",
+                            lastSeenAtMillis = now,
+                            rememberedDevices = remembered,
+                        )
+                    }
+                }
             }
+        }
+    }
+
+    private fun triggerAutoReprovision(
+        appContext: Context,
+        payload: PairingQrPayload,
+        detail: String,
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - lastAutoReprovisionAtMillis < AUTO_REPROVISION_COOLDOWN_MS) {
+            _state.value = _state.value.copy(
+                status = PairingStatus.LinkUnstable,
+                phaseDetail = "$detail，等待冷却后重试",
+            )
+            return
+        }
+        lastAutoReprovisionAtMillis = now
+        _state.value = _state.value.copy(
+            status = PairingStatus.AutoReconnecting,
+            phaseDetail = detail,
+            errorDetail = null,
+        )
+        scope.launch {
+            stopDiscoveryListener()
+            delay(250)
+            hotspotBandRetryCount = 0
+            startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         }
     }
 
@@ -829,6 +1390,7 @@ object DevicePairingCoordinator {
             deviceStatusText = current.deviceStatusText,
             rememberedDevices = current.rememberedDevices,
         )
+        scheduleAutoProvisioningRetry(payload, detail)
     }
 
     private fun handleProvisioningFailure(

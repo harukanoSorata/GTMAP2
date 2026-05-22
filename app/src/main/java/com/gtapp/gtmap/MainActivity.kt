@@ -84,6 +84,7 @@ import com.amap.api.services.core.AMapException
 import com.amap.api.services.core.PoiItem
 import com.amap.api.services.poisearch.PoiResult
 import com.amap.api.services.poisearch.PoiSearch
+import com.gtapp.gtmap.ota.OtaUpdateCoordinator
 import com.gtapp.gtmap.pairing.DevicePairingCoordinator
 import com.gtapp.gtmap.pairing.PairingQrPayload
 import com.gtapp.gtmap.pairing.PairingStatus
@@ -206,11 +207,13 @@ class MainActivity : ComponentActivity() {
                     var screenCaptureToken by remember { mutableStateOf<ScreenCaptureToken?>(null) }
                     var screenCaptureRequested by remember { mutableStateOf(false) }
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
+                    var pendingStartupAutoProvision by remember { mutableStateOf(false) }
                     val sessionRunning by ScreencastSession.running.collectAsState()
                     val sessionStats by ScreencastSession.stats.collectAsState()
                     val rideNaviState by RideNaviSession.uiState.collectAsState()
                     val rideDisplayState by RideNaviSession.displayState.collectAsState()
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
+                    val otaUpdateState by OtaUpdateCoordinator.state.collectAsState()
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -360,7 +363,16 @@ class MainActivity : ComponentActivity() {
                         val denied = result.any { !it.value }
                         if (!denied && payload != null) {
                             DevicePairingCoordinator.start(context, payload)
+                        } else if (!denied && pendingStartupAutoProvision) {
+                            pendingStartupAutoProvision = false
+                            if (DevicePairingCoordinator.prepareForAppLaunch(context)) {
+                                DevicePairingCoordinator.startRememberedAutoProvisioning(
+                                    context,
+                                    "APP 启动，自动创建热点并刷新设备配网"
+                                )
+                            }
                         } else if (denied) {
+                            pendingStartupAutoProvision = false
                             showPairingPermissionsPrompt(
                                 missingPermissions = result.filterValues { !it }.keys.toList(),
                                 onRequest = {
@@ -395,6 +407,20 @@ class MainActivity : ComponentActivity() {
                             pendingPairingPayload = null
                             DevicePairingCoordinator.start(context, payload)
                         }
+                    }
+                    val otaFileLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.OpenDocument()
+                    ) { uri ->
+                        if (uri == null) {
+                            return@rememberLauncherForActivityResult
+                        }
+                        runCatching {
+                            context.contentResolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                        OtaUpdateCoordinator.selectFile(context, uri)
                     }
                     val cameraPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestPermission()
@@ -511,6 +537,20 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(Unit) {
                         DevicePairingCoordinator.ensureRememberedDevicesLoaded(context)
+                        delay(600)
+                        val missingPermissions = missingPairingPermissions()
+                        if (missingPermissions.isNotEmpty()) {
+                            pendingStartupAutoProvision = true
+                            showPairingPermissionsPrompt(
+                                missingPermissions = missingPermissions,
+                                onRequest = { requestPairingPermissions?.invoke(missingPermissions) }
+                            )
+                        } else if (DevicePairingCoordinator.prepareForAppLaunch(context)) {
+                            DevicePairingCoordinator.startRememberedAutoProvisioning(
+                                context,
+                                "APP 启动，自动创建热点并刷新设备配网"
+                            )
+                        }
                     }
 
                     LaunchedEffect(pairingState.discoveryGeneration) {
@@ -875,6 +915,20 @@ class MainActivity : ComponentActivity() {
                         },
                         onDisablePermission = { type ->
                             activity.confirmDisableManagedPermission(type)
+                        },
+                        otaUpdateState = otaUpdateState,
+                        onSelectOtaFile = {
+                            otaFileLauncher.launch(
+                                arrayOf(
+                                    "application/octet-stream",
+                                    "application/macbinary",
+                                    "application/x-binary",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        onUploadOtaFile = {
+                            OtaUpdateCoordinator.upload(pairingState.discoveredIp)
                         },
                         advancedOptionsUnlocked = advancedOptionsUnlocked,
                         onUnlockAdvancedOptions = {
@@ -2051,6 +2105,8 @@ private fun SettingsScreen(
                     R.string.pairing_status_device_ready,
                     pairingState.discoveredIp ?: "--"
                 )
+                PairingStatus.LinkUnstable -> stringResource(R.string.pairing_status_link_unstable)
+                PairingStatus.AutoReconnecting -> stringResource(R.string.pairing_status_auto_reconnecting)
                 PairingStatus.Error -> stringResource(
                     R.string.pairing_status_error,
                     pairingState.errorDetail ?: stringResource(R.string.pairing_error_unknown)
