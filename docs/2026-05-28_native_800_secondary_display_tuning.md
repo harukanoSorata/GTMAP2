@@ -38,6 +38,13 @@
    - 现在：定位点 X 微调到 `width * 0.48`。
    - 目的：针对 800 原生渲染后实机画面偏右的问题，先轻微向左校正，后续根据截图/日志再继续收敛。
 
+4. `AmapBrandingController`
+   - 背景：800x480 原生渲染后，右上角高德地图 logo/水印在面板上显得过大，遮挡导航有效区域。
+   - 前提：项目侧已取得高德授权，允许在该二级投屏产品形态里去掉高德标志。
+   - 处理方式：优先反射调用 SDK 内部已有的 `UiSettings.setLogoEnable(false)`；如果未来 SDK 结构变化导致该方法不可用，再递归扫描二级地图/导航视图内资源名、文本或描述明显匹配 `logo/copyright/watermark/高德/amap/autonavi` 的子视图并隐藏。
+   - 生效范围：只在 `RideNaviViewHost` 和 `SecondaryLocationViewHost` 里调用，也就是二级投屏的导航态和待机地图态；主手机端地图不处理。
+   - 不采用遮挡黑块或裁剪 JPEG，因为那会污染画面内容，也会影响 ROI 差分判断。
+
 ## 边界
 
 - 这不是网络优化，不影响 UDP/KCP 分片逻辑。
@@ -55,6 +62,7 @@
    - 地图主体是否比直接 800 原生更接近旧 `1600x960` 方案。
    - 导航箭头/路线是否仍然偏右。
    - 高德内部面板、路名、转向提示是否可读。
+   - 右上角高德 logo/水印是否消失；如果仍出现，说明当前 SDK 没走 `setLogoEnable(false)` 或 logo 视图标记发生变化，需要抓一次视图树再补匹配点。
 
 3. 性能观察：
    - 重点看 `CAST perf fps/copy/scale/enc/total/noImage`。
@@ -65,4 +73,3 @@
 如果 800 原生适配仍然不理想，优先回退本次微调，再回到 `1600x960` 稳定路径。回退点是本次改动前的 checkpoint：
 
 - `04d2d56 Checkpoint Android screencast transport work`
-

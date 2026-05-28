@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import com.amap.api.maps.AMapOptions
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
 import com.amap.api.navi.model.AMapNaviLocation
@@ -366,7 +365,7 @@ class RideNaviViewHost(
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
         uiSettings.isZoomControlsEnabled = false
-        uiSettings.setLogoPosition(AMapOptions.LOGO_POSITION_BOTTOM_RIGHT)
+        AmapBrandingController.hideAuthorizedLogo(uiSettings, naviView, "secondary_navi")
         val viewHeight = naviView.height
         if (naviView.width > 0 && viewHeight > 0) {
             // 旧版 X 是 width / 2。800x480 原生渲染后实机画面偏右，
@@ -378,12 +377,6 @@ class RideNaviViewHost(
                 lastSecondaryCenterX = desiredCenterX
                 lastSecondaryCenterY = desiredCenterY
             }
-        }
-        if (viewHeight > 0) {
-            val topMargin = dp(18)
-            val estimatedLogoHeight = dp(28)
-            val bottomMargin = (viewHeight - estimatedLogoHeight - topMargin).coerceAtLeast(topMargin)
-            uiSettings.setLogoBottomMargin(bottomMargin)
         }
     }
 

@@ -99,6 +99,7 @@ class SecondaryLocationViewHost(
         map.uiSettings.isScaleControlsEnabled = false
         map.uiSettings.isRotateGesturesEnabled = false
         map.uiSettings.isTiltGesturesEnabled = false
+        AmapBrandingController.hideAuthorizedLogo(map.uiSettings, mapView, "secondary_location")
         map.moveCamera(CameraUpdateFactory.zoomTo(16f))
         applyNightMode(RideNaviSession.displayState.value.isNightMode)
         applyTrafficEnabled(RideNaviSession.displayState.value.trafficLine)
