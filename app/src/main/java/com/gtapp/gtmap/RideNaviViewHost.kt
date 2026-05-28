@@ -356,8 +356,6 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_nextRoad_exit_expand)
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
-        hideSecondarySimulationControls()
-        hidePauseLikeViews(naviView)
 
         compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.38f, 0.8f)
         compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.38f, 0.8f)
@@ -384,41 +382,6 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
-    }
-
-    private fun hideSecondarySimulationControls() {
-        // 模拟导航时 SDK 会额外挂一个控制条，里面可能包含暂停按钮；副屏只做展示，不保留这类交互控件。
-        hideViewAndParentIfPresent(com.amap.api.navi.R.id.navigation_info_layout_sim)
-        hideViewAndParentIfPresent(com.amap.api.navi.R.id.sim_speed)
-        hideViewAndParentIfPresent(com.amap.api.navi.R.id.exit_navigation_sim)
-        hideViewAndParentIfPresent(com.amap.api.navi.R.id.autonavi_speed_click_frame)
-        hideViewAndParentIfPresent(com.amap.api.navi.R.id.autonavi_speed_mode)
-    }
-
-    private fun hideViewAndParentIfPresent(id: Int) {
-        val view = naviView.findViewById<View>(id) ?: return
-        view.visibility = View.GONE
-        (view.parent as? View)?.visibility = View.GONE
-    }
-
-    private fun hidePauseLikeViews(view: View) {
-        if (isPauseLikeView(view)) {
-            view.visibility = View.GONE
-            return
-        }
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                hidePauseLikeViews(view.getChildAt(index))
-            }
-        }
-    }
-
-    private fun isPauseLikeView(view: View): Boolean {
-        val text = (view as? TextView)?.text?.toString()
-        val description = view.contentDescription?.toString()
-        return listOfNotNull(text, description).any { label ->
-            label.contains("暂停") || label.contains("pause", ignoreCase = true)
-        }
     }
 
     private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float) {
