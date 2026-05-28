@@ -357,12 +357,13 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
 
-        // 800x480 原生渲染后，左侧转向面板仍使用高德内部布局；只压宽度会让文字和箭头挤在一起。
-        // 这里稍微加宽、整体缩小并下移一点，避免转向箭头/路名在副屏上互相覆盖。
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.44f, 0.68f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.44f, 0.68f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.44f, 0.72f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.44f, 0.72f, 8)
+        // 800x480 原生渲染后，高德官方左侧转向面板内部的图标/文字会挤在一起。
+        // 只调整官方 view tree 的尺寸、字号和间距，不新增自绘覆盖层。
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.46f, 0.76f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.46f, 0.76f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.46f, 0.78f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.46f, 0.78f, 8)
+        tuneOfficialTurnPanelChildren()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
@@ -420,6 +421,57 @@ class RideNaviViewHost(
         val desiredTranslationY = dp(topOffsetDp).toFloat()
         if (target.translationY != desiredTranslationY) {
             target.translationY = desiredTranslationY
+        }
+    }
+
+    private fun tuneOfficialTurnPanelChildren() {
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_left, 58, 58)
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_top, 52, 52)
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextturn_expand, 54, 54)
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextturn_collapsed, 50, 50)
+
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distance, 24f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_DisText_left, 14f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_DisText_top, 14f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_left, 15f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_top, 15f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_disText_expand, 14f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_disText_collapsed, 14f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextRoadText_expand, 15f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextRoadText_collapsed, 15f)
+
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distancelayout, 4)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left_bottomlayout, 8)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_left, 4)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_top, 4)
+    }
+
+    private fun setViewSize(id: Int, widthDp: Int, heightDp: Int) {
+        val view = naviView.findViewById<View>(id) ?: return
+        val layoutParams = view.layoutParams ?: return
+        val width = dp(widthDp)
+        val height = dp(heightDp)
+        if (layoutParams.width != width || layoutParams.height != height) {
+            layoutParams.width = width
+            layoutParams.height = height
+            view.layoutParams = layoutParams
+        }
+    }
+
+    private fun tuneTextView(id: Int, sizeSp: Float) {
+        val textView = naviView.findViewById<TextView>(id) ?: return
+        textView.textSize = sizeSp
+        textView.includeFontPadding = false
+        textView.maxLines = 1
+    }
+
+    private fun setTopMargin(id: Int, topMarginDp: Int) {
+        val view = naviView.findViewById<View>(id) ?: return
+        val layoutParams = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val topMargin = dp(topMarginDp)
+        if (layoutParams.topMargin != topMargin) {
+            layoutParams.topMargin = topMargin
+            view.layoutParams = layoutParams
         }
     }
 
