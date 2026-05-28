@@ -4,10 +4,12 @@ import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
 import com.amap.api.navi.model.AMapNaviLocation
+import com.amap.api.navi.model.NaviInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +32,10 @@ class RideNaviViewHost(
     private val loadingOverlayView: View? = null,
     private val loadingTextView: TextView? = null,
     private val idleClockView: View? = null,
+    private val secondaryTurnPanelView: View? = null,
+    private val secondaryTurnIconView: ImageView? = null,
+    private val secondaryTurnDistanceView: TextView? = null,
+    private val secondaryTurnRoadView: TextView? = null,
     private val isSecondaryDisplay: Boolean = false,
     private val onBackRequested: (() -> Unit)? = null
 ) : AMapNaviViewListener {
@@ -100,6 +106,7 @@ class RideNaviViewHost(
                 val routeInfoText = buildRouteInfoText(state)
                 routeInfoView.text = routeInfoText
                 updateLoadingState(state, routeInfoText)
+                updateSecondaryTurnPanel(state)
                 if (showGpsInfo) {
                     gpsInfoView.text = formatRideNaviLocationInfo(state.lastNaviLocation)
                 }
@@ -257,6 +264,42 @@ class RideNaviViewHost(
         idleClockView?.visibility = if (hasDestination) View.GONE else View.VISIBLE
     }
 
+    private fun updateSecondaryTurnPanel(state: RideNaviUiState) {
+        val panel = secondaryTurnPanelView ?: return
+        if (!isSecondaryDisplay || state.routeStatus != RideNaviRouteStatus.Navigating) {
+            panel.visibility = View.GONE
+            return
+        }
+        val naviInfo = state.naviInfo
+        if (naviInfo == null) {
+            panel.visibility = View.GONE
+            return
+        }
+        // 高德 800x480 原生布局里的左侧转向面板会把图标和文字挤在一起；
+        // 副屏这里改用 NaviInfo 画一个只读卡片，保留地图自身渲染，避免继续缩放 SDK 内部布局。
+        secondaryTurnIconView?.setImageBitmap(runCatching { naviInfo.getIconBitmap() }.getOrNull())
+        secondaryTurnDistanceView?.text = formatTurnDistance(naviInfo)
+        secondaryTurnRoadView?.text = buildNextRoadText(naviInfo)
+        panel.visibility = View.VISIBLE
+    }
+
+    private fun formatTurnDistance(naviInfo: NaviInfo): String {
+        val meters = runCatching { naviInfo.getCurStepRetainDistance() }.getOrDefault(0)
+        return when {
+            meters >= 1000 -> String.format("%.1f km", meters / 1000f)
+            meters > 0 -> "${meters} m"
+            else -> "-- m"
+        }
+    }
+
+    private fun buildNextRoadText(naviInfo: NaviInfo): String {
+        val nextRoad = runCatching { naviInfo.getNextRoadName() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        val currentRoad = runCatching { naviInfo.getCurrentRoadName() }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        return nextRoad ?: currentRoad ?: ""
+    }
+
     override fun onNaviBackClick(): Boolean {
         onBackRequested?.invoke()
         return onBackRequested != null
@@ -357,12 +400,7 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
 
-        // 800x480 原生渲染后，左侧转向面板仍使用高德内部布局；只压宽度会让文字和箭头挤在一起。
-        // 这里稍微加宽、整体缩小并下移一点，避免转向箭头/路名在副屏上互相覆盖。
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.44f, 0.68f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.44f, 0.68f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.44f, 0.72f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.44f, 0.72f, 8)
+        hideSdkTurnPanel()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
@@ -386,45 +424,12 @@ class RideNaviViewHost(
         naviView.findViewById<View>(id)?.visibility = View.GONE
     }
 
-    private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float, topOffsetDp: Int = 0) {
-        val view = naviView.findViewById<View>(id) ?: return
-        val target = (view.parent as? View) ?: view
-        val desiredWidth = if (naviView.width > 0) {
-            (naviView.width * widthFraction).toInt().coerceAtLeast(dp(104))
-        } else {
-            0
-        }
-        val layoutParams = target.layoutParams
-        if (layoutParams != null && desiredWidth > 0) {
-            var changed = false
-            if (layoutParams.width != desiredWidth) {
-                layoutParams.width = desiredWidth
-                changed = true
-            }
-            if (layoutParams.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                changed = true
-            }
-            if (changed) {
-                target.layoutParams = layoutParams
-            }
-        }
-        target.pivotX = 0f
-        target.pivotY = 0f
-        if (target.scaleX != scale) {
-            target.scaleX = scale
-        }
-        if (target.scaleY != scale) {
-            target.scaleY = scale
-        }
-        val desiredTranslationY = dp(topOffsetDp).toFloat()
-        if (target.translationY != desiredTranslationY) {
-            target.translationY = desiredTranslationY
-        }
-    }
-
-    private fun dp(value: Int): Int {
-        return (value * context.resources.displayMetrics.density).toInt()
+    private fun hideSdkTurnPanel() {
+        // 只隐藏 SDK 自带左侧转向信息块，不隐藏父容器；自绘卡片由 secondary_turn_panel 接管展示。
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed)
     }
 
     private companion object {
