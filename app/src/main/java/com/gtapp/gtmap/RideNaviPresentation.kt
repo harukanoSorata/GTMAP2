@@ -5,10 +5,9 @@ import android.content.Context
 import android.os.Bundle
 import android.view.Display
 import android.view.View
-import android.widget.ImageView
-import android.widget.TextView
 import com.amap.api.maps.MapView
 import com.amap.api.navi.AMapNaviView
+import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,10 +67,6 @@ class RideNaviPresentation(
             loadingOverlayView = findViewById<View>(R.id.navi_loading_overlay),
             loadingTextView = findViewById<TextView>(R.id.navi_loading_text),
             idleClockView = clockView,
-            secondaryTurnPanelView = findViewById<View>(R.id.secondary_turn_panel),
-            secondaryTurnIconView = findViewById<ImageView>(R.id.secondary_turn_icon),
-            secondaryTurnDistanceView = findViewById<TextView>(R.id.secondary_turn_distance),
-            secondaryTurnRoadView = findViewById<TextView>(R.id.secondary_turn_road),
             isSecondaryDisplay = true,
             onBackRequested = {
                 RideNaviSession.endNavigation(stopGps = false)
