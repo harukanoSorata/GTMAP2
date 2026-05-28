@@ -357,10 +357,12 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
 
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.38f, 0.8f)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.38f, 0.8f)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.4f, 0.82f)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.4f, 0.82f)
+        // 800x480 原生渲染后，左侧转向面板仍使用高德内部布局；只压宽度会让文字和箭头挤在一起。
+        // 这里稍微加宽、整体缩小并下移一点，避免转向箭头/路名在副屏上互相覆盖。
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.44f, 0.68f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.44f, 0.68f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.44f, 0.72f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.44f, 0.72f, 8)
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
@@ -384,7 +386,7 @@ class RideNaviViewHost(
         naviView.findViewById<View>(id)?.visibility = View.GONE
     }
 
-    private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float) {
+    private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float, topOffsetDp: Int = 0) {
         val view = naviView.findViewById<View>(id) ?: return
         val target = (view.parent as? View) ?: view
         val desiredWidth = if (naviView.width > 0) {
@@ -414,6 +416,10 @@ class RideNaviViewHost(
         }
         if (target.scaleY != scale) {
             target.scaleY = scale
+        }
+        val desiredTranslationY = dp(topOffsetDp).toFloat()
+        if (target.translationY != desiredTranslationY) {
+            target.translationY = desiredTranslationY
         }
     }
 
