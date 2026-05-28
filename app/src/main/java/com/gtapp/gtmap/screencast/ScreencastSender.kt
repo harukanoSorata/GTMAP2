@@ -36,13 +36,17 @@ enum class CaptureMode {
 data class ScreencastConfig(
     val targetIp: String,
     val targetPort: Int,
+    // width/height 是 APP 侧 JPEG 编码尺寸。低分辨率投屏暂时搁置，默认仍保持 800x480。
     val width: Int = ScreencastProtocol.TARGET_WIDTH,
     val height: Int = ScreencastProtocol.TARGET_HEIGHT,
+    // displayWidth/displayHeight 是 ESP32S3 面板目标尺寸，目前固定为 800x480。
+    val displayWidth: Int = ScreencastProtocol.TARGET_WIDTH,
+    val displayHeight: Int = ScreencastProtocol.TARGET_HEIGHT,
     val renderWidth: Int = width,
     val renderHeight: Int = height,
     val fps: Int = 30,
     val jpegQuality: Int = 70,
-    val transport: TransportMode = TransportMode.KCP,
+    val transport: TransportMode = TransportMode.UDP,
     val captureMode: CaptureMode = CaptureMode.SECONDARY_NAV_DISPLAY,
     val grayscaleMode: Boolean = false,
     val roiEnabled: Boolean = false,
@@ -69,21 +73,39 @@ class ScreencastSender {
     private val kcp = KcpSender()
 
     @Volatile
-    private var transport: TransportMode = TransportMode.KCP
+    private var transport: TransportMode = TransportMode.UDP
 
     fun start(config: ScreencastConfig) {
-        transport = TransportMode.KCP
-        tcp.stop()
-        udp.stop()
-        kcp.start(config.copy(transport = TransportMode.KCP))
+        transport = config.transport
+        when (config.transport) {
+            TransportMode.TCP -> {
+                udp.stop()
+                kcp.stop()
+                tcp.start(config)
+            }
+            TransportMode.UDP -> {
+                tcp.stop()
+                kcp.stop()
+                udp.start(config)
+            }
+            TransportMode.KCP -> {
+                tcp.stop()
+                udp.stop()
+                kcp.start(config)
+            }
+        }
     }
 
     fun updateConfig(config: ScreencastConfig) {
-        transport = TransportMode.KCP
-        tcp.stop()
-        udp.stop()
-        kcp.start(config.copy(transport = TransportMode.KCP))
-        kcp.updateConfig(config.copy(transport = TransportMode.KCP))
+        if (transport != config.transport) {
+            start(config)
+            return
+        }
+        when (config.transport) {
+            TransportMode.TCP -> tcp.updateConfig(config)
+            TransportMode.UDP -> udp.updateConfig(config)
+            TransportMode.KCP -> kcp.updateConfig(config)
+        }
     }
 
     fun stop() {
@@ -93,7 +115,11 @@ class ScreencastSender {
     }
 
     fun tryAcquirePermit(): Boolean {
-        return true
+        return when (transport) {
+            TransportMode.TCP -> tcp.tryAcquirePermit()
+            TransportMode.UDP,
+            TransportMode.KCP -> true
+        }
     }
 
     fun sendJpegFrame(jpegBytes: ByteArray): Boolean {
@@ -101,7 +127,11 @@ class ScreencastSender {
     }
 
     fun sendFrame(frame: ScreencastFrame): Boolean {
-        return kcp.sendFrame(frame)
+        return when (transport) {
+            TransportMode.TCP -> tcp.sendFrame(frame)
+            TransportMode.UDP -> udp.sendFrame(frame)
+            TransportMode.KCP -> kcp.sendFrame(frame)
+        }
     }
 }
 
@@ -163,11 +193,16 @@ private class TcpSender {
     }
 
     fun sendJpegFrame(jpegBytes: ByteArray): Boolean {
+        return sendFrame(ScreencastFrame(jpegBytes))
+    }
+
+    fun sendFrame(frame: ScreencastFrame): Boolean {
         val sock = socket ?: return false
         if (!sock.isConnected) return false
-        if (jpegBytes.isEmpty()) return false
+        if (frame.jpegBytes.isEmpty()) return false
+        if (frame.roiEnabled) return false
 
-        val len = jpegBytes.size
+        val len = frame.jpegBytes.size
         var lenField = len
         if (grayscaleMode) {
             lenField = lenField or ScreencastProtocol.TCP_LEN_FLAG_GRAYSCALE
@@ -185,7 +220,7 @@ private class TcpSender {
             synchronized(sendLock) {
                 val out = sock.getOutputStream()
                 out.write(header)
-                out.write(jpegBytes)
+                out.write(frame.jpegBytes)
                 out.flush()
             }
             true
@@ -257,6 +292,11 @@ private class TcpSender {
 }
 
 private class KcpSender {
+    companion object {
+        private const val KCP_KEEPALIVE_CHECK_MS = 250L
+        private const val KCP_KEEPALIVE_RESEND_MS = 1000L
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sendLock = Any()
 
@@ -271,6 +311,11 @@ private class KcpSender {
     private var ukcp: Ukcp? = null
     private var client: KcpClient? = null
     private var ioJob: Job? = null
+    private var controlJob: Job? = null
+    private var keepaliveJob: Job? = null
+    @Volatile
+    private var lastFullFramePayload: ByteArray? = null
+    private val lastKcpWriteMs = AtomicLong(0)
     private val channelConfig = ChannelConfig().apply {
         setConv(ScreencastProtocol.KCP_CONV)
         nodelay(true, 10, 2, true)
@@ -313,6 +358,12 @@ private class KcpSender {
         if (ioJob == null) {
             ioJob = scope.launch { ioLoop() }
         }
+        if (controlJob == null) {
+            controlJob = scope.launch { controlLoop() }
+        }
+        if (keepaliveJob == null) {
+            keepaliveJob = scope.launch { keepaliveLoop() }
+        }
     }
 
     fun updateConfig(config: ScreencastConfig) {
@@ -322,12 +373,20 @@ private class KcpSender {
         grayscaleMode = config.grayscaleMode
         if (changed) {
             closeClient()
+            lastKcpWriteMs.set(0)
+            lastFullFramePayload = null
         }
     }
 
     fun stop() {
         ioJob?.cancel()
         ioJob = null
+        controlJob?.cancel()
+        controlJob = null
+        keepaliveJob?.cancel()
+        keepaliveJob = null
+        lastKcpWriteMs.set(0)
+        lastFullFramePayload = null
         closeClient()
     }
 
@@ -339,16 +398,39 @@ private class KcpSender {
         val conn = ukcp ?: return false
         if (frame.jpegBytes.isEmpty()) return false
         val payload = buildKcpFrame(frame)
+        return sendPayload(payload, rememberFullFrame = !frame.roiEnabled)
+    }
+
+    private fun sendPayload(payload: ByteArray, rememberFullFrame: Boolean): Boolean {
+        val conn = ukcp ?: return false
         val buf = Unpooled.wrappedBuffer(payload)
         return try {
             synchronized(sendLock) {
                 val ok = conn.write(buf)
                 buf.release()
+                if (ok) {
+                    lastKcpWriteMs.set(SystemClock.elapsedRealtime())
+                    if (rememberFullFrame) {
+                        lastFullFramePayload = payload
+                    }
+                }
                 ok
             }
         } catch (_: Exception) {
             buf.release()
             false
+        }
+    }
+
+    private suspend fun keepaliveLoop() {
+        while (scope.isActive) {
+            delay(KCP_KEEPALIVE_CHECK_MS)
+            val payload = lastFullFramePayload ?: continue
+            if (ukcp == null) continue
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastKcpWriteMs.get() >= KCP_KEEPALIVE_RESEND_MS) {
+                sendPayload(payload, rememberFullFrame = false)
+            }
         }
     }
 
@@ -382,6 +464,64 @@ private class KcpSender {
         created.init(channelConfig)
         client = created
         return created
+    }
+
+    private suspend fun controlLoop() {
+        while (scope.isActive) {
+            val socket = try {
+                DatagramSocket(ScreencastProtocol.KCP_CONTROL_PORT).apply {
+                    soTimeout = 500
+                }
+            } catch (_: Exception) {
+                delay(500)
+                continue
+            }
+
+            socket.use { sock ->
+                val buffer = ByteArray(64)
+                while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    try {
+                        sock.receive(packet)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        continue
+                    } catch (_: Exception) {
+                        break
+                    }
+                    handleControlPacket(sock, packet)
+                }
+            }
+        }
+    }
+
+    private fun handleControlPacket(sock: DatagramSocket, packet: DatagramPacket) {
+        if (packet.length < ScreencastProtocol.CONTROL_HEADER_BYTES) return
+        val data = packet.data
+        val offset = packet.offset
+        if (!startsWith(data, offset, ScreencastProtocol.MAGIC_CONTROL)) return
+        if (data[offset + 4] != ScreencastProtocol.VERSION_JPEG) return
+        if (data[offset + 5] != ScreencastProtocol.CONTROL_TYPE_KCP_RESET) return
+        if (data[offset + 6] != ScreencastProtocol.CONTROL_KCP_RESET_REQUEST) return
+
+        closeClient()
+        val ack = ByteArray(ScreencastProtocol.CONTROL_HEADER_BYTES)
+        System.arraycopy(ScreencastProtocol.MAGIC_CONTROL, 0, ack, 0, ScreencastProtocol.MAGIC_CONTROL.size)
+        ack[4] = ScreencastProtocol.VERSION_JPEG
+        ack[5] = ScreencastProtocol.CONTROL_TYPE_KCP_RESET
+        ack[6] = ScreencastProtocol.CONTROL_KCP_RESET_ACK
+        try {
+            val reply = DatagramPacket(ack, ack.size, packet.address, targetPort)
+            sock.send(reply)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startsWith(data: ByteArray, offset: Int, prefix: ByteArray): Boolean {
+        if (offset < 0 || data.size - offset < prefix.size) return false
+        for (i in prefix.indices) {
+            if (data[offset + i] != prefix[i]) return false
+        }
+        return true
     }
 
     private fun buildKcpFrame(frame: ScreencastFrame): ByteArray {
@@ -513,11 +653,9 @@ private class UdpSender {
         val roiHeaderBytes = if (roiEnabled) ScreencastProtocol.ROI_HEADER_BYTES else 0
 
         val frameIdValue = frameId.getAndIncrement()
-        val firstHeaderBytes = baseHeaderBytes + ScreencastProtocol.FRAME_HEADER_BYTES + roiHeaderBytes
-        val firstBuffer = ByteArray(firstHeaderBytes + chunkSize)
-        val otherBuffer = ByteArray(baseHeaderBytes + chunkSize)
-        val firstPacket = DatagramPacket(firstBuffer, firstBuffer.size, addr, port)
-        val otherPacket = DatagramPacket(otherBuffer, otherBuffer.size, addr, port)
+        val dataHeaderBytes = baseHeaderBytes + ScreencastProtocol.FRAME_HEADER_BYTES + roiHeaderBytes
+        val dataBuffer = ByteArray(dataHeaderBytes + chunkSize)
+        val dataPacket = DatagramPacket(dataBuffer, dataBuffer.size, addr, port)
         val parityBuffer = if (fecEnabled) ByteArray(chunkSize) else null
         val parityPacketBuffer = if (fecEnabled) ByteArray(baseHeaderBytes + chunkSize) else null
         val parityPacket =
@@ -525,9 +663,18 @@ private class UdpSender {
         val groupCount = if (fecEnabled) (chunkCount + fecGroupSize - 1) / fecGroupSize else 0
 
         var packetCounter = 0
+        fun paceUdpBurst() {
+            val delayMs = ScreencastProtocol.UDP_PACE_DELAY_MS
+            if (delayMs > 0) {
+                SystemClock.sleep(delayMs)
+            } else {
+                Thread.yield()
+            }
+        }
+
         for (groupIndex in 0 until (if (fecEnabled) groupCount else 1)) {
             if (fecEnabled) {
-                java.util.Arrays.fill(parityBuffer, 0.toByte())
+                java.util.Arrays.fill(parityBuffer!!, 0.toByte())
             }
             val groupStart = if (fecEnabled) groupIndex * fecGroupSize else 0
             val groupEnd = if (fecEnabled) min(groupStart + fecGroupSize, chunkCount) else chunkCount
@@ -537,9 +684,9 @@ private class UdpSender {
                 val offset = chunkIndex * chunkSize
                 val remaining = frameSize - offset
                 val payloadLen = min(remaining, chunkSize)
-                val headerBytes = if (isFirst) firstHeaderBytes else baseHeaderBytes
-                val buffer = if (isFirst) firstBuffer else otherBuffer
-                val packet = if (isFirst) firstPacket else otherPacket
+                val headerBytes = dataHeaderBytes
+                val buffer = dataBuffer
+                val packet = dataPacket
 
                 writePacketHeader(
                     buffer = buffer,
@@ -559,29 +706,28 @@ private class UdpSender {
                         shardIndex = (chunkIndex - groupStart)
                     )
                 }
-                if (isFirst) {
-                    writeFrameHeader(
+                // UDP重组自救：每个数据分片都带帧元数据，避免第0包丢失时整帧无法建档。
+                writeFrameHeader(
+                    buffer = buffer,
+                    offset = ScreencastProtocol.PACKET_HEADER_BYTES + fecHeaderBytes,
+                    width = frameWidth,
+                    height = frameHeight,
+                    jpegBytes = frameSize,
+                    chunkSize = chunkSize,
+                    quality = quality,
+                    grayscaleMode = grayscaleMode,
+                    roiEnabled = roiEnabled
+                )
+                if (roiEnabled) {
+                    writeRoiHeader(
                         buffer = buffer,
-                        offset = ScreencastProtocol.PACKET_HEADER_BYTES + fecHeaderBytes,
-                        width = frameWidth,
-                        height = frameHeight,
-                        jpegBytes = frameSize,
-                        chunkSize = chunkSize,
-                        quality = quality,
-                        grayscaleMode = grayscaleMode,
-                        roiEnabled = roiEnabled
+                        offset = ScreencastProtocol.PACKET_HEADER_BYTES + fecHeaderBytes +
+                            ScreencastProtocol.FRAME_HEADER_BYTES,
+                        x = frame.roiX,
+                        y = frame.roiY,
+                        w = frame.roiW,
+                        h = frame.roiH
                     )
-                    if (roiEnabled) {
-                        writeRoiHeader(
-                            buffer = buffer,
-                            offset = ScreencastProtocol.PACKET_HEADER_BYTES + fecHeaderBytes +
-                                ScreencastProtocol.FRAME_HEADER_BYTES,
-                            x = frame.roiX,
-                            y = frame.roiY,
-                            w = frame.roiW,
-                            h = frame.roiH
-                        )
-                    }
                 }
                 System.arraycopy(frame.jpegBytes, offset, buffer, headerBytes, payloadLen)
                 if (fecEnabled && parityBuffer != null) {
@@ -598,12 +744,7 @@ private class UdpSender {
                 packetCounter++
                 if (ScreencastProtocol.UDP_PACE_EVERY_PACKETS > 0 &&
                     packetCounter % ScreencastProtocol.UDP_PACE_EVERY_PACKETS == 0) {
-                    val delayMs = ScreencastProtocol.UDP_PACE_DELAY_MS
-                    if (delayMs > 0) {
-                        SystemClock.sleep(delayMs)
-                    } else {
-                        Thread.yield()
-                    }
+                    paceUdpBurst()
                 }
             }
             if (fecEnabled && parityBuffer != null && parityPacketBuffer != null && parityPacket != null) {
@@ -634,13 +775,12 @@ private class UdpSender {
                 packetCounter++
                 if (ScreencastProtocol.UDP_PACE_EVERY_PACKETS > 0 &&
                     packetCounter % ScreencastProtocol.UDP_PACE_EVERY_PACKETS == 0) {
-                    val delayMs = ScreencastProtocol.UDP_PACE_DELAY_MS
-                    if (delayMs > 0) {
-                        SystemClock.sleep(delayMs)
-                    } else {
-                        Thread.yield()
-                    }
+                    paceUdpBurst()
                 }
+            }
+            if (fecEnabled && ScreencastProtocol.UDP_PACE_EVERY_FEC_GROUP && groupIndex < groupCount - 1) {
+                // UDP帧内节流点：一个FEC组(4个数据分片+1个校验分片)发完再让出1ms，降低协议栈突发压力。
+                paceUdpBurst()
             }
             if (!fecEnabled) {
                 break

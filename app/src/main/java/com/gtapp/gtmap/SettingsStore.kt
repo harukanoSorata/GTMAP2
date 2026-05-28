@@ -8,13 +8,19 @@ import org.json.JSONObject
 
 object SettingsStore {
     private const val PREFS_NAME = "gtmap_settings"
+    private val DEFAULT_CAST_TRANSPORT = TransportMode.UDP
+    // 低分辨率投屏是本轮性能验证留下的实验项：ESP32S3 端会把小 JPEG 拉伸回 800x480。
+    // 实测画面明显发糊，所以当前默认保持 100%，只保留开关/数值以便后续重新评估。
+    private const val DEFAULT_CAST_RESOLUTION_PERCENT = 100
+    private const val LOW_RES_CAST_EXPERIMENT_ENABLED = false
     private const val KEY_SHOW_GPS_INFO = "show_gps_info"
     private const val KEY_CAST_ENABLED = "cast_enabled"
     private const val KEY_STREAM_MODE_SELECTED = "stream_mode_selected"
     private const val KEY_CAST_TARGET_IP = "cast_target_ip"
     private const val KEY_CAST_TARGET_PORT = "cast_target_port"
     private const val KEY_CAST_JPEG_QUALITY = "cast_jpeg_quality"
-    private const val KEY_CAST_TRANSPORT = "cast_transport"
+    private const val KEY_CAST_RESOLUTION_PERCENT = "cast_resolution_percent"
+    private const val KEY_CAST_TRANSPORT = "cast_transport_v2"
     private const val KEY_CAST_GRAYSCALE = "cast_grayscale"
     private const val KEY_CAST_ROI_ENABLED = "cast_roi_enabled"
     private const val KEY_CAST_ROI_BLOCK_W = "cast_roi_block_w"
@@ -84,13 +90,10 @@ object SettingsStore {
     fun getCastTargetPort(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_CAST_TARGET_PORT)) {
-            return ScreencastProtocol.KCP_DATA_PORT
+            return defaultPortForTransport(getCastTransport(context))
         }
-        return when (val stored = prefs.getInt(KEY_CAST_TARGET_PORT, ScreencastProtocol.KCP_DATA_PORT)) {
-            ScreencastProtocol.TCP_PORT,
-            ScreencastProtocol.UDP_DATA_PORT -> ScreencastProtocol.KCP_DATA_PORT
-            else -> stored
-        }
+        val stored = prefs.getInt(KEY_CAST_TARGET_PORT, defaultPortForTransport(getCastTransport(context)))
+        return normalizeCastTargetPort(stored, getCastTransport(context))
     }
 
     fun setCastTargetPort(context: Context, port: Int) {
@@ -111,6 +114,36 @@ object SettingsStore {
             .edit()
             .putInt(KEY_CAST_JPEG_QUALITY, quality.coerceIn(0, 100))
             .apply()
+    }
+
+    fun getCastResolutionPercent(context: Context): Int {
+        if (!LOW_RES_CAST_EXPERIMENT_ENABLED) {
+            return DEFAULT_CAST_RESOLUTION_PERCENT
+        }
+        return normalizeCastResolutionPercent(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_CAST_RESOLUTION_PERCENT, DEFAULT_CAST_RESOLUTION_PERCENT)
+        )
+    }
+
+    fun setCastResolutionPercent(context: Context, percent: Int) {
+        val storedPercent = if (LOW_RES_CAST_EXPERIMENT_ENABLED) {
+            normalizeCastResolutionPercent(percent)
+        } else {
+            DEFAULT_CAST_RESOLUTION_PERCENT
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_CAST_RESOLUTION_PERCENT, storedPercent)
+            .apply()
+    }
+
+    fun normalizeCastResolutionPercent(percent: Int): Int {
+        if (!LOW_RES_CAST_EXPERIMENT_ENABLED) {
+            return DEFAULT_CAST_RESOLUTION_PERCENT
+        }
+        // 低分辨率实验档位只允许 50%~100% 的 10% 步进；默认入口仍是 100%。
+        return ((percent.coerceIn(50, 100) + 5) / 10) * 10
     }
 
     fun isCastGrayscale(context: Context): Boolean {
@@ -214,14 +247,49 @@ object SettingsStore {
     }
 
     fun getCastTransport(context: Context): TransportMode {
-        return TransportMode.KCP
+        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_CAST_TRANSPORT, DEFAULT_CAST_TRANSPORT.name)
+        return runCatching { TransportMode.valueOf(stored ?: DEFAULT_CAST_TRANSPORT.name) }
+            .getOrDefault(DEFAULT_CAST_TRANSPORT)
     }
 
     fun setCastTransport(context: Context, mode: TransportMode) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(KEY_CAST_TRANSPORT, TransportMode.KCP.name)
+            .putString(KEY_CAST_TRANSPORT, mode.name)
+            .putInt(KEY_CAST_TARGET_PORT, defaultPortForTransport(mode))
             .apply()
+    }
+
+    fun defaultPortForTransport(mode: TransportMode): Int {
+        return when (mode) {
+            TransportMode.UDP -> ScreencastProtocol.UDP_DATA_PORT
+            TransportMode.KCP -> ScreencastProtocol.KCP_DATA_PORT
+            TransportMode.TCP -> ScreencastProtocol.TCP_PORT
+        }
+    }
+
+    fun normalizeCastTargetPort(port: Int, mode: TransportMode): Int {
+        if (port !in 1..65535) {
+            return defaultPortForTransport(mode)
+        }
+        return when (mode) {
+            TransportMode.UDP -> {
+                if (port == ScreencastProtocol.KCP_DATA_PORT || port == ScreencastProtocol.TCP_PORT) {
+                    ScreencastProtocol.UDP_DATA_PORT
+                } else {
+                    port
+                }
+            }
+            TransportMode.KCP -> {
+                if (port == ScreencastProtocol.UDP_DATA_PORT || port == ScreencastProtocol.TCP_PORT) {
+                    ScreencastProtocol.KCP_DATA_PORT
+                } else {
+                    port
+                }
+            }
+            TransportMode.TCP -> port
+        }
     }
 
     fun hasRequestedPermission(context: Context, permission: String): Boolean {

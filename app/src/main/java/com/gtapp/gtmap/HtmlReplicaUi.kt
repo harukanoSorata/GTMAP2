@@ -130,6 +130,8 @@ import com.gtapp.gtmap.ota.OtaUpdateUiState
 import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
 import com.gtapp.gtmap.screencast.ScreencastStats
+import com.gtapp.gtmap.screencast.ScreencastProtocol
+import com.gtapp.gtmap.screencast.TransportMode
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
@@ -238,8 +240,12 @@ fun GtHtmlReplicaApp(
     sessionStats: ScreencastStats,
     castJpegQuality: Int,
     onCastJpegQualityChange: (Int) -> Unit,
+    castResolutionPercent: Int,
+    onCastResolutionPercentChange: (Int) -> Unit,
     castGrayscale: Boolean,
     onCastGrayscaleChange: (Boolean) -> Unit,
+    castTransport: TransportMode,
+    onCastTransportChange: (TransportMode) -> Unit,
     castRoiEnabled: Boolean,
     onCastRoiEnabledChange: (Boolean) -> Unit,
     castRoiBlockW: Int,
@@ -575,8 +581,12 @@ fun GtHtmlReplicaApp(
                 onShowGpsInfoChange = onShowGpsInfoChange,
                 castJpegQuality = castJpegQuality,
                 onCastJpegQualityChange = onCastJpegQualityChange,
+                castResolutionPercent = castResolutionPercent,
+                onCastResolutionPercentChange = onCastResolutionPercentChange,
                 castGrayscale = castGrayscale,
                 onCastGrayscaleChange = onCastGrayscaleChange,
+                castTransport = castTransport,
+                onCastTransportChange = onCastTransportChange,
                 castRoiEnabled = castRoiEnabled,
                 onCastRoiEnabledChange = onCastRoiEnabledChange,
                 castRoiBlockW = castRoiBlockW,
@@ -2268,8 +2278,12 @@ private fun AdvancedOptionsScreenReplica(
     onShowGpsInfoChange: (Boolean) -> Unit,
     castJpegQuality: Int,
     onCastJpegQualityChange: (Int) -> Unit,
+    castResolutionPercent: Int,
+    onCastResolutionPercentChange: (Int) -> Unit,
     castGrayscale: Boolean,
     onCastGrayscaleChange: (Boolean) -> Unit,
+    castTransport: TransportMode,
+    onCastTransportChange: (TransportMode) -> Unit,
     castRoiEnabled: Boolean,
     onCastRoiEnabledChange: (Boolean) -> Unit,
     castRoiBlockW: Int,
@@ -2398,6 +2412,35 @@ private fun AdvancedOptionsScreenReplica(
 
             HtmlCard(darkMode = darkMode) {
                 SectionTitle(text = "投屏与差分控制")
+                Text(
+                    text = "传输协议",
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = if (castTransport == TransportMode.UDP) {
+                        "UDP 37020，实时优先，默认链路"
+                    } else {
+                        "KCP 37021，可靠有序，可能补旧帧"
+                    },
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                ModeSegmentReplica(
+                    darkMode = darkMode,
+                    leftLabel = "UDP",
+                    rightLabel = "KCP",
+                    leftSelected = castTransport == TransportMode.UDP,
+                    onLeftClick = { onCastTransportChange(TransportMode.UDP) },
+                    onRightClick = { onCastTransportChange(TransportMode.KCP) },
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
                 SwitchRowReplica(
                     darkMode = darkMode,
                     icon = Icons.Default.Image,
@@ -2426,12 +2469,36 @@ private fun AdvancedOptionsScreenReplica(
                     modifier = Modifier.padding(vertical = 14.dp),
                     color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
                 )
+                val encodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, castResolutionPercent)
+                val encodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, castResolutionPercent)
+                // 低分辨率投屏目前作为实验项保留，默认仍为 100%；实测低档位会明显变糊。
+                SliderSettingReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Image,
+                    iconTint = Color(0xFF0EA5E9),
+                    title = "编码分辨率",
+                    subtitle = "ESP32S3会拉伸到800x480，低档位更偏帧率",
+                    valueLabel = "$castResolutionPercent% · ${encodeWidth}x${encodeHeight}",
+                    value = castResolutionPercent.toFloat(),
+                    valueRange = 50f..100f,
+                    onValueChange = {
+                        onCastResolutionPercentChange(normalizeCastResolutionPercent(it.roundToInt()))
+                    }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
                 SwitchRowReplica(
                     darkMode = darkMode,
                     icon = Icons.Default.GridView,
                     iconTint = Color(0xFF6366F1),
                     title = "差分模式 (ROI)",
-                    subtitle = "改变局部刷新颗粒度，越细致占用带宽越高",
+                    subtitle = if (castTransport == TransportMode.KCP) {
+                        "改变局部刷新颗粒度，越细致占用带宽越高"
+                    } else {
+                        "UDP 实时链路下发送局部变化块"
+                    },
                     checked = castRoiEnabled,
                     onCheckedChange = onCastRoiEnabledChange
                 )
@@ -2666,6 +2733,17 @@ private fun formatOtaBytes(bytes: Long): String {
     }
     val mb = kb / 1024.0
     return "${(mb * 10).roundToInt() / 10.0} MB"
+}
+
+private fun normalizeCastResolutionPercent(percent: Int): Int {
+    // 只保留 50%~100% 的 10% 步进，避免任意尺寸带来 JPEG/ROI 边界问题。
+    return ((percent.coerceIn(50, 100) + 5) / 10) * 10
+}
+
+private fun scaledCastDimension(base: Int, percent: Int): Int {
+    // ESP32S3 面板固定 800x480；低分辨率只改变 APP 侧 JPEG 编码尺寸。
+    val raw = (base * normalizeCastResolutionPercent(percent)) / 100
+    return ((raw + 7) / 8) * 8
 }
 
 @Composable

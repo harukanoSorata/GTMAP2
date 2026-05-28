@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -20,7 +21,8 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
-import androidx.core.content.PermissionChecker
+import android.util.Log
+import android.view.Display
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.gtapp.gtmap.RideNaviPresentation
@@ -33,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.nio.ByteBuffer
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -68,7 +71,19 @@ class ScreenCaptureService : Service() {
     private var statsWindowEncodeMs: Long = 0L
     private var statsWindowSendMs: Long = 0L
     private var statsWindowTotalMs: Long = 0L
+    private var statsWindowScaleMs: Long = 0L
+    private var statsWindowPreviewMs: Long = 0L
+    private var statsWindowPreprocessMs: Long = 0L
+    private var statsWindowRoiDiffMs: Long = 0L
+    private var statsWindowRoiCropMs: Long = 0L
     private var statsWindowSamples: Long = 0L
+    private var statsWindowRoiAllowedSamples: Long = 0L
+    private var statsWindowRoiSourceFrames: Long = 0L
+    private var statsWindowFullSourceFrames: Long = 0L
+    private var statsWindowRoiTiles: Long = 0L
+    private var statsWindowRoiAreaPixels: Long = 0L
+    private var statsWindowNoChangeSkips: Long = 0L
+    private var statsWindowNoImageLoops: Long = 0L
     private var statsSendFails: Long = 0L
     private var adaptiveQuality: Int = 30
     private var budgetWarmupStartMs: Long = 0L
@@ -80,6 +95,11 @@ class ScreenCaptureService : Service() {
     private var budgetEstimatedFrameBytes: Double = 48_000.0
     private var qualityTuneCounter: Int = 0
     private var previewLastPublishMs: Long = 0L
+    private var streamStartedMs: Long = 0L
+    private var firstFrameWatchdogJob: Job? = null
+    private var secondaryRetryUsed: Boolean = false
+    @Volatile
+    private var firstFrameSeen: Boolean = false
     @Volatile
     private var lastError: String? = null
 
@@ -87,24 +107,10 @@ class ScreenCaptureService : Service() {
         try {
             when (intent?.action) {
                 ACTION_START -> {
-                    // Android 13+ throws SecurityException if we post notifications without permission.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val granted = PermissionChecker.checkSelfPermission(
-                            this,
-                            android.Manifest.permission.POST_NOTIFICATIONS
-                        ) == PermissionChecker.PERMISSION_GRANTED
-                        if (!granted) {
-                            lastError = "post_notifications_denied"
-                            ScreencastSession.setRunning(false)
-                            ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
-                            stopSelfSafely()
-                            return START_NOT_STICKY
-                        }
-                    }
-
+                    val cfg = readConfig(intent) ?: return START_NOT_STICKY
                     ensureChannel()
                     try {
-                        startForeground(NOTIFICATION_ID, buildNotification())
+                        enterForeground(cfg)
                     } catch (t: Throwable) {
                         lastError = "start_foreground_failed:${t.javaClass.simpleName}"
                         ScreencastSession.setRunning(false)
@@ -113,7 +119,6 @@ class ScreenCaptureService : Service() {
                         return START_NOT_STICKY
                     }
 
-                    val cfg = readConfig(intent) ?: return START_NOT_STICKY
                     if (cfg.captureMode == CaptureMode.MEDIA_PROJECTION) {
                         val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                         val data = getParcelableIntentExtra(intent, EXTRA_RESULT_DATA)
@@ -161,6 +166,7 @@ class ScreenCaptureService : Service() {
             updateConfig(cfg)
             return
         }
+        secondaryRetryUsed = false
         config = cfg
         resetAdaptiveBudget(cfg)
         acquireWakeLock()
@@ -194,6 +200,7 @@ class ScreenCaptureService : Service() {
             updateConfig(cfg)
             return
         }
+        secondaryRetryUsed = false
         config = cfg
         resetAdaptiveBudget(cfg)
         acquireWakeLock()
@@ -214,8 +221,8 @@ class ScreenCaptureService : Service() {
         sender.updateConfig(cfg)
         val needsPipelineRestart = previous?.let {
             it.captureMode != cfg.captureMode ||
-                it.width != cfg.width ||
-                it.height != cfg.height ||
+                it.displayWidth != cfg.displayWidth ||
+                it.displayHeight != cfg.displayHeight ||
                 it.renderWidth != cfg.renderWidth ||
                 it.renderHeight != cfg.renderHeight
         } == true
@@ -262,6 +269,8 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopActivePipeline() {
+        firstFrameWatchdogJob?.cancel()
+        firstFrameWatchdogJob = null
         captureJob?.cancel()
         captureJob = null
         secondaryPresentation?.dismiss()
@@ -339,15 +348,49 @@ class ScreenCaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         )
         val display = virtualDisplay?.display ?: error("secondary_display_missing")
-        secondaryPresentation = RideNaviPresentation(this, display).also { presentation ->
-            presentation.show()
-        }
+        showSecondaryPresentation(display)
         startFrameLoop(cfg)
+        startFirstFrameWatchdog(cfg)
+    }
+
+    private fun showSecondaryPresentation(display: Display) {
+        var lastFailure: Throwable? = null
+        val mainHandler = Handler(mainLooper)
+        fun attemptShow(attempt: Int) {
+            if (virtualDisplay?.display != display || secondaryPresentation != null) {
+                return
+            }
+            val presentation = RideNaviPresentation(this, display)
+            val shown = runCatching {
+                presentation.show()
+                true
+            }.onFailure { failure ->
+                lastFailure = failure
+                runCatching { presentation.dismiss() }
+                Log.w(TAG, "secondary presentation show failed attempt=${attempt + 1}", failure)
+            }.getOrDefault(false)
+            if (shown) {
+                secondaryPresentation = presentation
+                return
+            }
+            if (attempt < SECONDARY_PRESENTATION_SHOW_ATTEMPTS - 1) {
+                mainHandler.postDelayed(
+                    { attemptShow(attempt + 1) },
+                    SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS
+                )
+            } else {
+                lastError = "secondary_presentation_attach_failed:${lastFailure?.javaClass?.simpleName ?: "unknown"}"
+                ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
+                stopSelfSafely()
+            }
+        }
+        mainHandler.post { attemptShow(0) }
     }
 
     private fun startFrameLoop(cfg: ScreencastConfig) {
         captureJob = serviceScope.launch {
-            val fpsLimit = cfg.fps
+            // 投屏发送只在外层做一次帧率限制；内层再次限速会把16fps错拍成约10fps。
+            val fpsLimit = cfg.fps.coerceAtMost(CAST_MAX_SEND_FPS)
             val frameIntervalMs = if (fpsLimit <= 0) 0L else (1000 / max(1, fpsLimit)).toLong()
             while (isActive) {
                 val start = SystemClock.elapsedRealtime()
@@ -366,6 +409,8 @@ class ScreenCaptureService : Service() {
                     } finally {
                         image.close()
                     }
+                } else {
+                    statsWindowNoImageLoops++
                 }
                 val end = SystemClock.elapsedRealtime()
                 maybePublishStats(end)
@@ -378,17 +423,61 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    private fun startFirstFrameWatchdog(cfg: ScreencastConfig) {
+        if (cfg.captureMode != CaptureMode.SECONDARY_NAV_DISPLAY) return
+        firstFrameWatchdogJob?.cancel()
+        firstFrameWatchdogJob = serviceScope.launch {
+            delay(FIRST_FRAME_TIMEOUT_MS)
+            if (firstFrameSeen || statsTotalFrames > 0L) return@launch
+            if (!secondaryRetryUsed) {
+                secondaryRetryUsed = true
+                lastError = "first_frame_timeout_retry"
+                ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
+                runCatching { startSecondaryCapturePipeline(cfg) }
+                    .onFailure {
+                        lastError = "secondary_retry_failed:${it.javaClass.simpleName}"
+                        ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
+                        stopSelfSafely()
+                    }
+                return@launch
+            }
+            lastError = "first_frame_timeout:secondary_nav_display"
+            ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
+            stopSelfSafely()
+        }
+    }
+
     private fun resetCaptureStats(cfg: ScreencastConfig) {
         captureJob?.cancel()
         captureJob = null
         statsWindowStartMs = 0L
         statsWindowFrames = 0L
         statsWindowBytes = 0L
+        statsWindowSamples = 0L
+        statsWindowCopyMs = 0L
+        statsWindowEncodeMs = 0L
+        statsWindowSendMs = 0L
+        statsWindowTotalMs = 0L
+        statsWindowScaleMs = 0L
+        statsWindowPreviewMs = 0L
+        statsWindowPreprocessMs = 0L
+        statsWindowRoiDiffMs = 0L
+        statsWindowRoiCropMs = 0L
+        statsWindowRoiAllowedSamples = 0L
+        statsWindowRoiSourceFrames = 0L
+        statsWindowFullSourceFrames = 0L
+        statsWindowRoiTiles = 0L
+        statsWindowRoiAreaPixels = 0L
+        statsWindowNoChangeSkips = 0L
+        statsWindowNoImageLoops = 0L
+        statsSendFails = 0L
         statsTotalFrames = 0L
         statsTotalBytes = 0L
         statsLastFrameBytes = 0
         lastError = null
         previewLastPublishMs = 0L
+        streamStartedMs = SystemClock.elapsedRealtime()
+        firstFrameSeen = false
         resetAdaptiveBudget(cfg)
         ScreencastSession.updateStats(ScreencastStats())
         ScreencastSession.updatePreview(null)
@@ -431,22 +520,40 @@ class ScreenCaptureService : Service() {
         val t0 = SystemClock.elapsedRealtime()
         val bitmap = imageToBitmap(image, cfg.renderWidth, cfg.renderHeight) ?: return
         val t1 = SystemClock.elapsedRealtime()
+        // 低分辨率实验链路：这里可能把异显画面压到小于 800x480 再编码。
+        // 当前默认仍是 800x480；低档位因 ESP 端拉伸会发糊，暂时不作为主路径使用。
         val processed = scaleStretch(bitmap, cfg.width, cfg.height)
-        maybePublishPreview(processed, t1)
-        val processedRgbaBytes = preprocessFrame(processed, cfg, cfg.roiEnabled)
+        val tScale = SystemClock.elapsedRealtime()
+        maybePublishPreview(processed, tScale)
+        val tPreview = SystemClock.elapsedRealtime()
+        val roiAllowed = isRoiAllowedForFrame(cfg, nowMs)
+        // Full-frame 24fps path: preprocessing is a visual/ROI helper, not required for
+        // JPEG transport. Skip it until ROI is actually active to keep the phone pipeline under 41ms.
+        val processedRgbaBytes = if (roiAllowed) {
+            preprocessFrame(processed, cfg, needRgba = true)
+        } else {
+            null
+        }
         val t2 = SystemClock.elapsedRealtime()
         val qualityNow = cfg.jpegQuality.coerceIn(0, 100)
         var encodeMsAcc = 0L
         var sendMsAcc = 0L
+        var roiDiffMsAcc = 0L
+        var roiCropMsAcc = 0L
+        var roiTilesSent = 0
+        var roiAreaPixelsSent = 0L
+        var roiSourceFrameSent = false
+        var fullSourceFrameSent = false
         var encodedAny = false
         var sentAny = false
         var sentBytesTotal = 0
 
-        if (cfg.roiEnabled) {
+        if (roiAllowed) {
             val roiBlockW = normalizeRoiBlock(cfg.roiBlockWidth, cfg.width)
             val roiBlockH = normalizeRoiBlock(cfg.roiBlockHeight, cfg.height)
             val currentRgba = processedRgbaBytes ?: captureRgbaBytes(cfg.width, cfg.height)
             val prev = prevRgba
+            val roiDiffStart = SystemClock.elapsedRealtime()
             val roiPlan = if (currentRgba != null && prev != null) {
                 computeRoiPlan(
                     current = currentRgba,
@@ -463,6 +570,7 @@ class ScreenCaptureService : Service() {
                     tiles = listOf(RoiTile(0, 0, cfg.width, cfg.height, false))
                 )
             }
+            roiDiffMsAcc += (SystemClock.elapsedRealtime() - roiDiffStart)
             if (!roiPlan.hasChange) {
                 if (currentRgba != null) {
                     rgbaScratch = prev
@@ -474,6 +582,23 @@ class ScreenCaptureService : Service() {
                 if (processed !== bitmap) {
                     processed.recycle()
                 }
+                recordPerfSample(
+                    copyMs = t1 - t0,
+                    scaleMs = tScale - t1,
+                    previewMs = tPreview - tScale,
+                    preprocessMs = t2 - tPreview,
+                    roiDiffMs = roiDiffMsAcc,
+                    roiCropMs = 0L,
+                    encodeMs = 0L,
+                    sendMs = 0L,
+                    totalMs = SystemClock.elapsedRealtime() - t0,
+                    roiAllowed = true,
+                    roiSourceFrame = false,
+                    fullSourceFrame = false,
+                    roiTiles = 0,
+                    roiAreaPixels = 0L,
+                    noChangeSkip = true
+                )
                 return
             }
 
@@ -494,11 +619,17 @@ class ScreenCaptureService : Service() {
 
                 val encStart = SystemClock.elapsedRealtime()
                 val outFrame = if (!tile.roiEnabled) {
+                    fullSourceFrameSent = true
                     ScreencastFrame(encodeJpeg(processed, qualityNow))
                 } else {
+                    val cropStart = SystemClock.elapsedRealtime()
                     val roiBitmap = Bitmap.createBitmap(processed, tile.x, tile.y, tile.w, tile.h)
+                    roiCropMsAcc += (SystemClock.elapsedRealtime() - cropStart)
                     val jpegBytes = encodeJpeg(roiBitmap, qualityNow)
                     roiBitmap.recycle()
+                    roiSourceFrameSent = true
+                    roiTilesSent++
+                    roiAreaPixelsSent += tile.w.toLong() * tile.h.toLong()
                     ScreencastFrame(
                         jpegBytes = jpegBytes,
                         roiX = tile.x,
@@ -547,6 +678,7 @@ class ScreenCaptureService : Service() {
             val encEnd = SystemClock.elapsedRealtime()
             encodedAny = true
             encodeMsAcc += (encEnd - encStart)
+            fullSourceFrameSent = true
 
             val sendStart = SystemClock.elapsedRealtime()
             val ok = sender.sendFrame(outFrame)
@@ -571,20 +703,68 @@ class ScreenCaptureService : Service() {
         }
 
         if (sentAny) {
+            firstFrameSeen = true
             statsLastFrameBytes = sentBytesTotal
             statsTotalFrames++
             statsTotalBytes += sentBytesTotal.toLong()
             statsWindowFrames++
             statsWindowBytes += sentBytesTotal.toLong()
         }
-        statsWindowSamples++
-        statsWindowCopyMs += (t1 - t0)
-        statsWindowEncodeMs += encodeMsAcc
-        statsWindowSendMs += sendMsAcc
-        statsWindowTotalMs += (t4 - t0)
+        recordPerfSample(
+            copyMs = t1 - t0,
+            scaleMs = tScale - t1,
+            previewMs = tPreview - tScale,
+            preprocessMs = t2 - tPreview,
+            roiDiffMs = roiDiffMsAcc,
+            roiCropMs = roiCropMsAcc,
+            encodeMs = encodeMsAcc,
+            sendMs = sendMsAcc,
+            totalMs = t4 - t0,
+            roiAllowed = roiAllowed,
+            roiSourceFrame = roiSourceFrameSent,
+            fullSourceFrame = fullSourceFrameSent,
+            roiTiles = roiTilesSent,
+            roiAreaPixels = roiAreaPixelsSent,
+            noChangeSkip = false
+        )
         if (processed !== bitmap) {
             processed.recycle()
         }
+    }
+
+    private fun recordPerfSample(
+        copyMs: Long,
+        scaleMs: Long,
+        previewMs: Long,
+        preprocessMs: Long,
+        roiDiffMs: Long,
+        roiCropMs: Long,
+        encodeMs: Long,
+        sendMs: Long,
+        totalMs: Long,
+        roiAllowed: Boolean,
+        roiSourceFrame: Boolean,
+        fullSourceFrame: Boolean,
+        roiTiles: Int,
+        roiAreaPixels: Long,
+        noChangeSkip: Boolean
+    ) {
+        statsWindowSamples++
+        statsWindowCopyMs += copyMs
+        statsWindowScaleMs += scaleMs
+        statsWindowPreviewMs += previewMs
+        statsWindowPreprocessMs += preprocessMs
+        statsWindowRoiDiffMs += roiDiffMs
+        statsWindowRoiCropMs += roiCropMs
+        statsWindowEncodeMs += encodeMs
+        statsWindowSendMs += sendMs
+        statsWindowTotalMs += totalMs
+        if (roiAllowed) statsWindowRoiAllowedSamples++
+        if (roiSourceFrame) statsWindowRoiSourceFrames++
+        if (fullSourceFrame) statsWindowFullSourceFrames++
+        statsWindowRoiTiles += roiTiles.toLong()
+        statsWindowRoiAreaPixels += roiAreaPixels
+        if (noChangeSkip) statsWindowNoChangeSkips++
     }
 
     private fun maybePublishStats(nowMs: Long) {
@@ -604,6 +784,19 @@ class ScreenCaptureService : Service() {
         val avgEncodeMs = statsWindowEncodeMs.toFloat() / samples.toFloat()
         val avgSendMs = statsWindowSendMs.toFloat() / samples.toFloat()
         val avgTotalMs = statsWindowTotalMs.toFloat() / samples.toFloat()
+        val avgScaleMs = statsWindowScaleMs.toFloat() / samples.toFloat()
+        val avgPreviewMs = statsWindowPreviewMs.toFloat() / samples.toFloat()
+        val avgPreprocessMs = statsWindowPreprocessMs.toFloat() / samples.toFloat()
+        val avgRoiDiffMs = statsWindowRoiDiffMs.toFloat() / samples.toFloat()
+        val avgRoiCropMs = statsWindowRoiCropMs.toFloat() / samples.toFloat()
+        val cfg = config
+        val fullPixels = cfg?.let { it.width.toLong() * it.height.toLong() } ?: 0L
+        val roiAreaPct = if (fullPixels > 0L && statsWindowRoiSourceFrames > 0L) {
+            (statsWindowRoiAreaPixels.toDouble() * 100.0) /
+                (fullPixels.toDouble() * statsWindowRoiSourceFrames.toDouble())
+        } else {
+            0.0
+        }
         ScreencastSession.updateStats(
             ScreencastStats(
                 fps = fps,
@@ -619,6 +812,33 @@ class ScreenCaptureService : Service() {
                 lastError = lastError
             )
         )
+        Log.i(
+            TAG,
+            String.format(
+                Locale.US,
+                "CAST perf fps=%.1f kbps=%.0f copy=%.1f scale=%.1f preview=%.1f prep=%.1f roiDiff=%.1f crop=%.1f enc=%.1f send=%.1f total=%.1f roiAllowed=%d roiFrames=%d full=%d tiles=%d area=%.1f%% bytes=%d skip=%d noImage=%d fails=%d",
+                fps,
+                kbps,
+                avgCopyMs,
+                avgScaleMs,
+                avgPreviewMs,
+                avgPreprocessMs,
+                avgRoiDiffMs,
+                avgRoiCropMs,
+                avgEncodeMs,
+                avgSendMs,
+                avgTotalMs,
+                statsWindowRoiAllowedSamples,
+                statsWindowRoiSourceFrames,
+                statsWindowFullSourceFrames,
+                statsWindowRoiTiles,
+                roiAreaPct,
+                statsWindowBytes,
+                statsWindowNoChangeSkips,
+                statsWindowNoImageLoops,
+                statsSendFails
+            )
+        )
         statsWindowStartMs = nowMs
         statsWindowFrames = 0L
         statsWindowBytes = 0L
@@ -627,6 +847,18 @@ class ScreenCaptureService : Service() {
         statsWindowEncodeMs = 0L
         statsWindowSendMs = 0L
         statsWindowTotalMs = 0L
+        statsWindowScaleMs = 0L
+        statsWindowPreviewMs = 0L
+        statsWindowPreprocessMs = 0L
+        statsWindowRoiDiffMs = 0L
+        statsWindowRoiCropMs = 0L
+        statsWindowRoiAllowedSamples = 0L
+        statsWindowRoiSourceFrames = 0L
+        statsWindowFullSourceFrames = 0L
+        statsWindowRoiTiles = 0L
+        statsWindowRoiAreaPixels = 0L
+        statsWindowNoChangeSkips = 0L
+        statsWindowNoImageLoops = 0L
         statsSendFails = 0L
     }
 
@@ -1074,17 +1306,38 @@ class ScreenCaptureService : Service() {
         return RoiPlan(fullFrame = false, hasChange = true, tiles = tiles.take(MAX_ROI_TILES))
     }
 
+    private fun isRoiAllowedForFrame(cfg: ScreencastConfig, nowMs: Long): Boolean {
+        if (!cfg.roiEnabled) return false
+        val started = streamStartedMs
+        if (started == 0L || nowMs - started < ROI_STARTUP_FULL_FRAME_MS) return false
+        return nowMs - started >= ROI_LOCAL_FALLBACK_ENABLE_MS
+    }
+
     private fun readConfig(intent: Intent): ScreencastConfig? {
         val ip = intent.getStringExtra(EXTRA_TARGET_IP) ?: return null
-        val port = intent.getIntExtra(EXTRA_TARGET_PORT, ScreencastProtocol.KCP_DATA_PORT)
+        val transportName = intent.getStringExtra(EXTRA_TRANSPORT) ?: TransportMode.UDP.name
+        val transport = runCatching { TransportMode.valueOf(transportName) }
+            .getOrDefault(TransportMode.UDP)
+        val defaultPort = when (transport) {
+            TransportMode.TCP -> ScreencastProtocol.TCP_PORT
+            TransportMode.UDP -> ScreencastProtocol.UDP_DATA_PORT
+            TransportMode.KCP -> ScreencastProtocol.KCP_DATA_PORT
+        }
+        val port = intent.getIntExtra(EXTRA_TARGET_PORT, defaultPort)
         val fps = intent.getIntExtra(EXTRA_FPS, 30)
         val quality = intent.getIntExtra(EXTRA_QUALITY, 70)
         val captureModeName = intent.getStringExtra(EXTRA_CAPTURE_MODE)
             ?: CaptureMode.SECONDARY_NAV_DISPLAY.name
         val renderWidth = intent.getIntExtra(EXTRA_RENDER_WIDTH, ScreencastProtocol.TARGET_WIDTH)
         val renderHeight = intent.getIntExtra(EXTRA_RENDER_HEIGHT, ScreencastProtocol.TARGET_HEIGHT)
+        val encodeWidth = intent.getIntExtra(EXTRA_ENCODE_WIDTH, ScreencastProtocol.TARGET_WIDTH)
+        val encodeHeight = intent.getIntExtra(EXTRA_ENCODE_HEIGHT, ScreencastProtocol.TARGET_HEIGHT)
         val grayscale = intent.getBooleanExtra(EXTRA_GRAYSCALE, false)
-        val roiEnabled = intent.getBooleanExtra(EXTRA_ROI_ENABLED, false)
+        // ROI 的坐标体系固定在 800x480。降分辨率编码会由 ESP32S3 整帧拉伸，
+        // 所以这里强制关闭 ROI，避免差分块贴到错误位置。
+        val roiEnabled = intent.getBooleanExtra(EXTRA_ROI_ENABLED, false) &&
+            encodeWidth == ScreencastProtocol.TARGET_WIDTH &&
+            encodeHeight == ScreencastProtocol.TARGET_HEIGHT
         val roiBlockW = intent.getIntExtra(EXTRA_ROI_BLOCK_W, 16)
         val roiBlockH = intent.getIntExtra(EXTRA_ROI_BLOCK_H, 16)
         val posterizeStep = intent.getIntExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, 12)
@@ -1094,13 +1347,15 @@ class ScreenCaptureService : Service() {
         return ScreencastConfig(
             targetIp = ip,
             targetPort = port,
-            width = ScreencastProtocol.TARGET_WIDTH,
-            height = ScreencastProtocol.TARGET_HEIGHT,
+            width = encodeWidth.coerceIn(1, ScreencastProtocol.TARGET_WIDTH),
+            height = encodeHeight.coerceIn(1, ScreencastProtocol.TARGET_HEIGHT),
+            displayWidth = ScreencastProtocol.TARGET_WIDTH,
+            displayHeight = ScreencastProtocol.TARGET_HEIGHT,
             renderWidth = renderWidth.coerceAtLeast(ScreencastProtocol.TARGET_WIDTH),
             renderHeight = renderHeight.coerceAtLeast(ScreencastProtocol.TARGET_HEIGHT),
             fps = fps,
             jpegQuality = quality,
-            transport = TransportMode.KCP,
+            transport = transport,
             captureMode = runCatching { CaptureMode.valueOf(captureModeName) }
                 .getOrDefault(CaptureMode.SECONDARY_NAV_DISPLAY),
             grayscaleMode = grayscale,
@@ -1138,7 +1393,41 @@ class ScreenCaptureService : Service() {
             .build()
     }
 
+    private fun enterForeground(cfg: ScreencastConfig) {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            when (cfg.captureMode) {
+                CaptureMode.MEDIA_PROJECTION -> {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                }
+                CaptureMode.SECONDARY_NAV_DISPLAY -> {
+                    try {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                        )
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "secondary location foreground type failed; using dataSync", t)
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                        )
+                    }
+                }
+            }
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
     companion object {
+        private const val TAG = "GTScreenCapture"
         private const val ADAPTIVE_QUALITY_MIN = 0
         private const val ADAPTIVE_QUALITY_MAX = 100
         private const val BUDGET_WARMUP_MS = 5_000L
@@ -1147,10 +1436,16 @@ class ScreenCaptureService : Service() {
         private const val QUALITY_TUNE_INTERVAL_FRAMES = 4
         private const val ROI_SECONDARY_TILE_BUDGET_FACTOR = 0.55
         private const val MAX_ROI_TILES = 4
-        private const val ROI_BLOCK_FULL_THRESHOLD_RATIO = 0.80f
-        private const val ROI_TILE_FULL_AREA_THRESHOLD_RATIO = 0.80
+        private const val CAST_MAX_SEND_FPS = 24
+        private const val ROI_STARTUP_FULL_FRAME_MS = 3_000L
+        private const val ROI_LOCAL_FALLBACK_ENABLE_MS = 3_500L
+        private const val ROI_BLOCK_FULL_THRESHOLD_RATIO = 0.95f
+        private const val ROI_TILE_FULL_AREA_THRESHOLD_RATIO = 0.95
         private const val PREPROCESS_SHARPEN_THRESHOLD = 6
         private const val PREVIEW_PUBLISH_INTERVAL_MS = 1000L
+        private const val FIRST_FRAME_TIMEOUT_MS = 4_000L
+        private const val SECONDARY_PRESENTATION_SHOW_ATTEMPTS = 5
+        private const val SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS = 180L
         private const val PREVIEW_WIDTH = 320
         private const val PREVIEW_HEIGHT = 192
         private const val PREVIEW_JPEG_QUALITY = 35
@@ -1168,6 +1463,8 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_CAPTURE_MODE = "extra_capture_mode"
         private const val EXTRA_RENDER_WIDTH = "extra_render_width"
         private const val EXTRA_RENDER_HEIGHT = "extra_render_height"
+        private const val EXTRA_ENCODE_WIDTH = "extra_encode_width"
+        private const val EXTRA_ENCODE_HEIGHT = "extra_encode_height"
         private const val EXTRA_GRAYSCALE = "extra_grayscale"
         private const val EXTRA_TRANSPORT = "extra_transport"
         private const val EXTRA_ROI_ENABLED = "extra_roi_enabled"
@@ -1191,6 +1488,8 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
                 putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
                 putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
+                putExtra(EXTRA_ENCODE_WIDTH, config.width)
+                putExtra(EXTRA_ENCODE_HEIGHT, config.height)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
                 putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
@@ -1222,6 +1521,8 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
                 putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
                 putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
+                putExtra(EXTRA_ENCODE_WIDTH, config.width)
+                putExtra(EXTRA_ENCODE_HEIGHT, config.height)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
                 putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
@@ -1252,6 +1553,8 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
                 putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
                 putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
+                putExtra(EXTRA_ENCODE_WIDTH, config.width)
+                putExtra(EXTRA_ENCODE_HEIGHT, config.height)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
                 putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
@@ -1263,11 +1566,11 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_PREPROCESS_SHARPEN_PERCENT, config.preprocessSharpenPercent)
             }
             try {
-                ContextCompat.startForegroundService(context, intent)
+                context.startService(intent)
             } catch (t: Throwable) {
                 ScreencastSession.setRunning(false)
                 ScreencastSession.updateStats(
-                    ScreencastStats(lastError = "update_fgs:${t.javaClass.simpleName}")
+                    ScreencastStats(lastError = "update_service:${t.javaClass.simpleName}")
                 )
             }
         }

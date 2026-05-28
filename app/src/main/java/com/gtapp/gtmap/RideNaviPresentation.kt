@@ -122,7 +122,8 @@ class RideNaviPresentation(
                 navigationContainer?.bringToFront()
             } else {
                 navigationContainer?.visibility =
-                    if (nextMode.warmOfficialNavigation) View.INVISIBLE else View.GONE
+                    if (nextMode.warmOfficialNavigation) View.VISIBLE else View.GONE
+                navigationContainer?.alpha = if (nextMode.warmOfficialNavigation) 0.01f else 1f
                 locationContainer?.visibility = View.VISIBLE
                 locationViewHost?.resume()
                 if (nextMode.warmOfficialNavigation) {

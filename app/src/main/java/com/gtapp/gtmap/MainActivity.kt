@@ -158,15 +158,23 @@ class MainActivity : ComponentActivity() {
                     var streamModeSelected by rememberSaveable {
                         mutableStateOf(SettingsStore.isStreamModeSelected(context))
                     }
-                    var castEnabled by remember { mutableStateOf(false) }
+                    var castEnabled by remember {
+                        mutableStateOf(SettingsStore.isCastEnabled(context) && streamModeSelected)
+                    }
                     var castTargetIp by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastTargetIp(context))
                     }
                     var castTargetPort by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastTargetPort(context).toString())
                     }
+                    var castTransport by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastTransport(context))
+                    }
                     var castJpegQuality by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastJpegQuality(context).coerceIn(0, 100))
+                    }
+                    var castResolutionPercent by rememberSaveable {
+                        mutableStateOf(SettingsStore.getCastResolutionPercent(context))
                     }
                     var castGrayscale by rememberSaveable {
                         mutableStateOf(SettingsStore.isCastGrayscale(context))
@@ -208,6 +216,9 @@ class MainActivity : ComponentActivity() {
                     var screenCaptureRequested by remember { mutableStateOf(false) }
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
                     var pendingStartupAutoProvision by remember { mutableStateOf(false) }
+                    var secondaryCastRequested by rememberSaveable {
+                        mutableStateOf(SettingsStore.isCastEnabled(context) && streamModeSelected)
+                    }
                     val sessionRunning by ScreencastSession.running.collectAsState()
                     val sessionStats by ScreencastSession.stats.collectAsState()
                     val rideNaviState by RideNaviSession.uiState.collectAsState()
@@ -239,6 +250,7 @@ class MainActivity : ComponentActivity() {
                                     castTargetIp,
                                     castTargetPort,
                                     castJpegQuality,
+                                    castResolutionPercent,
                                     castGrayscale,
                                     castRoiEnabled,
                                     castRoiBlockW,
@@ -246,7 +258,8 @@ class MainActivity : ComponentActivity() {
                                     castPosterizeStep,
                                     castContrastPercent,
                                     castSaturationPercent,
-                                    castSharpenPercent
+                                    castSharpenPercent,
+                                    castTransport
                                 )
                                 if (config != null) {
                                     when (config.captureMode) {
@@ -280,6 +293,7 @@ class MainActivity : ComponentActivity() {
                                 castTargetIp,
                                 castTargetPort,
                                 castJpegQuality,
+                                castResolutionPercent,
                                 castGrayscale,
                                 castRoiEnabled,
                                 castRoiBlockW,
@@ -287,7 +301,8 @@ class MainActivity : ComponentActivity() {
                                 castPosterizeStep,
                                 castContrastPercent,
                                 castSaturationPercent,
-                                castSharpenPercent
+                                castSharpenPercent,
+                                castTransport
                             )
                             if (config?.captureMode == CaptureMode.SECONDARY_NAV_DISPLAY) {
                                 if (castEnabled) {
@@ -301,15 +316,9 @@ class MainActivity : ComponentActivity() {
                             }
                         } else if (!granted) {
                             pendingScreenCaptureEnable = false
-                            castEnabled = false
-                            ScreenCaptureService.stop(context)
-                            SettingsStore.setCastEnabled(context, false)
                             showNotificationPermissionPrompt(
                                 onRequest = requestNotificationPermission,
-                                onCancel = {
-                                    castEnabled = false
-                                    SettingsStore.setCastEnabled(context, false)
-                                }
+                                onCancel = null
                             )
                         }
                     }
@@ -326,12 +335,10 @@ class MainActivity : ComponentActivity() {
                                     onRequest = requestNotificationPermission,
                                     onCancel = {
                                         pendingScreenCaptureEnable = false
-                                        castEnabled = false
-                                        SettingsStore.setCastEnabled(context, false)
                                     }
                                 )
                             }
-                            granted
+                            true
                         }
                     }
                     fun missingPairingPermissions(): List<String> {
@@ -480,6 +487,10 @@ class MainActivity : ComponentActivity() {
                     val activity = this@MainActivity
                     val permissionVersion = permissionRefreshTick.value
                     val hasPhoneNavigationSession = sessionRunning && rideNaviState.destination != null
+                    val preferSecondaryNavigation =
+                        streamModeSelected &&
+                            pairingState.status == PairingStatus.DeviceReady &&
+                            (secondaryCastRequested || castEnabled || sessionRunning)
                     val showPhoneNavigationControl = hasPhoneNavigationSession && phoneNavigationVisible
                     val permissionItems = remember(permissionVersion, hasLocationPermission) {
                         activity.buildManagedPermissionItems()
@@ -508,8 +519,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     LaunchedEffect(sessionRunning) {
-                        if (!sessionRunning && castEnabled) {
-                            castEnabled = false
+                        if (sessionRunning) {
+                            secondaryCastRequested = true
                         }
                     }
                     LaunchedEffect(hasPhoneNavigationSession) {
@@ -558,7 +569,10 @@ class MainActivity : ComponentActivity() {
                             return@LaunchedEffect
                         }
                         val discoveredIp = pairingState.discoveredIp ?: return@LaunchedEffect
-                        val discoveredPort = pairingState.discoveredPort
+                        val discoveredPort = SettingsStore.normalizeCastTargetPort(
+                            pairingState.discoveredPort,
+                            castTransport
+                        )
                         castTargetIp = discoveredIp
                         castTargetPort = discoveredPort.toString()
                         SettingsStore.setCastTargetIp(context, discoveredIp)
@@ -584,6 +598,7 @@ class MainActivity : ComponentActivity() {
                         castTargetIp,
                         castTargetPort,
                         castJpegQuality,
+                        castResolutionPercent,
                         castGrayscale,
                         castRoiEnabled,
                         castRoiBlockW,
@@ -592,6 +607,7 @@ class MainActivity : ComponentActivity() {
                         castContrastPercent,
                         castSaturationPercent,
                         castSharpenPercent,
+                        castTransport,
                         permissionVersion,
                         screenCaptureToken,
                         sessionRunning
@@ -607,6 +623,7 @@ class MainActivity : ComponentActivity() {
                             castTargetIp,
                             castTargetPort,
                             castJpegQuality,
+                            castResolutionPercent,
                             castGrayscale,
                             castRoiEnabled,
                             castRoiBlockW,
@@ -614,7 +631,8 @@ class MainActivity : ComponentActivity() {
                             castPosterizeStep,
                             castContrastPercent,
                             castSaturationPercent,
-                            castSharpenPercent
+                            castSharpenPercent,
+                            castTransport
                         )
                         if (config == null) {
                             showInfoPrompt(
@@ -631,6 +649,7 @@ class MainActivity : ComponentActivity() {
                             return@LaunchedEffect
                         }
                         if (config.captureMode == CaptureMode.SECONDARY_NAV_DISPLAY) {
+                            secondaryCastRequested = true
                             ScreenCaptureService.start(context, config)
                             return@LaunchedEffect
                         }
@@ -763,7 +782,7 @@ class MainActivity : ComponentActivity() {
                             }
                             activity.startRideNavigation(
                                 destination = destination,
-                                preferSecondaryOnly = sessionRunning
+                                preferSecondaryOnly = preferSecondaryNavigation
                             )
                         },
                         homePlace = savedHomePlace,
@@ -835,7 +854,7 @@ class MainActivity : ComponentActivity() {
                             } else {
                                 activity.startRideNavigation(
                                     destination = destination,
-                                    preferSecondaryOnly = sessionRunning
+                                    preferSecondaryOnly = preferSecondaryNavigation
                                 )
                             }
                         },
@@ -946,6 +965,7 @@ class MainActivity : ComponentActivity() {
                                 streamModeSelected = true
                                 SettingsStore.setStreamModeSelected(context, true)
                                 SettingsStore.setCastEnabled(context, true)
+                                secondaryCastRequested = true
                                 castEnabled = true
                             }
                         },
@@ -953,6 +973,7 @@ class MainActivity : ComponentActivity() {
                             streamModeSelected = false
                             SettingsStore.setStreamModeSelected(context, false)
                             SettingsStore.setCastEnabled(context, false)
+                            secondaryCastRequested = false
                             castEnabled = false
                             ScreenCaptureService.stop(context)
                             if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
@@ -970,10 +991,27 @@ class MainActivity : ComponentActivity() {
                             castJpegQuality = quality
                             SettingsStore.setCastJpegQuality(context, quality)
                         },
+                        castResolutionPercent = castResolutionPercent,
+                        onCastResolutionPercentChange = { percent ->
+                            val stepped = SettingsStore.normalizeCastResolutionPercent(percent)
+                            castResolutionPercent = stepped
+                            SettingsStore.setCastResolutionPercent(context, stepped)
+                        },
                         castGrayscale = castGrayscale,
                         onCastGrayscaleChange = { enabled ->
                             castGrayscale = enabled
                             SettingsStore.setCastGrayscale(context, enabled)
+                        },
+                        castTransport = castTransport,
+                        onCastTransportChange = { mode ->
+                            castTransport = mode
+                            SettingsStore.setCastTransport(context, mode)
+                            val normalizedPort = SettingsStore.normalizeCastTargetPort(
+                                parsePort(castTargetPort) ?: pairingState.discoveredPort,
+                                mode
+                            )
+                            castTargetPort = normalizedPort.toString()
+                            SettingsStore.setCastTargetPort(context, normalizedPort)
                         },
                         castRoiEnabled = castRoiEnabled,
                         onCastRoiEnabledChange = { enabled ->
@@ -1388,6 +1426,7 @@ class MainActivity : ComponentActivity() {
         ip: String,
         portText: String,
         quality: Int,
+        resolutionPercent: Int,
         grayscale: Boolean,
         roiEnabled: Boolean,
         roiBlockW: Int,
@@ -1395,24 +1434,35 @@ class MainActivity : ComponentActivity() {
         posterizeStep: Int,
         contrastPercent: Int,
         saturationPercent: Int,
-        sharpenPercent: Int
+        sharpenPercent: Int,
+        transport: TransportMode
     ): ScreencastConfig? {
-        val port = parsePort(portText) ?: return null
+        val port = SettingsStore.normalizeCastTargetPort(parsePort(portText) ?: return null, transport)
         if (!isValidIpv4(ip)) return null
         val steppedQuality = quality.coerceIn(0, 100)
+        val steppedResolution = SettingsStore.normalizeCastResolutionPercent(resolutionPercent)
+        // 低分辨率投屏暂时搁置：默认值是 100%，这里仍保留 50%~100% 的编码尺寸计算，
+        // 方便以后继续测试；ESP32S3 会把非 800x480 的全屏 JPEG 拉伸回面板分辨率。
+        val encodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, steppedResolution)
+        val encodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, steppedResolution)
         return ScreencastConfig(
             targetIp = ip,
             targetPort = port,
-            width = ScreencastProtocol.TARGET_WIDTH,
-            height = ScreencastProtocol.TARGET_HEIGHT,
-            renderWidth = ScreencastProtocol.TARGET_WIDTH * 2,
-            renderHeight = ScreencastProtocol.TARGET_HEIGHT * 2,
+            width = encodeWidth,
+            height = encodeHeight,
+            displayWidth = ScreencastProtocol.TARGET_WIDTH,
+            displayHeight = ScreencastProtocol.TARGET_HEIGHT,
+            // 24fps first: render the secondary display at the ESP panel size so capture
+            // avoids a 1600x960 copy plus per-frame downscale before JPEG encoding.
+            renderWidth = ScreencastProtocol.TARGET_WIDTH,
+            renderHeight = ScreencastProtocol.TARGET_HEIGHT,
             fps = 30,
             jpegQuality = steppedQuality,
-            transport = TransportMode.KCP,
+            transport = transport,
             captureMode = CaptureMode.SECONDARY_NAV_DISPLAY,
             grayscaleMode = grayscale,
-            roiEnabled = roiEnabled,
+            // ROI 坐标和块大小都基于 800x480；降分辨率时不能混用，否则 ESP 端无法正确贴块。
+            roiEnabled = roiEnabled && steppedResolution == 100,
             roiBlockWidth = roiBlockW,
             roiBlockHeight = roiBlockH,
             preprocessPosterizeStep = posterizeStep.coerceIn(1, 32),
@@ -1420,6 +1470,11 @@ class MainActivity : ComponentActivity() {
             preprocessSaturationPercent = saturationPercent.coerceIn(100, 180),
             preprocessSharpenPercent = sharpenPercent.coerceIn(0, 100)
         )
+    }
+
+    private fun scaledCastDimension(base: Int, percent: Int): Int {
+        val raw = (base * percent) / 100
+        return ((raw + 7) / 8) * 8
     }
 
     private fun performPoiSearch(
@@ -1969,6 +2024,12 @@ private fun NavigationOverlay(
 
 }
 
+private fun scaledCastDimension(base: Int, percent: Int): Int {
+    // JPEG 编码尺寸按 8 像素对齐，避免后续 JPEG/块处理遇到奇怪边界。
+    val raw = (base * percent) / 100
+    return ((raw + 7) / 8) * 8
+}
+
 @Composable
 private fun SettingsScreen(
     showGpsInfo: Boolean,
@@ -1980,8 +2041,12 @@ private fun SettingsScreen(
     onSelectDashboardMode: () -> Unit,
     castJpegQuality: Int,
     onCastJpegQualityChange: (Int) -> Unit,
+    castResolutionPercent: Int,
+    onCastResolutionPercentChange: (Int) -> Unit,
     castGrayscale: Boolean,
     onCastGrayscaleChange: (Boolean) -> Unit,
+    castTransport: TransportMode,
+    onCastTransportChange: (TransportMode) -> Unit,
     castRoiEnabled: Boolean,
     onCastRoiEnabledChange: (Boolean) -> Unit,
     castRoiBlockW: Int,
@@ -2219,6 +2284,41 @@ private fun SettingsScreen(
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
+            text = stringResource(R.string.cast_transport_label),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ModeButton(
+                label = stringResource(R.string.cast_transport_udp),
+                selected = castTransport == TransportMode.UDP,
+                onClick = { onCastTransportChange(TransportMode.UDP) },
+                modifier = Modifier.weight(1f)
+            )
+            ModeButton(
+                label = stringResource(R.string.cast_transport_kcp),
+                selected = castTransport == TransportMode.KCP,
+                onClick = { onCastTransportChange(TransportMode.KCP) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(
+                if (castTransport == TransportMode.UDP) {
+                    R.string.cast_transport_udp_desc
+                } else {
+                    R.string.cast_transport_kcp_desc
+                }
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
             text = stringResource(R.string.cast_quality_label, castJpegQuality),
             style = MaterialTheme.typography.bodyMedium
         )
@@ -2231,6 +2331,34 @@ private fun SettingsScreen(
             valueRange = 0f..100f,
             steps = 99,
             modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        val castEncodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, castResolutionPercent)
+        val castEncodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, castResolutionPercent)
+        // 低分辨率档位保留为实验项，默认 100%。目前实测画面偏糊，正式使用建议保持 800x480。
+        Text(
+            text = stringResource(
+                R.string.cast_resolution_label,
+                castResolutionPercent,
+                castEncodeWidth,
+                castEncodeHeight
+            ),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Slider(
+            value = castResolutionPercent.toFloat(),
+            onValueChange = { value ->
+                onCastResolutionPercentChange(SettingsStore.normalizeCastResolutionPercent(value.roundToInt()))
+            },
+            valueRange = 50f..100f,
+            steps = 4,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.cast_resolution_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(12.dp))
         SettingsMenuEntry(
@@ -2270,7 +2398,13 @@ private fun SettingsScreen(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = stringResource(R.string.cast_roi_desc),
+            text = stringResource(
+                if (castTransport == TransportMode.KCP) {
+                    R.string.cast_roi_desc
+                } else {
+                    R.string.cast_roi_udp_disabled_desc
+                }
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

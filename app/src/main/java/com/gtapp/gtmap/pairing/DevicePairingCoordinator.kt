@@ -65,7 +65,7 @@ data class PairingUiState(
     val hotspotSsid: String = "",
     val hotspotPassword: String = "",
     val discoveredIp: String? = null,
-    val discoveredPort: Int = ScreencastProtocol.KCP_DATA_PORT,
+    val discoveredPort: Int = ScreencastProtocol.UDP_DATA_PORT,
     val discoveryGeneration: Long = 0L,
     val errorDetail: String? = null,
     val phaseDetail: String? = null,
@@ -1445,7 +1445,7 @@ object DevicePairingCoordinator {
 
         val ip = values["ip"]?.takeIf(::isValidIpv4) ?: fallbackIp.takeIf(::isValidIpv4) ?: return null
         val port = values["port"]?.toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: ScreencastProtocol.KCP_DATA_PORT
+            ?: ScreencastProtocol.UDP_DATA_PORT
         return DiscoveredDevice(ip = ip, port = port)
     }
 
