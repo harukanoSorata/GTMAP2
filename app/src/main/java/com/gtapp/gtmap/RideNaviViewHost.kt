@@ -41,6 +41,7 @@ class RideNaviViewHost(
     private var lastMapType: Int? = null
     private var lastShowMode: Int? = null
     private var syncJob: Job? = null
+    private var lastSecondaryCenterX: Int? = null
     private var lastSecondaryCenterY: Int? = null
 
     fun create(savedInstanceState: Bundle?) {
@@ -368,9 +369,13 @@ class RideNaviViewHost(
         uiSettings.setLogoPosition(AMapOptions.LOGO_POSITION_BOTTOM_RIGHT)
         val viewHeight = naviView.height
         if (naviView.width > 0 && viewHeight > 0) {
+            // 旧版 X 是 width / 2。800x480 原生渲染后实机画面偏右，
+            // 先轻微左移定位点，避免高德导航主体视觉中心偏到右侧。
+            val desiredCenterX = (naviView.width * SECONDARY_POINT_TO_CENTER_X_RATIO).toInt()
             val desiredCenterY = (viewHeight * SECONDARY_POINT_TO_CENTER_Y_RATIO).toInt()
-            if (lastSecondaryCenterY != desiredCenterY) {
-                map.setPointToCenter(naviView.width / 2, desiredCenterY)
+            if (lastSecondaryCenterX != desiredCenterX || lastSecondaryCenterY != desiredCenterY) {
+                map.setPointToCenter(desiredCenterX, desiredCenterY)
+                lastSecondaryCenterX = desiredCenterX
                 lastSecondaryCenterY = desiredCenterY
             }
         }
@@ -425,6 +430,7 @@ class RideNaviViewHost(
 
     private companion object {
         const val VIEW_SYNC_INTERVAL_MS = 500L
+        const val SECONDARY_POINT_TO_CENTER_X_RATIO = 0.48f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
     }
 }

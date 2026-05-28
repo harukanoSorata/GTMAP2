@@ -327,7 +327,8 @@ class ScreenCaptureService : Service() {
         }
         val captureWidth = cfg.renderWidth
         val captureHeight = cfg.renderHeight
-        val densityDpi = resources.displayMetrics.densityDpi
+        val baseDensityDpi = resources.displayMetrics.densityDpi
+        val densityDpi = resolveSecondaryDisplayDensityDpi(cfg, baseDensityDpi)
 
         handlerThread = HandlerThread("SecondaryNaviCapture").apply { start() }
         handler = Handler(handlerThread!!.looper)
@@ -347,10 +348,31 @@ class ScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         )
+        Log.i(
+            TAG,
+            "secondary display render=${captureWidth}x$captureHeight " +
+                "density=$densityDpi baseDensity=$baseDensityDpi"
+        )
         val display = virtualDisplay?.display ?: error("secondary_display_missing")
         showSecondaryPresentation(display)
         startFrameLoop(cfg)
         startFirstFrameWatchdog(cfg)
+    }
+
+    private fun resolveSecondaryDisplayDensityDpi(cfg: ScreencastConfig, baseDensityDpi: Int): Int {
+        if (baseDensityDpi <= 0) {
+            return SECONDARY_MIN_DENSITY_DPI
+        }
+        val legacyWidth = ScreencastProtocol.TARGET_WIDTH * SECONDARY_LEGACY_RENDER_SCALE
+        val legacyHeight = ScreencastProtocol.TARGET_HEIGHT * SECONDARY_LEGACY_RENDER_SCALE
+        if (cfg.renderWidth >= legacyWidth && cfg.renderHeight >= legacyHeight) {
+            return baseDensityDpi
+        }
+        val widthDensity = (baseDensityDpi * cfg.renderWidth + legacyWidth / 2) / legacyWidth
+        val heightDensity = (baseDensityDpi * cfg.renderHeight + legacyHeight / 2) / legacyHeight
+        // 原来是 1600x960@手机 density 渲染后缩小到 800x480。
+        // 现在 800x480 原生渲染时按同一比例降低 density，让高德看到的 dp 尺寸尽量不变。
+        return min(widthDensity, heightDensity).coerceIn(SECONDARY_MIN_DENSITY_DPI, baseDensityDpi)
     }
 
     private fun showSecondaryPresentation(display: Display) {
@@ -1446,6 +1468,8 @@ class ScreenCaptureService : Service() {
         private const val FIRST_FRAME_TIMEOUT_MS = 4_000L
         private const val SECONDARY_PRESENTATION_SHOW_ATTEMPTS = 5
         private const val SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS = 180L
+        private const val SECONDARY_LEGACY_RENDER_SCALE = 2
+        private const val SECONDARY_MIN_DENSITY_DPI = 160
         private const val PREVIEW_WIDTH = 320
         private const val PREVIEW_HEIGHT = 192
         private const val PREVIEW_JPEG_QUALITY = 35
