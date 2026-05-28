@@ -1452,11 +1452,10 @@ class MainActivity : ComponentActivity() {
             height = encodeHeight,
             displayWidth = ScreencastProtocol.TARGET_WIDTH,
             displayHeight = ScreencastProtocol.TARGET_HEIGHT,
-            // 原路径：二级屏按 1600x960 渲染，再每帧缩放到 800x480 编码，画面布局稳定但 copy/downscale 很重。
-            // 新实验：先用 800x480 原生渲染；ScreenCaptureService 会同步降低虚拟屏 density，
-            // 让高德/二级 UI 看到的逻辑尺寸接近旧路径，避免直接 800@手机 density 导致布局过小或偏移。
-            renderWidth = ScreencastProtocol.TARGET_WIDTH,
-            renderHeight = ScreencastProtocol.TARGET_HEIGHT,
+            // 回退到稳定的 2 倍渲染路径：高德导航先按 1600x960 布局，
+            // 再由投屏链路缩放编码到 ESP32S3 的 800x480，避免 800x480 原生布局把文字/箭头挤在一起。
+            renderWidth = ScreencastProtocol.TARGET_WIDTH * 2,
+            renderHeight = ScreencastProtocol.TARGET_HEIGHT * 2,
             fps = 30,
             jpegQuality = steppedQuality,
             transport = transport,
