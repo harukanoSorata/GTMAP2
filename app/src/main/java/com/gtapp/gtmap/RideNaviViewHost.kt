@@ -2,6 +2,7 @@ package com.gtapp.gtmap
 
 import android.content.Context
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -359,10 +360,10 @@ class RideNaviViewHost(
 
         // 800x480 原生渲染后，高德官方左侧转向面板内部的图标/文字会挤在一起。
         // 只调整官方 view tree 的尺寸、字号和间距，不新增自绘覆盖层。
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.46f, 0.76f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.46f, 0.76f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.46f, 0.78f, 8)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.46f, 0.78f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.46f, 0.82f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.46f, 0.82f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.46f, 0.82f, 8)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.46f, 0.82f, 8)
         tuneOfficialTurnPanelChildren()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
@@ -425,25 +426,34 @@ class RideNaviViewHost(
     }
 
     private fun tuneOfficialTurnPanelChildren() {
-        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_left, 58, 58)
-        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_top, 52, 52)
+        // 高德横屏左侧卡片在 800x480 副屏上会把“距离/转向/路名”压在同一段 Y 区间。
+        // 这里仍然只操作 SDK 官方控件：给三个区域明确高度、内边距和位移，避免文字被容器裁切。
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distancelayout, 148, 42)
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left_bottomlayout, 156, 44)
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_left, 62, 62)
+        setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_top, 54, 54)
         setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextturn_expand, 54, 54)
         setViewSize(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextturn_collapsed, 50, 50)
 
-        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distance, 24f)
-        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_DisText_left, 14f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distance, 20f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_DisText_left, 12f)
         tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_DisText_top, 14f)
-        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_left, 15f)
+        tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_left, 13f)
         tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_top, 15f)
         tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_disText_expand, 14f)
         tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_disText_collapsed, 14f)
         tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextRoadText_expand, 15f)
         tuneTextView(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_nextRoadText_collapsed, 15f)
 
-        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distancelayout, 4)
-        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left_bottomlayout, 8)
-        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_left, 4)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distancelayout, 12)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_left, 18)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left_bottomlayout, 18)
+        setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_left, 6)
         setTopMargin(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextRoadNameText_top, 4)
+        setViewPadding(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distancelayout, 6, 2, 6, 2)
+        setViewPadding(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left_bottomlayout, 6, 2, 6, 2)
+        setViewTranslationY(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_nextturn_view_left, 8)
+        setViewTranslationY(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left_bottomlayout, 12)
     }
 
     private fun setViewSize(id: Int, widthDp: Int, heightDp: Int) {
@@ -461,8 +471,9 @@ class RideNaviViewHost(
     private fun tuneTextView(id: Int, sizeSp: Float) {
         val textView = naviView.findViewById<TextView>(id) ?: return
         textView.textSize = sizeSp
-        textView.includeFontPadding = false
+        textView.includeFontPadding = true
         textView.maxLines = 1
+        textView.gravity = Gravity.CENTER
     }
 
     private fun setTopMargin(id: Int, topMarginDp: Int) {
@@ -472,6 +483,18 @@ class RideNaviViewHost(
         if (layoutParams.topMargin != topMargin) {
             layoutParams.topMargin = topMargin
             view.layoutParams = layoutParams
+        }
+    }
+
+    private fun setViewPadding(id: Int, leftDp: Int, topDp: Int, rightDp: Int, bottomDp: Int) {
+        naviView.findViewById<View>(id)?.setPadding(dp(leftDp), dp(topDp), dp(rightDp), dp(bottomDp))
+    }
+
+    private fun setViewTranslationY(id: Int, translationYDp: Int) {
+        val view = naviView.findViewById<View>(id) ?: return
+        val translationY = dp(translationYDp).toFloat()
+        if (view.translationY != translationY) {
+            view.translationY = translationY
         }
     }
 
