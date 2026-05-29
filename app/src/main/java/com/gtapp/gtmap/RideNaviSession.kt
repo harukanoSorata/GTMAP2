@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class RideNaviRouteStatus {
     Idle,
@@ -72,7 +73,7 @@ data class RideNaviDisplayState(
     val mapType: Int? = null,
     val trafficLine: Boolean? = null,
     val tilt: Int? = null,
-    val zoom: Int? = null
+    val zoom: Float? = null
 ) {
     fun mergeFrom(other: RideNaviDisplayState): RideNaviDisplayState {
         return RideNaviDisplayState(
@@ -248,8 +249,17 @@ object RideNaviSession {
 
     fun adjustZoom(delta: Int) {
         val currentZoom = _displayState.value.zoom ?: DEFAULT_NAVI_ZOOM
-        val nextZoom = (currentZoom + delta).coerceIn(MIN_NAVI_ZOOM, MAX_NAVI_ZOOM)
-        if (nextZoom == currentZoom) {
+        val nextZoom = normalizeNaviZoom(currentZoom + delta)
+        if (abs(nextZoom - currentZoom) < NAVI_ZOOM_EPSILON) {
+            return
+        }
+        updateDisplayState(RideNaviDisplayState(zoom = nextZoom))
+    }
+
+    fun setZoom(zoom: Float) {
+        val currentZoom = _displayState.value.zoom ?: DEFAULT_NAVI_ZOOM
+        val nextZoom = normalizeNaviZoom(zoom)
+        if (abs(nextZoom - currentZoom) < NAVI_ZOOM_EPSILON) {
             return
         }
         updateDisplayState(RideNaviDisplayState(zoom = nextZoom))
@@ -821,7 +831,14 @@ object RideNaviSession {
     private const val DEFAULT_RIDE_EMULATOR_SPEED_KMH = 35
     private const val SINGLE_ROUTE_FALLBACK_ID = -1
     private const val DEFAULT_NAVI_TILT = 55
-    private const val DEFAULT_NAVI_ZOOM = 16
-    private const val MIN_NAVI_ZOOM = 14
-    private const val MAX_NAVI_ZOOM = 19
+    const val DEFAULT_NAVI_ZOOM = 16f
+    const val MIN_NAVI_ZOOM = 14.1f
+    const val MAX_NAVI_ZOOM = 20.5f
+    const val NAVI_ZOOM_STEP = 0.1f
+    private const val NAVI_ZOOM_EPSILON = 0.001f
+
+    private fun normalizeNaviZoom(zoom: Float): Float {
+        val stepped = (zoom / NAVI_ZOOM_STEP).roundToInt() * NAVI_ZOOM_STEP
+        return stepped.coerceIn(MIN_NAVI_ZOOM, MAX_NAVI_ZOOM)
+    }
 }

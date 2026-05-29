@@ -216,9 +216,9 @@ fun GtHtmlReplicaApp(
     onHidePhoneNavigationControl: () -> Unit,
     onReenterPhoneNavigationControl: () -> Unit,
     isThreeDimensionalView: Boolean,
-    zoomLevel: Int,
+    zoomLevel: Float,
     onSetThreeDimensionalView: (Boolean) -> Unit,
-    onAdjustZoom: (Int) -> Unit,
+    onZoomChange: (Float) -> Unit,
     lastLocation: Location?,
     showGpsInfo: Boolean,
     onShowGpsInfoChange: (Boolean) -> Unit,
@@ -477,7 +477,7 @@ fun GtHtmlReplicaApp(
                 isThreeDimensionalView = isThreeDimensionalView,
                 zoomLevel = zoomLevel,
                 onSetThreeDimensionalView = onSetThreeDimensionalView,
-                onAdjustZoom = onAdjustZoom,
+                onZoomChange = onZoomChange,
                 showAdvancedOptionsEntry = advancedOptionsUnlocked,
                 onOpenAdvancedOptions = { showAdvancedPanel = true },
                 showSimulateButton = devSimEnabled,
@@ -1405,9 +1405,9 @@ private fun ControlScreenReplica(
     onEndNavigation: () -> Unit,
     onHideNavigationControl: () -> Unit,
     isThreeDimensionalView: Boolean,
-    zoomLevel: Int,
+    zoomLevel: Float,
     onSetThreeDimensionalView: (Boolean) -> Unit,
-    onAdjustZoom: (Int) -> Unit,
+    onZoomChange: (Float) -> Unit,
     showAdvancedOptionsEntry: Boolean,
     onOpenAdvancedOptions: () -> Unit,
     showSimulateButton: Boolean,
@@ -1574,11 +1574,10 @@ private fun ControlScreenReplica(
                         onRightClick = { onSetThreeDimensionalView(true) },
                         modifier = Modifier.padding(top = 12.dp)
                     )
-                    ZoomControlReplica(
+                    ZoomSliderReplica(
                         darkMode = darkMode,
                         zoomLevel = zoomLevel,
-                        onZoomOut = { onAdjustZoom(-1) },
-                        onZoomIn = { onAdjustZoom(1) },
+                        onZoomChange = onZoomChange,
                         modifier = Modifier.padding(top = 12.dp)
                     )
                 }
@@ -1775,49 +1774,6 @@ private fun HtmlRouteCard(
 
 }
 
-@Composable
-private fun ZoomControlReplica(
-    darkMode: Boolean,
-    zoomLevel: Int,
-    onZoomOut: () -> Unit,
-    onZoomIn: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ZoomStepButtonReplica(
-            darkMode = darkMode,
-            label = "-",
-            modifier = Modifier.weight(1f),
-            onClick = onZoomOut
-        )
-        Box(
-            modifier = Modifier
-                .weight(1.5f)
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
-                .padding(vertical = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "视距 $zoomLevel",
-                color = if (darkMode) Color.White else Color(0xFF111827),
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp
-            )
-        }
-        ZoomStepButtonReplica(
-            darkMode = darkMode,
-            label = "+",
-            modifier = Modifier.weight(1f),
-            onClick = onZoomIn
-        )
-    }
-}
-
 private fun SavedPlaceCategory.screenTitle(): String {
     return when (this) {
         SavedPlaceCategory.Home -> "设置家"
@@ -1889,30 +1845,6 @@ private fun SavedPlaceCategory.searchSubtitle(): String {
         SavedPlaceCategory.Home -> "点搜索结果会直接替换当前家的地点。"
         SavedPlaceCategory.Company -> "点搜索结果会直接加入公司地点列表。"
         SavedPlaceCategory.Frequent -> "点搜索结果会直接加入常去地点列表。"
-    }
-}
-
-@Composable
-private fun ZoomStepButtonReplica(
-    darkMode: Boolean,
-    label: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6))
-            .clickable { onClick() }
-            .padding(vertical = 12.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (darkMode) Color.White else Color(0xFF111827),
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp
-        )
     }
 }
 
@@ -2574,6 +2506,34 @@ private fun AdvancedOptionsScreenReplica(
             ExperimentalOptionsCard(darkMode = darkMode)
         }
     }
+}
+
+@Composable
+private fun ZoomSliderReplica(
+    darkMode: Boolean,
+    zoomLevel: Float,
+    onZoomChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val normalizedZoom = zoomLevel.coerceIn(RideNaviSession.MIN_NAVI_ZOOM, RideNaviSession.MAX_NAVI_ZOOM)
+    SliderSettingReplica(
+        darkMode = darkMode,
+        icon = Icons.Default.Map,
+        iconTint = HtmlReplicaColors.Primary,
+        title = "视距",
+        subtitle = "拖动调整副屏导航地图视距",
+        valueLabel = String.format("%.1f", normalizedZoom),
+        value = normalizedZoom,
+        valueRange = RideNaviSession.MIN_NAVI_ZOOM..RideNaviSession.MAX_NAVI_ZOOM,
+        steps = RIDE_NAVI_ZOOM_SLIDER_STEPS,
+        onValueChange = { value ->
+            onZoomChange(
+                (value / RideNaviSession.NAVI_ZOOM_STEP).roundToInt() *
+                    RideNaviSession.NAVI_ZOOM_STEP
+            )
+        },
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -4330,9 +4290,11 @@ private fun SliderSettingReplica(
     valueLabel: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    onValueChange: (Float) -> Unit,
+    steps: Int = 0,
+    modifier: Modifier = Modifier
 ) {
-    Column {
+    Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -4381,6 +4343,7 @@ private fun SliderSettingReplica(
             value = value,
             onValueChange = onValueChange,
             valueRange = valueRange,
+            steps = steps,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = HtmlReplicaColors.Primary,
@@ -4390,6 +4353,8 @@ private fun SliderSettingReplica(
         )
     }
 }
+
+private const val RIDE_NAVI_ZOOM_SLIDER_STEPS = 63
 
 @Composable
 private fun RoiPickerReplica(

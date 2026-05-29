@@ -895,12 +895,12 @@ class MainActivity : ComponentActivity() {
                             phoneNavigationVisible = true
                         },
                         isThreeDimensionalView = (rideDisplayState.tilt ?: 55) > 0,
-                        zoomLevel = rideDisplayState.zoom ?: 16,
+                        zoomLevel = rideDisplayState.zoom ?: RideNaviSession.DEFAULT_NAVI_ZOOM,
                         onSetThreeDimensionalView = { enabled ->
                             RideNaviSession.setPerspectiveMode(enabled)
                         },
-                        onAdjustZoom = { delta ->
-                            RideNaviSession.adjustZoom(delta)
+                        onZoomChange = { zoom ->
+                            RideNaviSession.setZoom(zoom)
                         },
                         lastLocation = lastLocation,
                         showGpsInfo = showGpsInfo,

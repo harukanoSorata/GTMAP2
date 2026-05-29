@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
 import com.amap.api.navi.model.AMapNaviLocation
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import java.text.DateFormat
 import java.util.Date
+import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 class RideNaviViewHost(
@@ -169,7 +171,7 @@ class RideNaviViewHost(
             optionsChanged = true
         }
         state.zoom?.let { zoom ->
-            options.setZoom(zoom)
+            options.setZoom(zoom.roundToInt())
             optionsChanged = true
         }
 
@@ -184,6 +186,9 @@ class RideNaviViewHost(
         }
         state.mapType?.let { mapType ->
             lastMapType = mapType
+        }
+        state.zoom?.let { zoom ->
+            applyFineZoom(zoom)
         }
         applySecondaryUiTweaks()
     }
@@ -321,7 +326,7 @@ class RideNaviViewHost(
             optionsChanged = true
         }
         displayState.zoom?.let { zoom ->
-            options.setZoom(zoom)
+            options.setZoom(zoom.roundToInt())
             optionsChanged = true
         }
         if (isSecondaryDisplay) {
@@ -333,6 +338,9 @@ class RideNaviViewHost(
         }
         if (optionsChanged) {
             naviView.setViewOptions(options)
+        }
+        displayState.zoom?.let { zoom ->
+            applyFineZoom(zoom)
         }
         applySecondaryUiTweaks()
     }
@@ -373,6 +381,12 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
+    }
+
+    private fun applyFineZoom(zoom: Float) {
+        runCatching {
+            naviView.map.moveCamera(CameraUpdateFactory.zoomTo(zoom))
+        }
     }
 
     private fun scaleOfficialNaviInfoPanels() {
