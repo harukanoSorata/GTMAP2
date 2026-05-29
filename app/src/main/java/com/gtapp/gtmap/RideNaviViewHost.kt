@@ -356,12 +356,6 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
 
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.38f, 0.8f)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.38f, 0.8f)
-        fitTurnPanelCardIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.4f, 0.82f)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.4f, 0.82f)
-
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
         uiSettings.isZoomControlsEnabled = false
@@ -378,58 +372,6 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
-    }
-
-    private fun fitTurnPanelCardIfPresent(id: Int) {
-        val view = naviView.findViewById<View>(id) ?: return
-        val layoutParams = view.layoutParams ?: return
-        var changed = false
-        // 2 倍渲染路径下，父层负责放置/缩放；深色卡片本体改为按官方内容自适应，
-        // 避免右侧和底部留下大块空背景。这里不隐藏、不压缩距离/箭头/路名等内部控件。
-        if (layoutParams.width != ViewGroup.LayoutParams.WRAP_CONTENT) {
-            layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT
-            changed = true
-        }
-        if (layoutParams.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
-            layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-            changed = true
-        }
-        if (changed) {
-            view.layoutParams = layoutParams
-        }
-    }
-
-    private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float) {
-        val view = naviView.findViewById<View>(id) ?: return
-        val target = (view.parent as? View) ?: view
-        val desiredWidth = if (naviView.width > 0) {
-            (naviView.width * widthFraction).toInt().coerceAtLeast(dp(104))
-        } else {
-            0
-        }
-        val layoutParams = target.layoutParams
-        if (layoutParams != null && desiredWidth > 0) {
-            var changed = false
-            if (layoutParams.width != desiredWidth) {
-                layoutParams.width = desiredWidth
-                changed = true
-            }
-            if (layoutParams.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
-                layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                changed = true
-            }
-            if (changed) {
-                target.layoutParams = layoutParams
-            }
-        }
-        target.pivotX = 0f
-        target.pivotY = 0f
-        if (target.scaleX != scale) {
-            target.scaleX = scale
-        }
-        if (target.scaleY != scale) {
-            target.scaleY = scale
-        }
     }
 
     private fun dp(value: Int): Int {
