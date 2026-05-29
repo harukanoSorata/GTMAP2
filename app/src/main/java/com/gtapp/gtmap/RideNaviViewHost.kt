@@ -356,10 +356,13 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
 
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, 0.38f, 0.8f)
-        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, 0.38f, 0.8f)
+        // 2 倍渲染路径下，高德左侧卡片的官方背景比转向内容更宽/更高。
+        // 这里只收紧官方容器，并隐藏底部模拟速度等副屏不需要的 footer，不裁剪转向内容本身。
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left, SECONDARY_TURN_PANEL_WIDTH_RATIO, 0.8f)
+        compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_ll_view_left, SECONDARY_TURN_PANEL_WIDTH_RATIO, 0.8f)
         compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand, 0.4f, 0.82f)
         compactPanelIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed, 0.4f, 0.82f)
+        hideSecondaryTurnPanelFooter()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
@@ -377,6 +380,16 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
+    }
+
+    private fun hideSecondaryTurnPanelFooter() {
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distancelayout)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_distance)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_text_time)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_line)
+        hideViewIfPresent(com.amap.api.navi.R.id.sim_speed)
+        hideViewIfPresent(com.amap.api.navi.R.id.traffic_light_land)
+        hideViewIfPresent(com.amap.api.navi.R.id.traffic_light_count_land)
     }
 
     private fun compactPanelIfPresent(id: Int, widthFraction: Float, scale: Float) {
@@ -402,6 +415,10 @@ class RideNaviViewHost(
                 target.layoutParams = layoutParams
             }
         }
+        target.minimumWidth = 0
+        target.minimumHeight = 0
+        view.minimumWidth = 0
+        view.minimumHeight = 0
         target.pivotX = 0f
         target.pivotY = 0f
         if (target.scaleX != scale) {
@@ -418,6 +435,7 @@ class RideNaviViewHost(
 
     private companion object {
         const val VIEW_SYNC_INTERVAL_MS = 500L
+        const val SECONDARY_TURN_PANEL_WIDTH_RATIO = 0.34f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
     }
 }
