@@ -1,6 +1,7 @@
 package com.gtapp.gtmap
 
 import android.content.Context
+import android.util.Log
 import com.amap.api.maps.AMapException
 import com.amap.api.maps.model.LatLng
 import com.amap.api.navi.AMapNavi
@@ -114,15 +115,20 @@ object RideNaviSession {
     private var endPoint: NaviLatLng? = null
     private var locationPermissionGranted = false
     private var requiredLoadedViewId: String? = null
+    private var routeAttemptSeq = 0L
+    private var activeRouteAttemptId: Long? = null
+    private var lastLocationDiagAtMs = 0L
 
     val uiState: StateFlow<RideNaviUiState> = _uiState.asStateFlow()
     val displayState: StateFlow<RideNaviDisplayState> = _displayState.asStateFlow()
 
     fun ensureInitialized(context: Context): Boolean {
         if (aMapNavi != null) {
+            diag("ensureInitialized reuse existing navi")
             return true
         }
         return try {
+            diag("ensureInitialized create AMapNavi")
             AMapNavi.getInstance(context.applicationContext).also { navi ->
                 navi.setIsNaviTravelView(true)
                 navi.addAMapNaviListener(naviListener)
@@ -131,8 +137,10 @@ object RideNaviSession {
                 aMapNavi = navi
             }
             _uiState.value = _uiState.value.copy(initFailed = false)
+            diag("ensureInitialized success")
             true
-        } catch (_: AMapException) {
+        } catch (error: AMapException) {
+            diag("ensureInitialized failed error=${error.errorMessage} message=${error.message}")
             _uiState.value = _uiState.value.copy(
                 initFailed = true,
                 routeStatus = RideNaviRouteStatus.Failed,
@@ -149,6 +157,7 @@ object RideNaviSession {
         requiredViewId: String? = null
     ): Boolean {
         if (!ensureInitialized(context)) {
+            diag("requestNavigation abort init failed dest=${formatLatLng(destination)}")
             return false
         }
         if (hasLocationPermission) {
@@ -158,12 +167,18 @@ object RideNaviSession {
         val state = _uiState.value
         val destinationChanged = !sameDestination(endPoint, destination)
         val needsRetry = !state.routeReady || state.routeStatus == RideNaviRouteStatus.Failed
+        diag(
+            "requestNavigation dest=${formatLatLng(destination)} requiredView=$requiredViewId " +
+                "permission=$hasLocationPermission destinationChanged=$destinationChanged needsRetry=$needsRetry " +
+                "state=${state.summary()}"
+        )
         endPoint = destination
         requiredLoadedViewId = requiredViewId
 
         if (destinationChanged || needsRetry) {
             if (state.naviStarted) {
-                runCatching { aMapNavi?.stopNavi() }
+                val stopped = runCatching { aMapNavi?.stopNavi() }
+                diag("requestNavigation stopNaviBeforeReplan success=${stopped.isSuccess}")
             }
             _uiState.value = state.copy(
                 destination = destination,
@@ -190,14 +205,17 @@ object RideNaviSession {
 
         startGpsIfNeeded()
         requestRouteIfPossible()
+        diag("requestNavigation done state=${_uiState.value.summary()}")
         return true
     }
 
     fun onLocationPermissionAvailable(context: Context) {
         if (!ensureInitialized(context)) {
+            diag("onLocationPermissionAvailable abort init failed")
             return
         }
         locationPermissionGranted = true
+        diag("onLocationPermissionAvailable")
         startGpsIfNeeded()
         requestRouteIfPossible()
     }
@@ -206,6 +224,7 @@ object RideNaviSession {
         synchronized(viewLock) {
             attachedViewIds += viewId
         }
+        diag("attachView view=$viewId views=${viewSetSummary()}")
         refreshRequiredViewLoaded()
     }
 
@@ -214,6 +233,7 @@ object RideNaviSession {
             attachedViewIds -= viewId
             loadedViewIds -= viewId
         }
+        diag("detachView view=$viewId views=${viewSetSummary()}")
         refreshRequiredViewLoaded()
     }
 
@@ -222,6 +242,7 @@ object RideNaviSession {
             attachedViewIds += viewId
             loadedViewIds += viewId
         }
+        diag("markViewLoaded view=$viewId views=${viewSetSummary()}")
         refreshRequiredViewLoaded()
     }
 
@@ -267,8 +288,13 @@ object RideNaviSession {
 
     fun selectRoute(routeId: Int): Boolean {
         val current = _uiState.value
-        val selectedOption = current.routeOptions.firstOrNull { it.routeId == routeId } ?: return false
+        diag("selectRoute request routeId=$routeId state=${current.summary()}")
+        val selectedOption = current.routeOptions.firstOrNull { it.routeId == routeId } ?: run {
+            diag("selectRoute rejected missing routeId=$routeId options=${current.routeOptions.map { it.routeId }}")
+            return false
+        }
         if (current.selectedRouteId == routeId) {
+            diag("selectRoute already selected routeId=$routeId")
             return true
         }
         val applied = if (current.routeOptions.size > 1) {
@@ -277,6 +303,7 @@ object RideNaviSession {
             true
         }
         if (!applied && current.routeOptions.size > 1) {
+            diag("selectRoute failed sdkRejected routeId=$routeId optionCount=${current.routeOptions.size}")
             return false
         }
         _uiState.value = current.copy(
@@ -290,23 +317,35 @@ object RideNaviSession {
                 RideNaviDisplayState(showMode = AMapNaviViewShowMode.SHOW_MODE_DISPLAY_OVERVIEW)
             )
         }
+        diag("selectRoute success routeId=$routeId applied=$applied")
         return true
     }
 
     fun endNavigation(stopGps: Boolean = true) {
+        diag("endNavigation begin stopGps=$stopGps state=${_uiState.value.summary()}")
         requiredLoadedViewId = null
         endPoint = null
         val navi = aMapNavi
-        runCatching { navi?.stopNavi() }
+        val stopNaviResult = runCatching { navi?.stopNavi() }
         val current = _uiState.value
         val gpsStarted = if (stopGps) {
-            runCatching { navi?.stopGPS() }
+            val stopGpsResult = runCatching { navi?.stopGPS() }
+            diag("endNavigation stopNavi=${stopNaviResult.isSuccess} stopGPS=${stopGpsResult.isSuccess} restartGps=false")
             false
         } else {
-            runCatching { navi?.stopGPS() }
+            val stopGpsResult = runCatching { navi?.stopGPS() }
             if (locationPermissionGranted && current.naviReady) {
-                navi?.startGPS() == true
+                val restarted = navi?.startGPS() == true
+                diag(
+                    "endNavigation stopNavi=${stopNaviResult.isSuccess} stopGPS=${stopGpsResult.isSuccess} " +
+                        "restartGps=$restarted"
+                )
+                restarted
             } else {
+                diag(
+                    "endNavigation stopNavi=${stopNaviResult.isSuccess} stopGPS=${stopGpsResult.isSuccess} " +
+                        "restartGps=false permission=$locationPermissionGranted naviReady=${current.naviReady}"
+                )
                 false
             }
         }
@@ -332,12 +371,19 @@ object RideNaviSession {
                 showMode = AMapNaviViewShowMode.SHOW_MODE_LOCK_CAR
             )
         )
+        diag("endNavigation done state=${_uiState.value.summary()}")
     }
 
     fun startGpsNavigation(): Boolean {
         val navi = aMapNavi ?: return false
         val state = _uiState.value
+        diag("startGpsNavigation request state=${state.summary()}")
         if (!canStartNavigationWithCurrentView(state)) {
+            diag(
+                "startGpsNavigation rejected routeReady=${state.routeReady} dest=${formatLatLng(state.destination)} " +
+                    "requiredViewLoaded=${state.requiredViewLoaded} requiredView=$requiredLoadedViewId " +
+                    "attached=${isRequiredViewAttached()} views=${viewSetSummary()}"
+            )
             return false
         }
         if (state.naviStarted && !state.isSimulating) {
@@ -358,6 +404,7 @@ object RideNaviSession {
             navi.startGPS() == true
         }
         if (!gpsStarted) {
+            diag("startGpsNavigation failed startGPS=false")
             _uiState.value = state.copy(
                 gpsStarted = false,
                 routeStatus = RideNaviRouteStatus.Failed
@@ -366,6 +413,7 @@ object RideNaviSession {
         }
         requiredLoadedViewId = null
         val started = runCatching { navi.startNavi(NaviType.GPS) }.getOrDefault(false)
+        diag("startGpsNavigation startNavi=$started gpsStarted=$gpsStarted selectedRoute=${state.selectedRouteId}")
         _uiState.value = state.copy(
             naviStarted = started,
             isSimulating = false,
@@ -388,7 +436,13 @@ object RideNaviSession {
     fun startSimulationNavigation(speedKmh: Int = DEFAULT_RIDE_EMULATOR_SPEED_KMH): Boolean {
         val navi = aMapNavi ?: return false
         val state = _uiState.value
+        diag("startSimulationNavigation request speed=$speedKmh state=${state.summary()}")
         if (!canStartNavigationWithCurrentView(state)) {
+            diag(
+                "startSimulationNavigation rejected routeReady=${state.routeReady} dest=${formatLatLng(state.destination)} " +
+                    "requiredViewLoaded=${state.requiredViewLoaded} requiredView=$requiredLoadedViewId " +
+                    "attached=${isRequiredViewAttached()} views=${viewSetSummary()}"
+            )
             return false
         }
         if (state.isSimulating && state.naviStarted) {
@@ -404,6 +458,7 @@ object RideNaviSession {
         runCatching { navi.setEmulatorNaviSpeed(speedKmh.coerceIn(10, 50)) }
         requiredLoadedViewId = null
         val started = runCatching { navi.startNavi(NaviType.EMULATOR) }.getOrDefault(false)
+        diag("startSimulationNavigation startNavi=$started selectedRoute=${state.selectedRouteId}")
         _uiState.value = state.copy(
             naviStarted = started,
             isSimulating = started,
@@ -459,6 +514,7 @@ object RideNaviSession {
         val current = _uiState.value
         val loaded = isRequiredViewLoaded()
         if (current.requiredViewLoaded != loaded) {
+            diag("refreshRequiredViewLoaded $loaded required=$requiredLoadedViewId views=${viewSetSummary()}")
             _uiState.value = current.copy(requiredViewLoaded = loaded)
         }
     }
@@ -466,9 +522,14 @@ object RideNaviSession {
     private fun startGpsIfNeeded() {
         val state = _uiState.value
         if (!locationPermissionGranted || !state.naviReady || state.gpsStarted) {
+            diag(
+                "startGpsIfNeeded skip permission=$locationPermissionGranted " +
+                    "naviReady=${state.naviReady} gpsStarted=${state.gpsStarted}"
+            )
             return
         }
         val started = aMapNavi?.startGPS() == true
+        diag("startGpsIfNeeded startGPS=$started state=${state.summary()}")
         _uiState.value = state.copy(
             gpsStarted = started,
             routeStatus = when {
@@ -483,21 +544,43 @@ object RideNaviSession {
         val state = _uiState.value
         val destination = endPoint ?: state.destination
         val navi = aMapNavi
-        if (!state.naviReady || state.pendingRoute || state.routeReady || destination == null || navi == null) {
+        val blockedReason = when {
+            !state.naviReady -> "navi_not_ready"
+            state.pendingRoute -> "pending_route"
+            state.routeReady -> "route_ready"
+            destination == null -> "destination_null"
+            navi == null -> "navi_null"
+            else -> null
+        }
+        if (blockedReason != null) {
+            diag("requestRouteIfPossible skip reason=$blockedReason dest=${formatLatLng(destination)} state=${state.summary()}")
             return
         }
+        navi ?: return
+        destination ?: return
         val naviLocation = state.lastNaviLocation
         if (!hasUsableNaviLocation(naviLocation)) {
+            diag("requestRouteIfPossible waitLocation reason=${locationDiagnostic(naviLocation)} state=${state.summary()}")
             if (state.routeStatus != RideNaviRouteStatus.WaitingLocation) {
                 _uiState.value = state.copy(routeStatus = RideNaviRouteStatus.WaitingLocation)
             }
             return
         }
-        val fromPoi = buildCurrentPoi(naviLocation) ?: return
+        val fromPoi = buildCurrentPoi(naviLocation) ?: run {
+            diag("requestRouteIfPossible abort fromPoi_null reason=${locationDiagnostic(naviLocation)}")
+            return
+        }
         val toPoi = NaviPoi(
             "目的地",
             LatLng(destination.latitude, destination.longitude),
             null
+        )
+        val attemptId = ++routeAttemptSeq
+        activeRouteAttemptId = attemptId
+        // 体检打点：记录每次真实发给高德 SDK 的算路请求，方便和回调/errorCode 对齐。
+        diag(
+            "routeRequest#$attemptId start strategy=MULTIPLE from=${formatLatLng(fromPoi.coordinate)} " +
+                "to=${formatLatLng(destination)} location=${locationDiagnostic(naviLocation)}"
         )
         _uiState.value = state.copy(
             destination = destination,
@@ -509,10 +592,19 @@ object RideNaviSession {
         )
         val success = runCatching {
             navi.calculateRideRoute(fromPoi, toPoi, TravelStrategy.MULTIPLE)
+        }.onFailure { error ->
+            diag("routeRequest#$attemptId calculateRideRoute MULTIPLE threw ${error.javaClass.simpleName}:${error.message}")
         }.getOrDefault(false)
+        diag("routeRequest#$attemptId calculateRideRoute MULTIPLE returned=$success")
         if (!success) {
-            val fallback = runCatching { navi.calculateRideRoute(destination) }.getOrDefault(false)
+            val fallback = runCatching { navi.calculateRideRoute(destination) }
+                .onFailure { error ->
+                    diag("routeRequest#$attemptId calculateRideRoute latLngFallback threw ${error.javaClass.simpleName}:${error.message}")
+                }
+                .getOrDefault(false)
+            diag("routeRequest#$attemptId calculateRideRoute latLngFallback returned=$fallback")
             if (!fallback) {
+                diag("routeRequest#$attemptId failed before callback both request methods returned false")
                 _uiState.value = _uiState.value.copy(
                     pendingRoute = false,
                     routeReady = false,
@@ -557,6 +649,25 @@ object RideNaviSession {
             return false
         }
         return true
+    }
+
+    private fun locationDiagnostic(location: AMapNaviLocation?): String {
+        val coord = location?.coord ?: return "missing_coord"
+        if (coord.latitude == 0.0 && coord.longitude == 0.0) {
+            return "zero_coord"
+        }
+        if (coord.latitude !in -80.0..80.0 || coord.longitude !in -180.0..180.0) {
+            return "invalid_coord lat=${coord.latitude} lng=${coord.longitude}"
+        }
+        val time = location.time ?: return "missing_time lat=${coord.latitude} lng=${coord.longitude}"
+        val ageMs = (System.currentTimeMillis() - time).coerceAtLeast(0L)
+        if (ageMs > MAX_LOCATION_AGE_MS) {
+            return "stale ageMs=$ageMs lat=${coord.latitude} lng=${coord.longitude} acc=${location.accuracy}"
+        }
+        if (location.accuracy > MAX_LOCATION_ACCURACY_METERS) {
+            return "poor_accuracy acc=${location.accuracy} ageMs=$ageMs lat=${coord.latitude} lng=${coord.longitude}"
+        }
+        return "usable ageMs=$ageMs acc=${location.accuracy} lat=${coord.latitude} lng=${coord.longitude} type=${location.locationType}"
     }
 
     private fun buildRouteOptions(
@@ -664,6 +775,7 @@ object RideNaviSession {
     private val naviListener = object : SimpleNaviListener() {
         override fun onInitNaviSuccess() {
             val current = _uiState.value
+            diag("onInitNaviSuccess state=${current.summary()} views=${viewSetSummary()}")
             _uiState.value = current.copy(
                 naviReady = true,
                 initFailed = false,
@@ -679,6 +791,7 @@ object RideNaviSession {
         }
 
         override fun onInitNaviFailure() {
+            diag("onInitNaviFailure")
             _uiState.value = _uiState.value.copy(
                 initFailed = true,
                 naviReady = false,
@@ -688,7 +801,12 @@ object RideNaviSession {
 
         override fun onCalculateRouteSuccess(routeResult: AMapCalcRouteResult?) {
             val current = _uiState.value
+            diag(
+                "routeCallback active=$activeRouteAttemptId newSuccess ${formatRouteResult(routeResult)} " +
+                    "paths=${routePathSummary()} state=${current.summary()}"
+            )
             if (endPoint == null && current.destination == null) {
+                diag("routeCallback active=$activeRouteAttemptId success ignored because destination cleared")
                 _uiState.value = current.copy(
                     pendingRoute = false,
                     routeReady = false,
@@ -730,6 +848,11 @@ object RideNaviSession {
             val selectedPath = routeOptions.firstOrNull { it.routeId == selectedRouteId }?.path
                 ?: fallbackPath
             val shouldKeepNavigating = current.naviStarted
+            diag(
+                "routeCallback active=$activeRouteAttemptId success built routeIds=$routeIds " +
+                    "optionIds=${routeOptions.map { it.routeId }} selected=$selectedRouteId " +
+                    "selectedPath=${selectedPath != null} fallbackPath=${fallbackPath != null}"
+            )
             _uiState.value = current.copy(
                 pendingRoute = false,
                 routeReady = selectedPath != null,
@@ -756,7 +879,12 @@ object RideNaviSession {
 
         override fun onCalculateRouteFailure(routeResult: AMapCalcRouteResult?) {
             val current = _uiState.value
+            diag(
+                "routeCallback active=$activeRouteAttemptId newFailure ${formatRouteResult(routeResult)} " +
+                    "paths=${routePathSummary()} state=${current.summary()}"
+            )
             if (endPoint == null && current.destination == null) {
+                diag("routeCallback active=$activeRouteAttemptId failure ignored because destination cleared")
                 _uiState.value = current.copy(
                     pendingRoute = false,
                     routeReady = false,
@@ -787,9 +915,29 @@ object RideNaviSession {
             )
         }
 
+        @Deprecated("Deprecated by AMap SDK but still may callback normally.")
+        override fun onCalculateRouteSuccess(routeIds: IntArray?) {
+            // 体检打点：官方文档说明旧回调已废弃但仍可能正常回调，本轮只记录不改变行为。
+            diag(
+                "routeCallback active=$activeRouteAttemptId legacySuccess routeIds=${routeIds?.joinToString()} " +
+                    "paths=${routePathSummary()} state=${_uiState.value.summary()}"
+            )
+        }
+
+        @Deprecated("Deprecated by AMap SDK but still may callback normally.")
+        override fun onCalculateRouteFailure(errorCode: Int) {
+            // 体检打点：确认是否有失败只走旧 int 回调，避免状态机卡在 pendingRoute。
+            diag(
+                "routeCallback active=$activeRouteAttemptId legacyFailure errorCode=$errorCode " +
+                    "paths=${routePathSummary()} state=${_uiState.value.summary()}"
+            )
+        }
+
         override fun onStartNavi(type: Int) {
             val current = _uiState.value
+            diag("onStartNavi type=$type state=${current.summary()}")
             if (endPoint == null && current.destination == null) {
+                diag("onStartNavi stop because destination cleared")
                 runCatching { aMapNavi?.stopNavi() }
                 return
             }
@@ -806,10 +954,16 @@ object RideNaviSession {
         }
 
         override fun onEndEmulatorNavi() {
+            diag("onEndEmulatorNavi")
             endNavigation(stopGps = false)
         }
 
         override fun onLocationChange(location: AMapNaviLocation?) {
+            val now = System.currentTimeMillis()
+            if (now - lastLocationDiagAtMs >= LOCATION_DIAG_INTERVAL_MS) {
+                lastLocationDiagAtMs = now
+                diag("onLocationChange ${locationDiagnostic(location)} state=${_uiState.value.summary()}")
+            }
             _uiState.value = _uiState.value.copy(lastNaviLocation = location)
             val state = _uiState.value
             if (!state.routeReady && !state.pendingRoute) {
@@ -822,12 +976,14 @@ object RideNaviSession {
         }
 
         override fun onArriveDestination() {
+            diag("onArriveDestination")
             endNavigation(stopGps = false)
         }
     }
 
     private const val MAX_LOCATION_AGE_MS = 15_000L
     private const val MAX_LOCATION_ACCURACY_METERS = 80f
+    private const val LOCATION_DIAG_INTERVAL_MS = 2_000L
     private const val DEFAULT_RIDE_EMULATOR_SPEED_KMH = 35
     private const val SINGLE_ROUTE_FALLBACK_ID = -1
     private const val DEFAULT_NAVI_TILT = 55
@@ -836,9 +992,46 @@ object RideNaviSession {
     const val MAX_NAVI_ZOOM = 20.5f
     const val NAVI_ZOOM_STEP = 0.1f
     private const val NAVI_ZOOM_EPSILON = 0.001f
+    private const val TAG = "GTNaviDiag"
 
     private fun normalizeNaviZoom(zoom: Float): Float {
         val stepped = (zoom / NAVI_ZOOM_STEP).roundToInt() * NAVI_ZOOM_STEP
         return stepped.coerceIn(MIN_NAVI_ZOOM, MAX_NAVI_ZOOM)
+    }
+
+    private fun diag(message: String) {
+        Log.i(TAG, message)
+    }
+
+    private fun RideNaviUiState.summary(): String {
+        return "status=$routeStatus pending=$pendingRoute ready=$routeReady started=$naviStarted " +
+            "sim=$isSimulating gps=$gpsStarted naviReady=$naviReady requiredLoaded=$requiredViewLoaded " +
+            "dest=${formatLatLng(destination)} selected=$selectedRouteId options=${routeOptions.map { it.routeId }}"
+    }
+
+    private fun viewSetSummary(): String {
+        return synchronized(viewLock) {
+            "required=$requiredLoadedViewId attached=${attachedViewIds.toList()} loaded=${loadedViewIds.toList()}"
+        }
+    }
+
+    private fun routePathSummary(): String {
+        val navi = aMapNavi
+        return "mapKeys=${navi?.naviPaths?.keys?.toList()} currentPath=${navi?.naviPath != null}"
+    }
+
+    private fun formatRouteResult(routeResult: AMapCalcRouteResult?): String {
+        routeResult ?: return "result=null"
+        return "errorCode=${routeResult.errorCode} desc=${routeResult.errorDescription} " +
+            "detail=${routeResult.errorDetail} calcType=${routeResult.calcRouteType} " +
+            "routeIds=${routeResult.routeid?.joinToString()}"
+    }
+
+    private fun formatLatLng(point: NaviLatLng?): String {
+        return point?.let { "${it.latitude},${it.longitude}" } ?: "null"
+    }
+
+    private fun formatLatLng(point: LatLng?): String {
+        return point?.let { "${it.latitude},${it.longitude}" } ?: "null"
     }
 }

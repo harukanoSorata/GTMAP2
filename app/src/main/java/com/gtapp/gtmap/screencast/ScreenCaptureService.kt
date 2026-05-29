@@ -197,9 +197,11 @@ class ScreenCaptureService : Service() {
 
     private fun startSecondaryCapture(cfg: ScreencastConfig) {
         if (isCaptureActive()) {
+            naviDiag("startSecondaryCapture update existing pipeline ${cfg.renderWidth}x${cfg.renderHeight}")
             updateConfig(cfg)
             return
         }
+        naviDiag("startSecondaryCapture begin ${cfg.renderWidth}x${cfg.renderHeight} encode=${cfg.width}x${cfg.height}")
         secondaryRetryUsed = false
         config = cfg
         resetAdaptiveBudget(cfg)
@@ -208,10 +210,12 @@ class ScreenCaptureService : Service() {
         try {
             startSecondaryCapturePipeline(cfg)
         } catch (_: Throwable) {
+            naviDiag("startSecondaryCapture pipeline threw")
             stopSelfSafely()
             return
         }
         ScreencastSession.setRunning(true)
+        naviDiag("startSecondaryCapture running=true")
     }
 
     private fun updateConfig(cfg: ScreencastConfig) {
@@ -320,9 +324,11 @@ class ScreenCaptureService : Service() {
     }
 
     private fun startSecondaryCapturePipeline(cfg: ScreencastConfig) {
+        naviDiag("startSecondaryCapturePipeline begin")
         stopActivePipeline()
         resetCaptureStats(cfg)
         if (!RideNaviSession.ensureInitialized(this)) {
+            naviDiag("startSecondaryCapturePipeline navi init failed")
             error("secondary_navi_init_failed")
         }
         val captureWidth = cfg.renderWidth
@@ -348,9 +354,11 @@ class ScreenCaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
         )
         val display = virtualDisplay?.display ?: error("secondary_display_missing")
+        naviDiag("startSecondaryCapturePipeline virtualDisplay displayId=${display.displayId}")
         showSecondaryPresentation(display)
         startFrameLoop(cfg)
         startFirstFrameWatchdog(cfg)
+        naviDiag("startSecondaryCapturePipeline done")
     }
 
     private fun showSecondaryPresentation(display: Display) {
@@ -358,8 +366,13 @@ class ScreenCaptureService : Service() {
         val mainHandler = Handler(mainLooper)
         fun attemptShow(attempt: Int) {
             if (virtualDisplay?.display != display || secondaryPresentation != null) {
+                naviDiag(
+                    "showSecondaryPresentation skip attempt=${attempt + 1} " +
+                        "displayMatches=${virtualDisplay?.display == display} hasPresentation=${secondaryPresentation != null}"
+                )
                 return
             }
+            naviDiag("showSecondaryPresentation attempt=${attempt + 1} displayId=${display.displayId}")
             val presentation = RideNaviPresentation(this, display)
             val shown = runCatching {
                 presentation.show()
@@ -371,6 +384,7 @@ class ScreenCaptureService : Service() {
             }.getOrDefault(false)
             if (shown) {
                 secondaryPresentation = presentation
+                naviDiag("showSecondaryPresentation success displayId=${display.displayId}")
                 return
             }
             if (attempt < SECONDARY_PRESENTATION_SHOW_ATTEMPTS - 1) {
@@ -380,6 +394,7 @@ class ScreenCaptureService : Service() {
                 )
             } else {
                 lastError = "secondary_presentation_attach_failed:${lastFailure?.javaClass?.simpleName ?: "unknown"}"
+                naviDiag("showSecondaryPresentation failed final lastError=$lastError")
                 ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
                 stopSelfSafely()
             }
@@ -426,12 +441,14 @@ class ScreenCaptureService : Service() {
     private fun startFirstFrameWatchdog(cfg: ScreencastConfig) {
         if (cfg.captureMode != CaptureMode.SECONDARY_NAV_DISPLAY) return
         firstFrameWatchdogJob?.cancel()
+        naviDiag("startFirstFrameWatchdog timeoutMs=$FIRST_FRAME_TIMEOUT_MS")
         firstFrameWatchdogJob = serviceScope.launch {
             delay(FIRST_FRAME_TIMEOUT_MS)
             if (firstFrameSeen || statsTotalFrames > 0L) return@launch
             if (!secondaryRetryUsed) {
                 secondaryRetryUsed = true
                 lastError = "first_frame_timeout_retry"
+                naviDiag("firstFrameWatchdog retry")
                 ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
                 runCatching { startSecondaryCapturePipeline(cfg) }
                     .onFailure {
@@ -442,6 +459,7 @@ class ScreenCaptureService : Service() {
                 return@launch
             }
             lastError = "first_frame_timeout:secondary_nav_display"
+            naviDiag("firstFrameWatchdog failed lastError=$lastError")
             ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
             stopSelfSafely()
         }
@@ -1428,6 +1446,7 @@ class ScreenCaptureService : Service() {
 
     companion object {
         private const val TAG = "GTScreenCapture"
+        private const val NAVI_DIAG_TAG = "GTNaviDiag"
         private const val ADAPTIVE_QUALITY_MIN = 0
         private const val ADAPTIVE_QUALITY_MAX = 100
         private const val BUDGET_WARMUP_MS = 5_000L
@@ -1588,6 +1607,10 @@ class ScreenCaptureService : Service() {
                 )
             }
         }
+    }
+
+    private fun naviDiag(message: String) {
+        Log.i(NAVI_DIAG_TAG, "ScreenCaptureService $message")
     }
 }
 

@@ -3,6 +3,7 @@ package com.gtapp.gtmap
 import android.app.Presentation
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.view.Display
 import android.view.View
 import com.amap.api.maps.MapView
@@ -42,6 +43,7 @@ class RideNaviPresentation(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        diag("onCreate display=${display.displayId} savedState=${savedInstanceState != null}")
         RideNaviSession.ensureInitialized(context)
         setContentView(R.layout.presentation_secondary_navigation)
         clockView = findViewById(R.id.secondary_clock)
@@ -78,9 +80,11 @@ class RideNaviPresentation(
         startClock()
         observeUiState()
         updateDisplayedMode(RideNaviSession.uiState.value)
+        diag("onCreate done")
     }
 
     override fun dismiss() {
+        diag("dismiss")
         clockJob?.cancel()
         clockJob = null
         locationViewHost?.pause()
@@ -113,6 +117,10 @@ class RideNaviPresentation(
                 !state.requiredViewLoaded
         )
         if (displayMode != nextMode) {
+            diag(
+                "displayMode $displayMode -> $nextMode status=${state.routeStatus} " +
+                    "pending=${state.pendingRoute} ready=${state.routeReady} requiredLoaded=${state.requiredViewLoaded}"
+            )
             displayMode = nextMode
             if (nextMode.showOfficialNavigation) {
                 navigationContainer?.visibility = View.VISIBLE
@@ -152,5 +160,10 @@ class RideNaviPresentation(
 
     companion object {
         const val VIEW_ID = "secondary_presentation"
+        private const val TAG = "GTNaviDiag"
+    }
+
+    private fun diag(message: String) {
+        Log.i(TAG, "Presentation $message")
     }
 }

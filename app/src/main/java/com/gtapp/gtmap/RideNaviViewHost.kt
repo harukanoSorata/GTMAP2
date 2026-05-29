@@ -2,6 +2,7 @@ package com.gtapp.gtmap
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -46,14 +47,17 @@ class RideNaviViewHost(
 
     fun create(savedInstanceState: Bundle?) {
         if (started) {
+            diag("create skip alreadyStarted")
             return
         }
         started = true
         if (!RideNaviSession.ensureInitialized(context)) {
             routeInfoView.text = context.getString(R.string.navi_init_failed)
+            diag("create failed navi init")
             return
         }
         viewCreated = true
+        diag("create begin savedState=${savedInstanceState != null}")
         naviView.onCreate(savedInstanceState)
         naviView.setAMapNaviViewListener(this)
         applyInitialViewOptions()
@@ -61,12 +65,15 @@ class RideNaviViewHost(
         observeSession()
         syncGpsInfoVisibility(force = true)
         syncCurrentViewState()
+        diag("create done")
     }
 
     fun resume() {
         if (!started || !viewCreated) {
+            diag("resume skip started=$started viewCreated=$viewCreated")
             return
         }
+        diag("resume")
         naviView.onResume()
         syncGpsInfoVisibility(force = true)
         startViewStateLoop()
@@ -74,8 +81,10 @@ class RideNaviViewHost(
 
     fun pause() {
         if (!started || !viewCreated) {
+            diag("pause skip started=$started viewCreated=$viewCreated")
             return
         }
+        diag("pause")
         syncJob?.cancel()
         syncJob = null
         naviView.onPause()
@@ -83,8 +92,10 @@ class RideNaviViewHost(
 
     fun destroy() {
         if (!started) {
+            diag("destroy skip notStarted")
             return
         }
+        diag("destroy viewCreated=$viewCreated")
         started = false
         syncJob?.cancel()
         syncJob = null
@@ -99,6 +110,10 @@ class RideNaviViewHost(
         scope.launch {
             RideNaviSession.uiState.collect { state ->
                 val routeInfoText = buildRouteInfoText(state)
+                diag(
+                    "observeUi status=${state.routeStatus} pending=${state.pendingRoute} ready=${state.routeReady} " +
+                        "requiredLoaded=${state.requiredViewLoaded} started=${state.naviStarted}"
+                )
                 routeInfoView.text = routeInfoText
                 updateLoadingState(state, routeInfoText)
                 if (showGpsInfo) {
@@ -256,6 +271,10 @@ class RideNaviViewHost(
             else -> true
         }
         overlay.visibility = if (shouldShowOverlay) View.VISIBLE else View.GONE
+        diag(
+            "loadingOverlay show=$shouldShowOverlay hasDest=$hasDestination text=$routeInfoText " +
+                "status=${state.routeStatus} requiredLoaded=${state.requiredViewLoaded}"
+        )
         val routePanel = routeInfoView.parent as? ViewGroup
         routePanel?.alpha = if (!hasDestination || shouldShowOverlay) 0f else 1f
         idleClockView?.visibility = if (hasDestination) View.GONE else View.VISIBLE
@@ -274,6 +293,7 @@ class RideNaviViewHost(
     }
 
     override fun onNaviMapMode(naviMode: Int) {
+        diag("onNaviMapMode mode=$naviMode")
         RideNaviSession.updateDisplayState(RideNaviDisplayState(naviMode = naviMode))
         syncCurrentViewState()
     }
@@ -291,6 +311,7 @@ class RideNaviViewHost(
     }
 
     override fun onNaviViewLoaded() {
+        diag("onNaviViewLoaded")
         RideNaviSession.markViewLoaded(viewId)
         syncCurrentViewState()
         applySecondaryUiTweaks()
@@ -299,11 +320,13 @@ class RideNaviViewHost(
     }
 
     override fun onMapTypeChanged(mapType: Int) {
+        diag("onMapTypeChanged mapType=$mapType")
         lastMapType = mapType
         RideNaviSession.updateDisplayState(RideNaviDisplayState(mapType = mapType))
     }
 
     override fun onNaviViewShowMode(mode: Int) {
+        diag("onNaviViewShowMode mode=$mode")
         lastShowMode = mode
         RideNaviSession.updateDisplayState(RideNaviDisplayState(showMode = mode))
     }
@@ -431,12 +454,17 @@ class RideNaviViewHost(
     }
 
     private companion object {
+        private const val TAG = "GTNaviDiag"
         const val VIEW_SYNC_INTERVAL_MS = 500L
         const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.675f
         const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
+    }
+
+    private fun diag(message: String) {
+        Log.i(TAG, "ViewHost[$viewId secondary=$isSecondaryDisplay] $message")
     }
 }
 
