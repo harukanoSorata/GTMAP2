@@ -355,6 +355,7 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_nextRoad_exit_expand)
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
+        scaleOfficialTurnPanels()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
@@ -374,12 +375,34 @@ class RideNaviViewHost(
         naviView.findViewById<View>(id)?.visibility = View.GONE
     }
 
+    private fun scaleOfficialTurnPanels() {
+        // 让高德官方布局先自行测量/排版，只对整块官方转向面板做视觉缩放；
+        // 不再改内部宽高、字号、箭头或路名，避免内容互相挤压。
+        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
+        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_top)
+        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand)
+        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed)
+    }
+
+    private fun scaleViewIfPresent(id: Int) {
+        val view = naviView.findViewById<View>(id) ?: return
+        view.pivotX = 0f
+        view.pivotY = 0f
+        if (view.scaleX != SECONDARY_TURN_PANEL_SCALE) {
+            view.scaleX = SECONDARY_TURN_PANEL_SCALE
+        }
+        if (view.scaleY != SECONDARY_TURN_PANEL_SCALE) {
+            view.scaleY = SECONDARY_TURN_PANEL_SCALE
+        }
+    }
+
     private fun dp(value: Int): Int {
         return (value * context.resources.displayMetrics.density).toInt()
     }
 
     private companion object {
         const val VIEW_SYNC_INTERVAL_MS = 500L
+        const val SECONDARY_TURN_PANEL_SCALE = 0.3f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
     }
 }
