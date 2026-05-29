@@ -378,14 +378,30 @@ class RideNaviViewHost(
     private fun scaleOfficialTurnPanels() {
         // 让高德官方布局先自行测量/排版，只对整块官方转向面板做视觉缩放；
         // 不再改内部宽高、字号、箭头或路名，避免内容互相挤压。
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_top)
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand)
-        scaleViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed)
+        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
+        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_top)
+        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand)
+        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed)
     }
 
-    private fun scaleViewIfPresent(id: Int) {
+    private fun scaleTurnPanelContainerIfPresent(id: Int) {
         val view = naviView.findViewById<View>(id) ?: return
+        val container = findDirectChildOfNaviView(view)
+        scaleView(container)
+    }
+
+    private fun findDirectChildOfNaviView(view: View): View {
+        var candidate = view
+        while (true) {
+            val parent = candidate.parent as? View ?: return candidate
+            if (parent == naviView) {
+                return candidate
+            }
+            candidate = parent
+        }
+    }
+
+    private fun scaleView(view: View) {
         view.pivotX = 0f
         view.pivotY = 0f
         if (view.scaleX != SECONDARY_TURN_PANEL_SCALE) {
