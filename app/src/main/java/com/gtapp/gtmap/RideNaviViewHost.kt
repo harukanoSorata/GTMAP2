@@ -395,6 +395,9 @@ class RideNaviViewHost(
         if (panel.scaleY != SECONDARY_NAVI_INFO_PANEL_SCALE) {
             panel.scaleY = SECONDARY_NAVI_INFO_PANEL_SCALE
         }
+        if (panel.translationY != SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX) {
+            panel.translationY = SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX
+        }
     }
 
     private fun findOfficialNaviInfoPanel(anchor: View): View? {
@@ -416,6 +419,7 @@ class RideNaviViewHost(
     private companion object {
         const val VIEW_SYNC_INTERVAL_MS = 500L
         const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.675f
+        const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
