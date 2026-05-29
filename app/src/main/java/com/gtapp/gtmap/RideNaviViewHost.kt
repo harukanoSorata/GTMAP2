@@ -355,7 +355,7 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_nextRoad_exit_expand)
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
-        scaleOfficialTurnPanels()
+        scaleOfficialNaviInfoPanels()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
@@ -375,41 +375,38 @@ class RideNaviViewHost(
         naviView.findViewById<View>(id)?.visibility = View.GONE
     }
 
-    private fun scaleOfficialTurnPanels() {
-        // 让高德官方布局先自行测量/排版，只对整块官方转向面板做视觉缩放；
-        // 不再改内部宽高、字号、箭头或路名，避免内容互相挤压。
-        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
-        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_top)
-        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand)
-        scaleTurnPanelContainerIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed)
+    private fun scaleOfficialNaviInfoPanels() {
+        // 边界：只缩高德官方 NaviInfoLayout_L/P 根节点。
+        // 不改 AMapNaviView、不改内部文字/箭头/路名/距离的 layoutParams，避免再次破坏官方测量。
+        scaleOfficialNaviInfoPanelFrom(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_left)
+        scaleOfficialNaviInfoPanelFrom(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_top)
+        scaleOfficialNaviInfoPanelFrom(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_expand)
+        scaleOfficialNaviInfoPanelFrom(com.amap.api.navi.R.id.navi_sdk_lbs_por_naviinfo_collapsed)
     }
 
-    private fun scaleTurnPanelContainerIfPresent(id: Int) {
-        val view = naviView.findViewById<View>(id) ?: return
-        val container = findDirectChildOfNaviView(view)
-        scaleView(container)
+    private fun scaleOfficialNaviInfoPanelFrom(anchorId: Int) {
+        val anchor = naviView.findViewById<View>(anchorId) ?: return
+        val panel = findOfficialNaviInfoPanel(anchor) ?: return
+        panel.pivotX = 0f
+        panel.pivotY = 0f
+        if (panel.scaleX != SECONDARY_NAVI_INFO_PANEL_SCALE) {
+            panel.scaleX = SECONDARY_NAVI_INFO_PANEL_SCALE
+        }
+        if (panel.scaleY != SECONDARY_NAVI_INFO_PANEL_SCALE) {
+            panel.scaleY = SECONDARY_NAVI_INFO_PANEL_SCALE
+        }
     }
 
-    private fun findDirectChildOfNaviView(view: View): View {
-        var candidate = view
-        while (true) {
-            val parent = candidate.parent as? View ?: return candidate
-            if (parent == naviView) {
-                return candidate
+    private fun findOfficialNaviInfoPanel(anchor: View): View? {
+        var current: View? = anchor
+        while (current != null && current != naviView) {
+            val className = current.javaClass.name
+            if (className == OFFICIAL_NAVI_INFO_LAYOUT_L || className == OFFICIAL_NAVI_INFO_LAYOUT_P) {
+                return current
             }
-            candidate = parent
+            current = current.parent as? View
         }
-    }
-
-    private fun scaleView(view: View) {
-        view.pivotX = 0f
-        view.pivotY = 0f
-        if (view.scaleX != SECONDARY_TURN_PANEL_SCALE) {
-            view.scaleX = SECONDARY_TURN_PANEL_SCALE
-        }
-        if (view.scaleY != SECONDARY_TURN_PANEL_SCALE) {
-            view.scaleY = SECONDARY_TURN_PANEL_SCALE
-        }
+        return null
     }
 
     private fun dp(value: Int): Int {
@@ -418,8 +415,10 @@ class RideNaviViewHost(
 
     private companion object {
         const val VIEW_SYNC_INTERVAL_MS = 500L
-        const val SECONDARY_TURN_PANEL_SCALE = 0.3f
+        const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.3f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
+        const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
+        const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
     }
 }
 
