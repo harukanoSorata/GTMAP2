@@ -2042,6 +2042,7 @@ private fun SettingsScreenReplica(
             RememberedPairingDevicesReplica(
                 darkMode = darkMode,
                 pairingState = pairingState,
+                showDebugDetails = showPairingDebugDetails,
                 modifier = Modifier.padding(top = 14.dp)
             )
         }
@@ -4218,6 +4219,7 @@ private fun PairingPhaseDetailsReplica(
 private fun RememberedPairingDevicesReplica(
     darkMode: Boolean,
     pairingState: PairingUiState,
+    showDebugDetails: Boolean,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -4251,16 +4253,18 @@ private fun RememberedPairingDevicesReplica(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = "${device.ip}:${device.port}",
-                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "BLE ${device.bleMac}",
-                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                            fontSize = 12.sp
-                        )
+                        if (showDebugDetails) {
+                            Text(
+                                text = "${device.ip}:${device.port}",
+                                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = "BLE ${device.bleMac}",
+                                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
             }
