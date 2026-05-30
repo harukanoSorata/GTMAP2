@@ -80,10 +80,10 @@ object DevicePairingCoordinator {
     private const val CONTROL_PORT = 37023
     private const val SOCKET_TIMEOUT_MS = 1000
     private const val DISCOVERY_WAIT_TIMEOUT_MS = 45000L
-    private const val LINK_UNSTABLE_TIMEOUT_MS = 3000L
-    private const val LINK_LOST_TIMEOUT_MS = 8000L
-    private const val AUTO_REPROVISION_COOLDOWN_MS = 15000L
-    private const val AUTO_REPROVISION_RETRY_DELAY_MS = 6000L
+    private const val LINK_UNSTABLE_TIMEOUT_MS = 1500L
+    private const val LINK_LOST_TIMEOUT_MS = 3000L
+    private const val AUTO_REPROVISION_COOLDOWN_MS = 3000L
+    private const val AUTO_REPROVISION_RETRY_DELAY_MS = 3000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
     private const val BLE_STATUS_READ_TIMEOUT_MS = 8000L
     private const val BLE_CHUNK_DATA_BYTES = 14
