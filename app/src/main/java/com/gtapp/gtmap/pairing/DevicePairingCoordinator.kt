@@ -79,13 +79,13 @@ object DevicePairingCoordinator {
     private const val DISCOVERY_PORT = 37022
     private const val CONTROL_PORT = 37023
     private const val SOCKET_TIMEOUT_MS = 1000
-    private const val DISCOVERY_WAIT_TIMEOUT_MS = 45000L
+    private const val DISCOVERY_WAIT_TIMEOUT_MS = 3000L
     private const val LINK_UNSTABLE_TIMEOUT_MS = 1500L
     private const val LINK_LOST_TIMEOUT_MS = 3000L
     private const val AUTO_REPROVISION_COOLDOWN_MS = 3000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 3000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
-    private const val BLE_STATUS_READ_TIMEOUT_MS = 8000L
+    private const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
     private const val BLE_CHUNK_DATA_BYTES = 14
     private const val HOTSPOT_24G_MAX_RETRIES = 3
     private const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
@@ -1209,15 +1209,10 @@ object DevicePairingCoordinator {
                 if (received == null) {
                     if (!acceptedOnce && now - startedAt >= DISCOVERY_WAIT_TIMEOUT_MS) {
                         Log.w(TAG, "Discovery timed out after ${DISCOVERY_WAIT_TIMEOUT_MS}ms")
-                        _state.value = _state.value.copy(
-                            phaseDetail = "等待发现包超时，正在回连 BLE 读取设备错误状态",
-                        )
-                        stopDiscoveryListener()
-                        readDeviceStatusAfterHandover(
+                        triggerAutoReprovision(
                             appContext = appContext,
-                            adapter = adapter,
                             payload = payload,
-                            fallbackDetail = "等待 ESP32 接入热点超时",
+                            detail = "超过 ${DISCOVERY_WAIT_TIMEOUT_MS / 1000} 秒未收到设备发现包，自动重新推送配网",
                         )
                         return@launch
                     }
