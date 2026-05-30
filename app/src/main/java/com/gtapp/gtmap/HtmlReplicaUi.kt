@@ -3426,7 +3426,8 @@ private fun HtmlBottomBar(
             .shadow(
                 elevation = if (darkMode) 0.dp else 10.dp
             )
-            .background(Color.White)
+            // 底边栏需要覆盖系统导航栏内边距区域，深色模式不能继续固定白底。
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
     ) {
         HorizontalDivider(color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6))
         Row(
@@ -3466,6 +3467,8 @@ private fun RowScope.BottomTabItemReplica(
     modifier: Modifier = Modifier
 ) {
     val tint = if (selected) HtmlReplicaColors.Primary else if (darkMode) Color(0xFF9CA3AF) else Color(0xFF6B7280)
+    // 深色模式选中态使用蓝色半透明底，避免原来的近黑色块和底栏混在一起。
+    val selectedBackground = if (darkMode) HtmlReplicaColors.Primary.copy(alpha = 0.20f) else Color(0xFFEFF6FF)
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
@@ -3477,11 +3480,7 @@ private fun RowScope.BottomTabItemReplica(
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
                 .background(
-                    if (selected) {
-                        if (darkMode) Color(0xFF0B214A) else Color(0xFFEFF6FF)
-                    } else {
-                        Color.Transparent
-                    }
+                    if (selected) selectedBackground else Color.Transparent
                 )
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
