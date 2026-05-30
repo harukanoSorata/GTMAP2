@@ -765,12 +765,12 @@ class MainActivity : ComponentActivity() {
                             searchError = null
                             searching = false
                         },
-                        onRequestNavigation = {
+                        onRequestNavigation = requestNavigation@{
                             if (!hasLocationPermission) {
                                 showLocationPermissionPrompt(
                                     onRequest = { activity.ensureLocationPermission() }
                                 )
-                                return@GtHtmlReplicaApp
+                                return@requestNavigation false
                             }
                             val destination = selectedDestination
                             if (destination == null) {
@@ -778,12 +778,17 @@ class MainActivity : ComponentActivity() {
                                     title = "请选择目的地",
                                     message = context.getString(R.string.error_select_destination)
                                 )
-                                return@GtHtmlReplicaApp
+                                return@requestNavigation false
                             }
-                            activity.startRideNavigation(
+                            val started = activity.startRideNavigation(
                                 destination = destination,
                                 preferSecondaryOnly = preferSecondaryNavigation
                             )
+                            if (started && preferSecondaryNavigation) {
+                                // 复用同一个副屏会话重新算路时，hasPhoneNavigationSession 不会重新跳变；这里主动回到手机控制页。
+                                phoneNavigationVisible = true
+                            }
+                            started
                         },
                         homePlace = savedHomePlace,
                         companyPlaces = savedCompanyPlaces,
@@ -851,11 +856,17 @@ class MainActivity : ComponentActivity() {
                                 showLocationPermissionPrompt(
                                     onRequest = { activity.ensureLocationPermission() }
                                 )
+                                false
                             } else {
-                                activity.startRideNavigation(
+                                val started = activity.startRideNavigation(
                                     destination = destination,
                                     preferSecondaryOnly = preferSecondaryNavigation
                                 )
+                                if (started && preferSecondaryNavigation) {
+                                    // 同上：收藏地点重新发起导航也必须显式恢复手机端副屏控制态。
+                                    phoneNavigationVisible = true
+                                }
+                                started
                             }
                         },
                         onSelectRoute = { routeId ->
@@ -1513,7 +1524,7 @@ class MainActivity : ComponentActivity() {
     private fun startRideNavigation(
         destination: SearchResultItem,
         preferSecondaryOnly: Boolean = false
-    ) {
+    ): Boolean {
         if (preferSecondaryOnly) {
             val started = RideNaviSession.requestNavigation(
                 context = applicationContext,
@@ -1527,7 +1538,7 @@ class MainActivity : ComponentActivity() {
                     message = getString(R.string.navi_init_failed)
                 )
             }
-            return
+            return started
         }
         val intent = Intent(this, RideNaviActivity::class.java).apply {
             putExtra(RideNaviActivity.EXTRA_END_LAT, destination.lat)
@@ -1535,6 +1546,7 @@ class MainActivity : ComponentActivity() {
         }
         startActivity(intent)
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        return true
     }
 }
 
@@ -1642,7 +1654,7 @@ private fun PhoneNavigationControlPane(
                     RouteOptionCard(
                         kind = kind,
                         option = option,
-                        selected = option?.routeId == selectedRouteId,
+                        selected = option != null && option.routeId == selectedRouteId,
                         onClick = { routeId ->
                             onSelectRoute(routeId)
                         }

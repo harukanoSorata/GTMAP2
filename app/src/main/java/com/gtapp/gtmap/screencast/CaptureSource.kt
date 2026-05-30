@@ -14,4 +14,7 @@ interface CaptureSource {
     fun start()
     fun stop()
     suspend fun capture(): CaptureFrame?
+
+
 }
+

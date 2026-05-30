@@ -196,7 +196,7 @@ fun GtHtmlReplicaApp(
     searchPerformed: Boolean,
     selectedDestination: SearchResultItem?,
     onSelectResult: (SearchResultItem) -> Unit,
-    onRequestNavigation: () -> Unit,
+    onRequestNavigation: () -> Boolean,
     homePlace: SearchResultItem?,
     companyPlaces: List<SearchResultItem>,
     frequentPlaces: List<SearchResultItem>,
@@ -207,7 +207,7 @@ fun GtHtmlReplicaApp(
     onAddFrequentPlace: (SearchResultItem) -> Unit,
     onRemoveFrequentPlace: (SearchResultItem) -> Unit,
     onSearchSavedPlace: (String, (List<SearchResultItem>) -> Unit, (String) -> Unit) -> Unit,
-    onNavigateToSavedPlace: (SearchResultItem) -> Unit,
+    onNavigateToSavedPlace: (SearchResultItem) -> Boolean,
     onSelectRoute: (Int) -> Unit,
     onStartNavigation: () -> Unit,
     onSimulateClick: () -> Unit,
@@ -304,8 +304,12 @@ fun GtHtmlReplicaApp(
         }
     }
 
-    LaunchedEffect(rideNaviState.routeStatus) {
-        if (rideNaviState.routeStatus == RideNaviRouteStatus.Failed) {
+    LaunchedEffect(rideNaviState.routeStatus, rideNaviState.destination) {
+        if (rideNaviState.destination == null ||
+            rideNaviState.routeStatus == RideNaviRouteStatus.Ready ||
+            rideNaviState.routeStatus == RideNaviRouteStatus.Navigating ||
+            rideNaviState.routeStatus == RideNaviRouteStatus.Failed
+        ) {
             routeLoadingVisible = false
         }
     }
@@ -397,7 +401,9 @@ fun GtHtmlReplicaApp(
                         if (navigationEnabled) {
                             routeLoadingStartAt = System.currentTimeMillis()
                             routeLoadingVisible = true
-                            onRequestNavigation()
+                            if (!onRequestNavigation()) {
+                                routeLoadingVisible = false
+                            }
                         } else {
                             searchPanelOpen = false
                             routeLoadingVisible = false
@@ -533,7 +539,9 @@ fun GtHtmlReplicaApp(
                         activeSavedPlaceCategory = null
                         routeLoadingStartAt = System.currentTimeMillis()
                         routeLoadingVisible = true
-                        onNavigateToSavedPlace(destination)
+                        if (!onNavigateToSavedPlace(destination)) {
+                            routeLoadingVisible = false
+                        }
                     } else {
                         onShowPrompt(
                             AppPromptState(
@@ -1546,7 +1554,7 @@ private fun ControlScreenReplica(
                                 darkMode = darkMode,
                                 kind = kind,
                                 option = option,
-                                selected = option?.routeId == selectedRouteId,
+                                selected = option != null && option.routeId == selectedRouteId,
                                 modifier = Modifier.weight(1f),
                                 placeholderText = if (rideNaviState.routeReady) "暂无该路线" else "等待路线",
                                 onClick = {
