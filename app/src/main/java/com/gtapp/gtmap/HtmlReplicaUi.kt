@@ -180,6 +180,9 @@ private object HtmlReplicaColors {
 // 临时隐藏设置页的“显示模式”入口，保留内部实现便于后续恢复。
 private const val SHOW_DISPLAY_MODE_SETTINGS = false
 
+// 临时隐藏“避开限行”占位设置，待功能实装后再恢复入口。
+private const val SHOW_AVOID_RESTRICTION_SETTINGS = false
+
 @Composable
 fun GtHtmlReplicaApp(
     darkMode: Boolean,
@@ -1993,17 +1996,20 @@ private fun SettingsScreenReplica(
                 LeadingBadge(darkMode = darkMode, icon = Icons.Default.Link, tint = HtmlReplicaColors.Primary)
                 Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(
-                        text = "设备配对",
+                        text = "设备配对与连接",
                         color = if (darkMode) Color.White else Color(0xFF111827),
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp
                     )
-                    Text(
-                        text = "状态: ${pairingStatusSummary(pairingState)}",
-                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                    if (showPairingDebugDetails) {
+                        // 配网状态摘要属于调试辅助信息，普通模式只保留添加设备入口。
+                        Text(
+                            text = "状态: ${pairingStatusSummary(pairingState)}",
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
                 }
             }
             Box(
@@ -2027,7 +2033,7 @@ private fun SettingsScreenReplica(
                         contentDescription = null
                     )
                     Text(
-                        text = "扫描设备二维码",
+                        text = "扫描二维码添加新设备",
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(start = 8.dp)
                     )
@@ -2079,44 +2085,46 @@ private fun SettingsScreenReplica(
             }
         }
 
-        HtmlCard(
-            darkMode = darkMode,
-            modifier = Modifier.padding(top = 16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        if (SHOW_AVOID_RESTRICTION_SETTINGS) {
+            HtmlCard(
+                darkMode = darkMode,
+                modifier = Modifier.padding(top = 16.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Route,
-                            contentDescription = null,
-                            tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                            modifier = Modifier.size(18.dp)
-                        )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Route,
+                                contentDescription = null,
+                                tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "避开限行",
+                                color = if (darkMode) Color.White else Color(0xFF111827),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                            FeatureTagChip(
+                                darkMode = darkMode,
+                                text = "未实装",
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
                         Text(
-                            text = "避开限行",
-                            color = if (darkMode) Color.White else Color(0xFF111827),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                        FeatureTagChip(
-                            darkMode = darkMode,
-                            text = "未实装",
-                            modifier = Modifier.padding(start = 8.dp)
+                            text = "自动避开当前限行路段",
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(top = 8.dp)
                         )
                     }
-                    Text(
-                        text = "自动避开当前限行路段",
-                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                    DisabledSwitchReplica(darkMode = darkMode)
                 }
-                DisabledSwitchReplica(darkMode = darkMode)
             }
         }
 
@@ -4164,22 +4172,7 @@ private fun PairingPhaseDetailsReplica(
     modifier: Modifier = Modifier
 ) {
     if (!visible) {
-        pairingState.phaseDetail?.takeIf { it.isNotBlank() }?.let { detail ->
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
-                    .padding(12.dp)
-            ) {
-                Text(
-                    text = detail,
-                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
-                )
-            }
-        }
+        // 普通用户不显示配网阶段状态，避免把调试用链路细节露在设备配对卡片里。
         return
     }
     // 配对明细包含热点密码、MAC、端口等调试信息，仅在工厂调试模式下展示。
@@ -4239,18 +4232,39 @@ private fun RememberedPairingDevicesReplica(
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 pairingState.rememberedDevices.forEach { device ->
+                    // 已配对设备只展示短设备号，隐藏 GTSTREAM 前缀和连接参数。
+                    val shortDeviceId = device.deviceId.substringAfterLast('_', device.deviceId)
+                    // 当前已连接的记忆设备使用强调样式，方便用户确认正在工作的设备。
+                    val isConnectedRememberedDevice =
+                        pairingState.status == PairingStatus.DeviceReady &&
+                            (
+                                pairingState.deviceId == device.deviceId ||
+                                    (pairingState.deviceId.isBlank() && pairingState.discoveredIp == device.ip)
+                            )
+                    val cardColor = when {
+                        isConnectedRememberedDevice && darkMode -> Color(0xFF1D4ED8).copy(alpha = 0.18f)
+                        isConnectedRememberedDevice -> Color(0xFFE0ECFF)
+                        darkMode -> HtmlReplicaColors.PanelDark
+                        else -> HtmlReplicaColors.PanelLight
+                    }
+                    val titleColor = when {
+                        isConnectedRememberedDevice -> Color(0xFF1D4ED8)
+                        darkMode -> Color.White
+                        else -> Color(0xFF111827)
+                    }
+                    val titleFontSize = if (isConnectedRememberedDevice) 16.sp else 13.sp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
+                            .background(cardColor)
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = device.deviceId,
-                            color = if (darkMode) Color.White else Color(0xFF111827),
-                            fontSize = 13.sp,
+                            text = shortDeviceId,
+                            color = titleColor,
+                            fontSize = titleFontSize,
                             fontWeight = FontWeight.Bold
                         )
                         if (showDebugDetails) {
@@ -4268,12 +4282,15 @@ private fun RememberedPairingDevicesReplica(
                     }
                 }
             }
-            Text(
-                text = "当前阶段暂不支持手动连接",
-                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(top = 8.dp)
-            )
+            if (showDebugDetails) {
+                // 手动连接能力提示仅供工厂调试定位流程状态，普通模式不展示。
+                Text(
+                    text = "当前阶段暂不支持手动连接",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
         }
     }
 }
