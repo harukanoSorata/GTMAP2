@@ -177,6 +177,9 @@ private object HtmlReplicaColors {
     val SubtitleDark = Color(0xFF9CA3AF)
 }
 
+// 临时隐藏设置页的“显示模式”入口，保留内部实现便于后续恢复。
+private const val SHOW_DISPLAY_MODE_SETTINGS = false
+
 @Composable
 fun GtHtmlReplicaApp(
     darkMode: Boolean,
@@ -276,6 +279,8 @@ fun GtHtmlReplicaApp(
     var advancedWarningChecked by rememberSaveable { mutableStateOf(false) }
     var advancedCountdown by rememberSaveable { mutableIntStateOf(8) }
     var regionTapCount by rememberSaveable { mutableIntStateOf(0) }
+    // 工厂调试模式只控制调试信息显隐，不参与设备配对业务流程。
+    var factoryDebugModeEnabled by rememberSaveable { mutableStateOf(false) }
     var devSimEnabled by rememberSaveable { mutableStateOf(false) }
     var routeLoadingVisible by remember { mutableStateOf(false) }
     var routeLoadingStartAt by remember { mutableStateOf(0L) }
@@ -442,6 +447,7 @@ fun GtHtmlReplicaApp(
                     onSelectStreamMode = onSelectStreamMode,
                     onSelectDashboardMode = onSelectDashboardMode,
                     onOpenUserProfile = { showUserProfile = true },
+                    showPairingDebugDetails = factoryDebugModeEnabled,
                     advancedUnlocked = advancedOptionsUnlocked,
                     onOpenAdvancedOptions = { showAdvancedPanel = true }
                 )
@@ -583,6 +589,8 @@ fun GtHtmlReplicaApp(
                 sessionRunning = sessionRunning,
                 castEnabled = castEnabled,
                 sessionStats = sessionStats,
+                factoryDebugModeEnabled = factoryDebugModeEnabled,
+                onFactoryDebugModeChange = { factoryDebugModeEnabled = it },
                 devSimEnabled = devSimEnabled,
                 onDevSimEnabledChange = { devSimEnabled = it },
                 showGpsInfo = showGpsInfo,
@@ -1935,6 +1943,7 @@ private fun SettingsScreenReplica(
     onSelectStreamMode: () -> Unit,
     onSelectDashboardMode: () -> Unit,
     onOpenUserProfile: () -> Unit,
+    showPairingDebugDetails: Boolean,
     advancedUnlocked: Boolean,
     onOpenAdvancedOptions: () -> Unit
 ) {
@@ -2027,6 +2036,7 @@ private fun SettingsScreenReplica(
             PairingPhaseDetailsReplica(
                 darkMode = darkMode,
                 pairingState = pairingState,
+                visible = showPairingDebugDetails,
                 modifier = Modifier.padding(top = 12.dp)
             )
             RememberedPairingDevicesReplica(
@@ -2036,34 +2046,36 @@ private fun SettingsScreenReplica(
             )
         }
 
-        HtmlCard(
-            darkMode = darkMode,
-            modifier = Modifier.padding(top = 16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Cast,
-                    contentDescription = null,
-                    tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = "显示模式",
-                    color = if (darkMode) Color.White else Color(0xFF111827),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 16.sp,
-                    modifier = Modifier.padding(start = 8.dp)
+        if (SHOW_DISPLAY_MODE_SETTINGS) {
+            HtmlCard(
+                darkMode = darkMode,
+                modifier = Modifier.padding(top = 16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Cast,
+                        contentDescription = null,
+                        tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "显示模式",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+                ModeSegmentReplica(
+                    darkMode = darkMode,
+                    leftLabel = "仪表模式",
+                    rightLabel = "投屏模式",
+                    leftSelected = !streamModeSelected,
+                    onLeftClick = onSelectDashboardMode,
+                    onRightClick = onSelectStreamMode,
+                    modifier = Modifier.padding(top = 16.dp)
                 )
             }
-            ModeSegmentReplica(
-                darkMode = darkMode,
-                leftLabel = "仪表模式",
-                rightLabel = "投屏模式",
-                leftSelected = !streamModeSelected,
-                onLeftClick = onSelectDashboardMode,
-                onRightClick = onSelectStreamMode,
-                modifier = Modifier.padding(top = 16.dp)
-            )
         }
 
         HtmlCard(
@@ -2212,6 +2224,8 @@ private fun AdvancedOptionsScreenReplica(
     sessionRunning: Boolean,
     castEnabled: Boolean,
     sessionStats: ScreencastStats,
+    factoryDebugModeEnabled: Boolean,
+    onFactoryDebugModeChange: (Boolean) -> Unit,
     devSimEnabled: Boolean,
     onDevSimEnabledChange: (Boolean) -> Unit,
     showGpsInfo: Boolean,
@@ -2326,6 +2340,19 @@ private fun AdvancedOptionsScreenReplica(
 
             HtmlCard(darkMode = darkMode) {
                 SectionTitle(text = "控制中心挂载功能")
+                SwitchRowReplica(
+                    darkMode = darkMode,
+                    icon = Icons.Default.Tune,
+                    iconTint = Color(0xFFF97316),
+                    title = "工厂调试模式",
+                    subtitle = "显示配对调试明细，仅用于工厂和研发排查",
+                    checked = factoryDebugModeEnabled,
+                    onCheckedChange = onFactoryDebugModeChange
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                )
                 SwitchRowReplica(
                     darkMode = darkMode,
                     icon = Icons.Default.PlayCircle,
@@ -4132,8 +4159,29 @@ private fun DetailsBlock(
 private fun PairingPhaseDetailsReplica(
     darkMode: Boolean,
     pairingState: PairingUiState,
+    visible: Boolean,
     modifier: Modifier = Modifier
 ) {
+    if (!visible) {
+        pairingState.phaseDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+            Column(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = detail,
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
+        }
+        return
+    }
+    // 配对明细包含热点密码、MAC、端口等调试信息，仅在工厂调试模式下展示。
     Column(
         modifier = modifier
             .fillMaxWidth()
