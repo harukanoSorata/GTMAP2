@@ -4261,12 +4261,36 @@ private fun RememberedPairingDevicesReplica(
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = shortDeviceId,
-                            color = titleColor,
-                            fontSize = titleFontSize,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isConnectedRememberedDevice) {
+                                // 当前在线设备在设备号前补一个绿色标签，便于用户快速确认连接目标。
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (darkMode) Color(0xFF052E16) else Color(0xFFECFDF3))
+                                        .border(
+                                            width = 1.dp,
+                                            color = Color(0xFF22C55E),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(
+                                        text = "已连接",
+                                        color = if (darkMode) Color(0xFF86EFAC) else Color(0xFF15803D),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = shortDeviceId,
+                                color = titleColor,
+                                fontSize = titleFontSize,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         if (showDebugDetails) {
                             Text(
                                 text = "${device.ip}:${device.port}",
