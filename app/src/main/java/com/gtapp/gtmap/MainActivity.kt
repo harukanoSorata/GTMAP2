@@ -2,13 +2,17 @@ package com.gtapp.gtmap
 
 import android.Manifest
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -117,6 +121,24 @@ private enum class MainTab {
     Settings
 }
 
+private enum class PairingReadinessAction {
+    None,
+    RequestRuntimePermissions,
+    RequestEnableBluetooth,
+    OpenLocationSettings,
+    OpenWirelessSettings,
+    OpenAppPermissionSettings
+}
+
+private data class PairingReadinessCheck(
+    val ready: Boolean,
+    val action: PairingReadinessAction = PairingReadinessAction.None,
+    val title: String = "",
+    val message: String = "",
+    val confirmLabel: String = "知道了",
+    val missingPermissions: List<String> = emptyList()
+)
+
 class MainActivity : ComponentActivity() {
     private val hasLocationPermissionState = mutableStateOf(false)
     private val promptState = mutableStateOf<AppPromptState?>(null)
@@ -149,6 +171,7 @@ class MainActivity : ComponentActivity() {
             GTMAPTheme(darkTheme = darkModeEnabled, dynamicColor = false) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val context = this@MainActivity
+                    val activity = this@MainActivity
                     val hasLocationPermission = hasLocationPermissionState.value
                     val mapView = rememberMapViewWithLifecycle()
 
@@ -237,6 +260,60 @@ class MainActivity : ComponentActivity() {
                     }
                     var requestCameraPermission by remember {
                         mutableStateOf<(() -> Unit)?>(null)
+                    }
+                    var requestBluetoothEnable by remember {
+                        mutableStateOf<(() -> Unit)?>(null)
+                    }
+                    fun continueStartupAutoProvisioning() {
+                        if (DevicePairingCoordinator.prepareForAppLaunch(context)) {
+                            pendingStartupAutoProvision = false
+                            DevicePairingCoordinator.startRememberedAutoProvisioning(
+                                context,
+                                "APP 启动，自动创建热点并刷新设备配网"
+                            )
+                        } else {
+                            pendingStartupAutoProvision = true
+                        }
+                    }
+                    fun payloadFromPairingState(): PairingQrPayload? {
+                        val deviceId = pairingState.deviceId.takeIf { it.isNotBlank() } ?: return null
+                        val wifiMac = pairingState.wifiMac.takeIf { it.isNotBlank() } ?: return null
+                        val bleMac = pairingState.bleMac.takeIf { it.isNotBlank() } ?: return null
+                        return PairingQrPayload(
+                            deviceId = deviceId,
+                            wifiMac = wifiMac,
+                            bleMac = bleMac,
+                            version = 2
+                        )
+                    }
+                    fun continuePendingPairingIfReady() {
+                        val payload = pendingPairingPayload
+                        if (payload != null) {
+                            val readiness = activity.buildPairingReadinessCheck()
+                            if (readiness.ready) {
+                                pendingPairingPayload = null
+                                DevicePairingCoordinator.start(context, payload)
+                            } else {
+                                activity.showPairingReadinessPrompt(
+                                    check = readiness,
+                                    onRequestPermissions = requestPairingPermissions,
+                                    onRequestBluetooth = requestBluetoothEnable
+                                )
+                            }
+                            return
+                        }
+                        if (pendingStartupAutoProvision) {
+                            val readiness = activity.buildPairingReadinessCheck()
+                            if (readiness.ready) {
+                                continueStartupAutoProvisioning()
+                            } else {
+                                activity.showPairingReadinessPrompt(
+                                    check = readiness,
+                                    onRequestPermissions = requestPairingPermissions,
+                                    onRequestBluetooth = requestBluetoothEnable
+                                )
+                            }
+                        }
                     }
                     val screenCaptureLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.StartActivityForResult()
@@ -341,26 +418,6 @@ class MainActivity : ComponentActivity() {
                             true
                         }
                     }
-                    fun missingPairingPermissions(): List<String> {
-                        val permissions = mutableListOf<String>()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.NEARBY_WIFI_DEVICES
-                            ) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            permissions += Manifest.permission.NEARBY_WIFI_DEVICES
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                            ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.BLUETOOTH_CONNECT
-                            ) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            permissions += Manifest.permission.BLUETOOTH_CONNECT
-                        }
-                        return permissions
-                    }
                     val pairingPermissionLauncher = rememberLauncherForActivityResult(
                         ActivityResultContracts.RequestMultiplePermissions()
                     ) { result ->
@@ -369,26 +426,45 @@ class MainActivity : ComponentActivity() {
                         pendingPairingPayload = null
                         val denied = result.any { !it.value }
                         if (!denied && payload != null) {
-                            DevicePairingCoordinator.start(context, payload)
+                            val readiness = activity.buildPairingReadinessCheck()
+                            if (readiness.ready) {
+                                DevicePairingCoordinator.start(context, payload)
+                            } else {
+                                pendingPairingPayload = payload
+                                activity.showPairingReadinessPrompt(
+                                    check = readiness,
+                                    onRequestPermissions = requestPairingPermissions,
+                                    onRequestBluetooth = requestBluetoothEnable
+                                )
+                            }
                         } else if (!denied && pendingStartupAutoProvision) {
-                            pendingStartupAutoProvision = false
-                            if (DevicePairingCoordinator.prepareForAppLaunch(context)) {
-                                DevicePairingCoordinator.startRememberedAutoProvisioning(
-                                    context,
-                                    "APP 启动，自动创建热点并刷新设备配网"
+                            val readiness = activity.buildPairingReadinessCheck()
+                            if (readiness.ready) {
+                                continueStartupAutoProvisioning()
+                            } else {
+                                activity.showPairingReadinessPrompt(
+                                    check = readiness,
+                                    onRequestPermissions = requestPairingPermissions,
+                                    onRequestBluetooth = requestBluetoothEnable
                                 )
                             }
                         } else if (denied) {
-                            pendingStartupAutoProvision = false
-                            showPairingPermissionsPrompt(
-                                missingPermissions = result.filterValues { !it }.keys.toList(),
-                                onRequest = {
-                                    requestPairingPermissions?.invoke(
-                                        result.filterValues { !it }.keys.toList()
-                                    )
-                                }
+                            if (payload != null) {
+                                pendingPairingPayload = payload
+                            }
+                            val readiness = activity.buildPairingReadinessCheck()
+                            activity.showPairingReadinessPrompt(
+                                check = readiness,
+                                onRequestPermissions = requestPairingPermissions,
+                                onRequestBluetooth = requestBluetoothEnable
                             )
                         }
+                    }
+                    val bluetoothEnableLauncher = rememberLauncherForActivityResult(
+                        ActivityResultContracts.StartActivityForResult()
+                    ) {
+                        permissionRefreshTick.value += 1
+                        continuePendingPairingIfReady()
                     }
                     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
                         val raw = result.contents
@@ -403,12 +479,13 @@ class MainActivity : ComponentActivity() {
                             )
                             return@rememberLauncherForActivityResult
                         }
-                        val missingPermissions = missingPairingPermissions()
-                        if (missingPermissions.isNotEmpty()) {
+                        val readiness = activity.buildPairingReadinessCheck()
+                        if (!readiness.ready) {
                             pendingPairingPayload = payload
-                            showPairingPermissionsPrompt(
-                                missingPermissions = missingPermissions,
-                                onRequest = { requestPairingPermissions?.invoke(missingPermissions) }
+                            activity.showPairingReadinessPrompt(
+                                check = readiness,
+                                onRequestPermissions = requestPairingPermissions,
+                                onRequestBluetooth = requestBluetoothEnable
                             )
                         } else {
                             pendingPairingPayload = null
@@ -472,6 +549,13 @@ class MainActivity : ComponentActivity() {
                         markPermissionsRequested(arrayOf(Manifest.permission.CAMERA))
                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     }
+                    requestBluetoothEnable = {
+                        activity.launchIntentSafely(
+                            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),
+                            fallback = { activity.openBluetoothSettings() },
+                            launcher = { bluetoothEnableLauncher.launch(it) }
+                        )
+                    }
                     var mapInitialized by remember { mutableStateOf(false) }
                     var locationListenerSet by remember { mutableStateOf(false) }
                     var lastLocation by remember { mutableStateOf<Location?>(null) }
@@ -484,7 +568,6 @@ class MainActivity : ComponentActivity() {
                     var selectedDestination by remember { mutableStateOf<SearchResultItem?>(null) }
                     var suppressNextSearch by remember { mutableStateOf(false) }
                     var phoneNavigationVisible by rememberSaveable { mutableStateOf(false) }
-                    val activity = this@MainActivity
                     val permissionVersion = permissionRefreshTick.value
                     val hasPhoneNavigationSession = sessionRunning && rideNaviState.destination != null
                     val preferSecondaryNavigation =
@@ -549,17 +632,42 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(Unit) {
                         DevicePairingCoordinator.ensureRememberedDevicesLoaded(context)
                         delay(600)
-                        val missingPermissions = missingPairingPermissions()
-                        if (missingPermissions.isNotEmpty()) {
+                        val readiness = activity.buildPairingReadinessCheck()
+                        if (!readiness.ready) {
                             pendingStartupAutoProvision = true
-                            showPairingPermissionsPrompt(
-                                missingPermissions = missingPermissions,
-                                onRequest = { requestPairingPermissions?.invoke(missingPermissions) }
+                            activity.showPairingReadinessPrompt(
+                                check = readiness,
+                                onRequestPermissions = requestPairingPermissions,
+                                onRequestBluetooth = requestBluetoothEnable
                             )
-                        } else if (DevicePairingCoordinator.prepareForAppLaunch(context)) {
-                            DevicePairingCoordinator.startRememberedAutoProvisioning(
-                                context,
-                                "APP 启动，自动创建热点并刷新设备配网"
+                        } else {
+                            continueStartupAutoProvisioning()
+                        }
+                    }
+
+                    LaunchedEffect(permissionVersion) {
+                        if (permissionVersion <= 0) {
+                            return@LaunchedEffect
+                        }
+                        continuePendingPairingIfReady()
+                    }
+
+                    LaunchedEffect(pairingState.status, pairingState.errorDetail) {
+                        if (pairingState.status != PairingStatus.Error) {
+                            return@LaunchedEffect
+                        }
+                        if (!activity.shouldDiagnosePairingReadinessFailure(pairingState.errorDetail)) {
+                            return@LaunchedEffect
+                        }
+                        val readiness = activity.buildPairingReadinessCheck()
+                        if (!readiness.ready) {
+                            if (pendingPairingPayload == null) {
+                                pendingPairingPayload = payloadFromPairingState()
+                            }
+                            activity.showPairingReadinessPrompt(
+                                check = readiness,
+                                onRequestPermissions = requestPairingPermissions,
+                                onRequestBluetooth = requestBluetoothEnable
                             )
                         }
                     }
@@ -1092,6 +1200,204 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasFineLocationPermission(): Boolean {
+        return hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+
+    private fun missingPairingRuntimePermissions(): List<String> {
+        // 配网链路比地图定位更严格：Android 13 以下创建本地热点仍按精确定位兜底处理。
+        val permissions = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+        ) {
+            permissions += Manifest.permission.NEARBY_WIFI_DEVICES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        ) {
+            permissions += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !hasFineLocationPermission()) {
+            permissions += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        return permissions
+    }
+
+    private fun buildPairingReadinessCheck(): PairingReadinessCheck {
+        // 统一的配网前体检：先处理可弹系统授权框的问题，再处理系统总开关和热点占用。
+        val missingPermissions = missingPairingRuntimePermissions()
+        if (missingPermissions.isNotEmpty()) {
+            val openSettings = shouldOpenPermissionSettings(missingPermissions)
+            return PairingReadinessCheck(
+                ready = false,
+                action = if (openSettings) {
+                    PairingReadinessAction.OpenAppPermissionSettings
+                } else {
+                    PairingReadinessAction.RequestRuntimePermissions
+                },
+                title = "需要设备连接权限",
+                message = pairingPermissionMessage(missingPermissions),
+                confirmLabel = if (openSettings) "去设置" else "开启权限",
+                missingPermissions = missingPermissions
+            )
+        }
+
+        val bluetoothAdapter = getSystemService(BluetoothManager::class.java)?.adapter
+        if (bluetoothAdapter == null) {
+            return PairingReadinessCheck(
+                ready = false,
+                action = PairingReadinessAction.None,
+                title = "蓝牙不可用",
+                message = "这台手机没有可用的蓝牙适配器，无法通过 BLE 向设备下发配网信息。"
+            )
+        }
+        if (!isBluetoothEnabled(bluetoothAdapter)) {
+            return PairingReadinessCheck(
+                ready = false,
+                action = PairingReadinessAction.RequestEnableBluetooth,
+                title = "需要开启蓝牙",
+                message = "设备配网需要手机蓝牙保持开启。请在系统弹窗中允许开启蓝牙，然后回到 APP 继续连接。",
+                confirmLabel = "开启蓝牙"
+            )
+        }
+
+        if (!isLocationServicesEnabled()) {
+            return PairingReadinessCheck(
+                ready = false,
+                action = PairingReadinessAction.OpenLocationSettings,
+                title = "需要开启定位服务",
+                message = "部分安卓版本和国产 ROM 在创建手机本地热点或发现附近设备时要求系统定位服务保持开启。请打开定位后返回 APP。",
+                confirmLabel = "去开启"
+            )
+        }
+
+        if (isUserHotspotEnabledCompat()) {
+            return PairingReadinessCheck(
+                ready = false,
+                action = PairingReadinessAction.OpenWirelessSettings,
+                title = "请关闭系统热点",
+                message = "手机系统热点正在占用网络共享能力，APP 无法创建用于 ESP32 配网的本地热点。请关闭系统热点后返回 APP。",
+                confirmLabel = "去关闭"
+            )
+        }
+
+        return PairingReadinessCheck(ready = true)
+    }
+
+    private fun showPairingReadinessPrompt(
+        check: PairingReadinessCheck,
+        onRequestPermissions: ((List<String>) -> Unit)?,
+        onRequestBluetooth: (() -> Unit)?
+    ) {
+        if (check.ready) {
+            return
+        }
+        showPrompt(
+            AppPromptState(
+                title = check.title,
+                message = check.message,
+                tone = AppPromptTone.Warning,
+                confirmLabel = check.confirmLabel,
+                dismissLabel = "稍后",
+                onConfirm = {
+                    when (check.action) {
+                        PairingReadinessAction.None -> Unit
+                        PairingReadinessAction.RequestRuntimePermissions -> {
+                            onRequestPermissions?.invoke(check.missingPermissions)
+                        }
+                        PairingReadinessAction.RequestEnableBluetooth -> {
+                            onRequestBluetooth?.invoke() ?: openBluetoothSettings()
+                        }
+                        PairingReadinessAction.OpenLocationSettings -> {
+                            openLocationSettings()
+                        }
+                        PairingReadinessAction.OpenWirelessSettings -> {
+                            openWirelessSettings()
+                        }
+                        PairingReadinessAction.OpenAppPermissionSettings -> {
+                            openPermissionSettings(permissionTypeFor(check.missingPermissions))
+                        }
+                    }
+                }
+            )
+        )
+    }
+
+    private fun shouldDiagnosePairingReadinessFailure(errorDetail: String?): Boolean {
+        val detail = errorDetail.orEmpty().lowercase()
+        if (detail.isBlank()) {
+            return false
+        }
+        return listOf(
+            "bluetooth",
+            "permission",
+            "securityexception",
+            "hotspot",
+            "local-only",
+            "gatt",
+            "133"
+        ).any { detail.contains(it) }
+    }
+
+    private fun pairingPermissionMessage(missingPermissions: List<String>): String {
+        val names = missingPermissions.map { permission ->
+            when (permission) {
+                Manifest.permission.BLUETOOTH_CONNECT -> "蓝牙连接"
+                Manifest.permission.NEARBY_WIFI_DEVICES -> "附近设备"
+                Manifest.permission.ACCESS_FINE_LOCATION -> "精确定位"
+                else -> "必要"
+            }
+        }.distinct()
+        return "设备配网需要${names.joinToString("、")}权限。请在系统弹窗中点允许，APP 会继续完成配网。"
+    }
+
+    private fun permissionTypeFor(missingPermissions: List<String>): ManagedPermissionType {
+        return when {
+            missingPermissions.contains(Manifest.permission.NEARBY_WIFI_DEVICES) ->
+                ManagedPermissionType.NearbyDevices
+            missingPermissions.contains(Manifest.permission.BLUETOOTH_CONNECT) ->
+                ManagedPermissionType.BluetoothConnect
+            missingPermissions.contains(Manifest.permission.ACCESS_FINE_LOCATION) ->
+                ManagedPermissionType.Location
+            else -> ManagedPermissionType.BluetoothConnect
+        }
+    }
+
+    private fun isBluetoothEnabled(adapter: BluetoothAdapter): Boolean {
+        return runCatching { adapter.isEnabled }.getOrDefault(false)
+    }
+
+    private fun isLocationServicesEnabled(): Boolean {
+        val locationManager = getSystemService(LocationManager::class.java) ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            locationManager.isLocationEnabled
+        } else {
+            @Suppress("DEPRECATION")
+            locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    private fun isUserHotspotEnabledCompat(): Boolean {
+        val wifiManager = applicationContext.getSystemService(WifiManager::class.java) ?: return false
+        val enabled = runCatching {
+            val method = wifiManager.javaClass.methods.firstOrNull {
+                it.name == "isWifiApEnabled" && it.parameterTypes.isEmpty()
+            } ?: return@runCatching false
+            method.invoke(wifiManager) as? Boolean ?: false
+        }.getOrDefault(false)
+        if (enabled) {
+            return true
+        }
+        val apState = runCatching {
+            val method = wifiManager.javaClass.methods.firstOrNull {
+                it.name == "getWifiApState" && it.parameterTypes.isEmpty()
+            } ?: return@runCatching null
+            method.invoke(wifiManager) as? Int
+        }.getOrNull()
+        return apState == 12 || apState == 13
+    }
+
     private fun dismissPrompt() {
         promptState.value = null
     }
@@ -1415,7 +1721,59 @@ class MainActivity : ComponentActivity() {
                 Uri.fromParts("package", packageName, null)
             )
         }
-        startActivity(intent)
+        launchIntentSafely(intent, fallback = { openAppDetailsSettings() })
+    }
+
+    private fun openAppDetailsSettings() {
+        launchIntentSafely(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)
+            ),
+            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
+        )
+    }
+
+    private fun openBluetoothSettings() {
+        launchIntentSafely(
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
+        )
+    }
+
+    private fun openLocationSettings() {
+        launchIntentSafely(
+            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
+        )
+    }
+
+    private fun openWirelessSettings() {
+        launchIntentSafely(
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
+        )
+    }
+
+    private fun launchIntentSafely(
+        intent: Intent,
+        fallback: (() -> Unit)? = null,
+        launcher: ((Intent) -> Unit)? = null
+    ) {
+        val safeIntent = Intent(intent)
+        if (safeIntent.resolveActivity(packageManager) != null) {
+            runCatching {
+                if (launcher != null) {
+                    launcher(safeIntent)
+                } else {
+                    startActivity(safeIntent)
+                }
+            }.onFailure {
+                fallback?.invoke()
+            }
+        } else {
+            fallback?.invoke()
+        }
     }
 
     private fun parsePort(input: String): Int? {
