@@ -163,6 +163,14 @@ private enum class SavedPlaceCategory {
     Frequent
 }
 
+private enum class LegalDocumentType(
+    val title: String,
+    val body: String
+) {
+    UserAgreement("用户协议", USER_AGREEMENT_TEXT),
+    PrivacyPolicy("隐私协议", PRIVACY_POLICY_TEXT)
+}
+
 private object HtmlReplicaColors {
     val Primary = Color(0xFF0066FF)
     val PrimaryDark = Color(0xFF0052CC)
@@ -183,6 +191,130 @@ private const val SHOW_DISPLAY_MODE_SETTINGS = false
 
 // 临时隐藏“避开限行”占位设置，待功能实装后再恢复入口。
 private const val SHOW_AVOID_RESTRICTION_SETTINGS = false
+
+private const val USER_AGREEMENT_TEXT = """GTMAP 用户协议
+
+生效日期：2026-06-01
+
+欢迎使用 GTMAP。本协议用于说明你与 GTMAP 之间关于应用使用、设备连接、导航辅助和副屏投屏功能的基本约定。使用本应用即表示你已阅读并同意本协议。
+
+1. 服务内容
+
+GTMAP 提供地图浏览、地点搜索、路线规划、骑行导航辅助、ESP32 副屏设备配对、蓝牙配网、手机热点连接、屏幕投送、设备状态查看和相关设置管理功能。
+
+部分功能依赖手机系统能力、第三方地图服务、蓝牙、定位、相机、通知、网络、热点和前台服务。不同手机品牌、系统版本和省电策略可能影响功能表现。
+
+2. 使用要求
+
+你应确保在合法、安全的环境下使用本应用。骑行或驾驶过程中，请遵守交通法规，不要因操作手机或副屏设备影响安全。
+
+你需要保证连接的 ESP32 副屏设备、二维码、固件和网络环境来自可信来源。因连接未知设备、刷入未知固件或修改高级参数造成的异常，需由操作者自行承担风险。
+
+3. 权限与系统开关
+
+为了完成设备配对、导航和投屏，本应用可能请求相机、定位、蓝牙连接、附近设备、通知和网络相关权限。
+
+如果你拒绝或关闭相关权限，部分功能可能无法使用。例如：
+
+- 关闭相机权限后，无法扫描设备二维码。
+- 关闭蓝牙或蓝牙连接权限后，无法向设备下发配网信息。
+- 关闭定位权限或定位服务后，地图定位、路线规划或部分热点配网能力可能受限。
+- 关闭通知权限后，后台投屏和前台服务稳定性可能受影响。
+
+4. 高级选项与工厂调试
+
+高级选项、工厂调试模式、投屏参数、传输协议、OTA 上传和显示模式切换可能影响设备稳定性。请仅在理解相关风险或工作人员指导下使用。
+
+5. 第三方服务
+
+本应用可能使用高德地图及系统级蓝牙、Wi-Fi、定位、通知、媒体投影等能力。第三方服务可能根据其自身规则处理必要数据，并受其服务条款和隐私规则约束。
+
+6. 免责声明
+
+本应用提供导航辅助和设备连接能力，不承诺在所有道路、网络、手机 ROM、蓝牙环境、ESP32 固件版本下完全无误或持续可用。
+
+因网络异常、卫星定位漂移、手机省电策略、系统权限限制、第三方服务异常、设备固件问题或用户操作不当造成的中断、延迟、连接失败或显示异常，本应用将在合理范围内提供提示和恢复能力，但不承担超出法律规定范围的责任。
+
+7. 协议更新
+
+我们可能根据功能变化、系统要求或合规要求更新本协议。更新后将在应用内展示新的文本。继续使用本应用表示你接受更新后的协议。
+
+8. 联系与反馈
+
+如你对本协议或应用功能有疑问，可通过应用内意见反馈或项目维护渠道联系我们。"""
+
+private const val PRIVACY_POLICY_TEXT = """GTMAP 隐私政策
+
+生效日期：2026-06-01
+
+GTMAP 尊重并保护用户隐私。本政策说明应用在提供地图导航、副屏配对和投屏功能时可能涉及的数据类型、使用目的和保护方式。
+
+1. 我们可能处理的信息
+
+为实现应用功能，GTMAP 可能在本机处理以下信息：
+
+- 位置信息：用于地图定位、路线规划、导航状态和副屏导航显示。
+- 相机画面：仅用于扫描 ESP32 设备二维码，不会用于拍照存储。
+- 蓝牙设备信息：用于通过 BLE 连接 ESP32，并向设备写入配网信息。
+- 附近设备和网络信息：用于创建手机本地热点、发现 ESP32、记录设备 IP、端口、MAC 和设备标识。
+- 屏幕内容：在你主动开启投屏或副屏导航时，用于编码并发送到已连接设备。
+- 设备运行状态：包括配网阶段、投屏状态、帧率、码率、延迟、错误信息和高级调试信息。
+
+2. 信息使用目的
+
+上述信息仅用于：
+
+- 完成设备二维码扫描和蓝牙配网。
+- 创建或复用手机本地热点并等待 ESP32 接入。
+- 显示设备连接状态和已配对设备。
+- 提供地图定位、路线规划和骑行导航辅助。
+- 将导航画面或投屏画面发送到已连接副屏设备。
+- 诊断连接失败、权限缺失、蓝牙关闭、定位关闭或网络异常。
+
+3. 本地存储
+
+应用可能在本机保存已配对设备信息、投屏参数、导航显示设置、高级选项开关、权限请求记录和用户偏好。
+
+这些信息用于提升下次连接速度和恢复上次设置。卸载应用或清除应用数据通常会删除这些本地记录。
+
+4. 第三方 SDK 与系统服务
+
+应用使用高德地图相关能力提供地图、定位、路线和导航服务。高德地图 SDK 可能按照其隐私规则处理必要信息。
+
+应用还会调用 Android 系统提供的相机、蓝牙、Wi-Fi、定位、通知、媒体投影和前台服务能力。不同手机厂商 ROM 可能展示不同授权界面。
+
+5. 权限说明
+
+- 相机权限：用于扫描设备二维码。
+- 定位权限：用于地图定位、路线规划，以及部分安卓版本上的热点配网要求。
+- 蓝牙连接权限：用于连接 ESP32 并写入配网信息。
+- 附近设备权限：用于发现和连接附近设备。
+- 通知权限：用于前台服务和后台投屏提示。
+- 网络权限：用于地图服务、局域网发现和投屏传输。
+
+你可以在系统设置中关闭权限。关闭后，相关功能可能无法正常使用。
+
+6. 数据共享
+
+除实现地图导航、系统能力调用、设备连接和法律法规要求外，GTMAP 不会主动向无关第三方出售或共享你的个人信息。
+
+当你开启投屏时，屏幕内容会发送给已连接的副屏设备。请确保设备处于可信环境。
+
+7. 安全保护
+
+应用会尽量减少不必要的数据处理，并优先在本机保存配置和状态。调试信息默认隐藏，仅在你主动开启工厂调试模式时显示。
+
+8. 未成年人保护
+
+未成年人使用本应用应获得监护人同意，并在安全环境下使用导航和设备连接功能。
+
+9. 政策更新
+
+我们可能根据功能变化、系统要求或合规要求更新本政策。更新后的内容将在应用内展示。
+
+10. 联系与反馈
+
+如你对隐私政策或数据处理有疑问，可通过应用内意见反馈或项目维护渠道联系我们。"""
 
 @Composable
 fun GtHtmlReplicaApp(
@@ -280,6 +412,7 @@ fun GtHtmlReplicaApp(
     var showStreamStatus by rememberSaveable { mutableStateOf(false) }
     var showLoginModal by rememberSaveable { mutableStateOf(false) }
     var showAdvancedWarning by rememberSaveable { mutableStateOf(false) }
+    var activeLegalDocument by rememberSaveable { mutableStateOf<LegalDocumentType?>(null) }
     var advancedWarningChecked by rememberSaveable { mutableStateOf(false) }
     var advancedCountdown by rememberSaveable { mutableIntStateOf(8) }
     var regionTapCount by rememberSaveable { mutableIntStateOf(0) }
@@ -298,6 +431,7 @@ fun GtHtmlReplicaApp(
             showStreamStatus ||
             showAdvancedPanel ||
             showPermissionManager ||
+            activeLegalDocument != null ||
             activeSavedPlaceCategory != null ||
             showUserProfile ||
             showPhoneNavigationControl ||
@@ -313,6 +447,7 @@ fun GtHtmlReplicaApp(
             showStreamStatus -> showStreamStatus = false
             showAdvancedPanel -> showAdvancedPanel = false
             showPermissionManager -> showPermissionManager = false
+            activeLegalDocument != null -> activeLegalDocument = null
             activeSavedPlaceCategory != null -> activeSavedPlaceCategory = null
             showUserProfile -> showUserProfile = false
             showPhoneNavigationControl -> onHidePhoneNavigationControl()
@@ -544,6 +679,7 @@ fun GtHtmlReplicaApp(
                 onBack = { showUserProfile = false },
                 onLogout = { showLoginModal = true },
                 onOpenPermissionManager = { showPermissionManager = true },
+                onOpenLegalDocument = { activeLegalDocument = it },
                 onRegionClicked = {
                         regionTapCount += 1
                         if (regionTapCount >= 8) {
@@ -601,6 +737,17 @@ fun GtHtmlReplicaApp(
                         )
                     }
                 }
+            )
+        }
+
+        SlideInOverlay(
+            visible = activeLegalDocument != null,
+            darkMode = darkMode
+        ) {
+            LegalDocumentScreenReplica(
+                darkMode = darkMode,
+                document = activeLegalDocument ?: LegalDocumentType.UserAgreement,
+                onBack = { activeLegalDocument = null }
             )
         }
 
@@ -2204,6 +2351,7 @@ private fun UserProfileScreenReplica(
     onBack: () -> Unit,
     onLogout: () -> Unit,
     onOpenPermissionManager: () -> Unit,
+    onOpenLegalDocument: (LegalDocumentType) -> Unit,
     onRegionClicked: () -> Unit
 ) {
     FullScreenPanel(
@@ -2255,7 +2403,38 @@ private fun UserProfileScreenReplica(
 
             MixedSettingsCard(
                 darkMode = darkMode,
+                onOpenLegalDocument = onOpenLegalDocument,
                 onRegionClicked = onRegionClicked
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegalDocumentScreenReplica(
+    darkMode: Boolean,
+    document: LegalDocumentType,
+    onBack: () -> Unit
+) {
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = document.title,
+        titleColor = if (darkMode) Color.White else Color(0xFF111827),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .padding(bottom = 32.dp)
+        ) {
+            // 协议正文由 docs 下的 md 文件同步维护，APP 内使用纯文本渲染以避免引入额外解析依赖。
+            Text(
+                text = document.body,
+                color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
+                fontSize = 14.sp,
+                lineHeight = 22.sp
             )
         }
     }
@@ -4037,15 +4216,24 @@ private fun permissionTint(type: ManagedPermissionType): Color =
 @Composable
 private fun MixedSettingsCard(
     darkMode: Boolean,
+    onOpenLegalDocument: (LegalDocumentType) -> Unit,
     onRegionClicked: () -> Unit
 ) {
     HtmlCard(darkMode = darkMode) {
-        MixedSettingsRowReplica(darkMode = darkMode, label = "用户协议")
+        MixedSettingsRowReplica(
+            darkMode = darkMode,
+            label = "用户协议",
+            onClick = { onOpenLegalDocument(LegalDocumentType.UserAgreement) }
+        )
         HorizontalDivider(
             modifier = Modifier.padding(vertical = 16.dp),
             color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
         )
-        MixedSettingsRowReplica(darkMode = darkMode, label = "隐私协议")
+        MixedSettingsRowReplica(
+            darkMode = darkMode,
+            label = "隐私协议",
+            onClick = { onOpenLegalDocument(LegalDocumentType.PrivacyPolicy) }
+        )
         HorizontalDivider(
             modifier = Modifier.padding(vertical = 16.dp),
             color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
@@ -4107,10 +4295,15 @@ private fun MixedSettingsCard(
 @Composable
 private fun MixedSettingsRowReplica(
     darkMode: Boolean,
-    label: String
+    label: String,
+    onClick: (() -> Unit)? = null
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = onClick != null) {
+                onClick?.invoke()
+            },
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
