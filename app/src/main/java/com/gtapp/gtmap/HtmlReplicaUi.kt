@@ -1,6 +1,7 @@
 package com.gtapp.gtmap
 
 import android.location.Location
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -289,6 +290,39 @@ fun GtHtmlReplicaApp(
     var routeLoadingStartAt by remember { mutableStateOf(0L) }
     var loginSubmitting by rememberSaveable { mutableStateOf(false) }
     val navigationEnabled = pairingState.status == PairingStatus.DeviceReady
+
+    val hasLocalBackTarget =
+        appPromptState != null ||
+            showAdvancedWarning ||
+            showLoginModal ||
+            showStreamStatus ||
+            showAdvancedPanel ||
+            showPermissionManager ||
+            activeSavedPlaceCategory != null ||
+            showUserProfile ||
+            showPhoneNavigationControl ||
+            searchPanelOpen ||
+            selectedTab != HtmlReplicaTab.Home
+
+    BackHandler(enabled = hasLocalBackTarget) {
+        // 手机系统返回键按当前可见层级逐级收起，保持和左上角返回按钮一致的页面语义。
+        when {
+            appPromptState != null -> onDismissAppPrompt()
+            showAdvancedWarning -> showAdvancedWarning = false
+            showLoginModal && !loginSubmitting -> showLoginModal = false
+            showStreamStatus -> showStreamStatus = false
+            showAdvancedPanel -> showAdvancedPanel = false
+            showPermissionManager -> showPermissionManager = false
+            activeSavedPlaceCategory != null -> activeSavedPlaceCategory = null
+            showUserProfile -> showUserProfile = false
+            showPhoneNavigationControl -> onHidePhoneNavigationControl()
+            searchPanelOpen -> {
+                searchPanelOpen = false
+                onSearchKeywordChange("")
+            }
+            selectedTab != HtmlReplicaTab.Home -> selectedTab = HtmlReplicaTab.Home
+        }
+    }
 
     val liveStats by rememberUpdatedState(sessionStats)
     val liveRunning by rememberUpdatedState(sessionRunning)
