@@ -6,9 +6,12 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
+import com.amap.api.navi.AMapNaviViewOptions
+import com.amap.api.navi.enums.MapStyle
 import com.amap.api.navi.model.AMapNaviLocation
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import java.text.DateFormat
 import java.util.Date
+import java.lang.reflect.Field
 import kotlin.math.roundToInt
 
 @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -42,6 +46,9 @@ class RideNaviViewHost(
     private var showGpsInfo = false
     private var lastMapType: Int? = null
     private var lastShowMode: Int? = null
+    private var lastSecondaryEyrieNight: Boolean? = null
+    private var lastSecondaryEyrieApplied: Boolean? = null
+    private var lastUiNavigating = false
     private var syncJob: Job? = null
     private var lastSecondaryCenterY: Int? = null
 
@@ -76,6 +83,9 @@ class RideNaviViewHost(
         diag("resume")
         naviView.onResume()
         syncGpsInfoVisibility(force = true)
+        syncSecondaryEyrieNightRendering("resume")
+        naviView.postDelayed({ syncSecondaryEyrieNightRendering("resume+250") }, 250L)
+        naviView.postDelayed({ syncSecondaryEyrieNightRendering("resume+900") }, 900L)
         startViewStateLoop()
     }
 
@@ -119,6 +129,16 @@ class RideNaviViewHost(
                 if (showGpsInfo) {
                     gpsInfoView.text = formatRideNaviLocationInfo(state.lastNaviLocation)
                 }
+                val isNavigating = state.naviStarted ||
+                    state.isSimulating ||
+                    state.routeStatus == RideNaviRouteStatus.Navigating
+                if (isNavigating) {
+                    syncSecondaryEyrieNightRendering("uiStateNavigating")
+                    if (!lastUiNavigating) {
+                        scheduleSecondaryEyrieNightRendering("uiStateNavigationStart")
+                    }
+                }
+                lastUiNavigating = isNavigating
             }
         }
         scope.launch {
@@ -137,6 +157,7 @@ class RideNaviViewHost(
                 syncGpsInfoVisibility()
                 syncCurrentViewState()
                 applySecondaryUiTweaks()
+                syncSecondaryEyrieNightRendering("viewLoop")
                 delay(VIEW_SYNC_INTERVAL_MS)
             }
         }
@@ -144,10 +165,12 @@ class RideNaviViewHost(
 
     private fun syncCurrentViewState() {
         val options = naviView.viewOptions ?: return
+        val appMapType = appMapTypeFromSettings()
+        lastMapType = appMapType
         val snapshot = RideNaviDisplayState(
             naviMode = runCatching { naviView.naviMode }.getOrNull(),
             showMode = lastShowMode,
-            mapType = lastMapType,
+            mapType = appMapType,
             trafficLine = runCatching { options.isTrafficLine() }.getOrNull()
         )
         RideNaviSession.updateDisplayState(snapshot)
@@ -177,8 +200,7 @@ class RideNaviViewHost(
             }
         }
         state.isNightMode?.let { isNight ->
-            options.setAutoNaviViewNightMode(false)
-            options.setNaviNight(isNight)
+            applyNaviMapStyle(options, isNight)
             optionsChanged = true
         }
         state.tilt?.let { tilt ->
@@ -192,6 +214,9 @@ class RideNaviViewHost(
 
         if (optionsChanged) {
             naviView.setViewOptions(options)
+        }
+        state.isNightMode?.let {
+            syncSecondaryEyrieNightRendering("displayState")
         }
         state.showMode?.let { showMode ->
             if (lastShowMode != showMode) {
@@ -315,20 +340,25 @@ class RideNaviViewHost(
         RideNaviSession.markViewLoaded(viewId)
         syncCurrentViewState()
         applySecondaryUiTweaks()
+        syncSecondaryEyrieNightRendering("viewLoaded")
         naviView.postDelayed({ applySecondaryUiTweaks() }, 250L)
         naviView.postDelayed({ applySecondaryUiTweaks() }, 800L)
+        naviView.postDelayed({ syncSecondaryEyrieNightRendering("viewLoaded+250") }, 250L)
+        naviView.postDelayed({ syncSecondaryEyrieNightRendering("viewLoaded+1200") }, 1200L)
     }
 
     override fun onMapTypeChanged(mapType: Int) {
         diag("onMapTypeChanged mapType=$mapType")
-        lastMapType = mapType
-        RideNaviSession.updateDisplayState(RideNaviDisplayState(mapType = mapType))
+        // SDK 的 mapType 回调不能覆盖 APP 深色模式；副屏定位图也依赖这个全局状态。
+        lastMapType = appMapTypeFromSettings()
+        RideNaviSession.updateDisplayState(RideNaviDisplayState(mapType = lastMapType))
     }
 
     override fun onNaviViewShowMode(mode: Int) {
         diag("onNaviViewShowMode mode=$mode")
         lastShowMode = mode
         RideNaviSession.updateDisplayState(RideNaviDisplayState(showMode = mode))
+        syncSecondaryEyrieNightRendering("showModeChanged")
     }
 
     private fun applyInitialViewOptions() {
@@ -342,6 +372,12 @@ class RideNaviViewHost(
         }
         displayState.naviMode?.let { mode ->
             naviView.setNaviMode(mode)
+            optionsChanged = true
+        }
+        // 首帧前就把导航 View 切到 APP 指定的日夜模式，避免异显示屏先亮出日间底图。
+        displayState.isNightMode?.let { isNight ->
+            applyNaviMapStyle(options, isNight)
+            lastMapType = displayState.mapType
             optionsChanged = true
         }
         displayState.tilt?.let { tilt ->
@@ -366,6 +402,145 @@ class RideNaviViewHost(
             applyFineZoom(zoom)
         }
         applySecondaryUiTweaks()
+        displayState.isNightMode?.let {
+            syncSecondaryEyrieNightRendering("initialOptions")
+        }
+    }
+
+    private fun appMapTypeFromSettings(): Int {
+        return if (SettingsStore.isDarkModeEnabled(context)) {
+            RideNaviDisplayState.MAP_TYPE_NIGHT
+        } else {
+            RideNaviDisplayState.MAP_TYPE_DAY
+        }
+    }
+
+    private fun applyNaviMapStyle(options: AMapNaviViewOptions, isNight: Boolean) {
+        // 官方推荐用 setMapStyle 控制导航地图日夜样式；构造期和运行期都走同一入口。
+        options.setMapStyle(if (isNight) MapStyle.NIGHT else MapStyle.DAY, "")
+    }
+
+    private fun scheduleSecondaryEyrieNightRendering(reason: String) {
+        if (!isSecondaryDisplay) {
+            return
+        }
+        SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS.forEach { delayMs ->
+            naviView.postDelayed(
+                { syncSecondaryEyrieNightRendering("$reason+$delayMs") },
+                delayMs
+            )
+        }
+    }
+
+    private fun syncSecondaryEyrieNightRendering(reason: String) {
+        if (!isSecondaryDisplay) {
+            return
+        }
+        val isNight = SettingsStore.isDarkModeEnabled(context)
+        val targetMapType = if (isNight) {
+            AMap.MAP_TYPE_NAVI_NIGHT
+        } else {
+            AMap.MAP_TYPE_NAVI
+        }
+        val publicOptionsApplied = applyPublicNaviNightOptions(isNight)
+
+        val applied = runCatching {
+            val core = naviView.readPrivateField("core") ?: return@runCatching false
+            val innerNaviView = core.readPrivateField("ba") ?: return@runCatching false
+            applyReflectedNaviNightOptions(core, isNight)
+            applyReflectedNaviNightOptions(innerNaviView, isNight)
+            val sdkDayNightApplied = innerNaviView.invokeNoArg("updateDayNightMode") ||
+                innerNaviView.invokeNoArg("checkDayAndNight")
+            val mapTypeApplied = forceSecondaryNaviMapType(targetMapType)
+            val eyrieApplied = innerNaviView.readPrivateField("c")?.let { eyrieManager ->
+                val nightApplied = eyrieManager.invokeBoolean("updateMapViewIsNight", isNight)
+                eyrieManager.invokeNoArg("performTasksBeforeFrameRendering")
+                nightApplied
+            } ?: false
+            sdkDayNightApplied || mapTypeApplied || eyrieApplied
+        }.getOrDefault(false)
+
+        val appliedAny = publicOptionsApplied || applied
+        if (lastSecondaryEyrieNight != isNight || lastSecondaryEyrieApplied != appliedAny) {
+            lastSecondaryEyrieNight = isNight
+            lastSecondaryEyrieApplied = appliedAny
+            diag(
+                "secondaryEyrieNight reason=$reason isNight=$isNight " +
+                    "targetMapType=$targetMapType applied=$appliedAny"
+            )
+        }
+    }
+
+    private fun applyPublicNaviNightOptions(isNight: Boolean): Boolean {
+        return runCatching {
+            val options = naviView.viewOptions ?: return@runCatching false
+            val needsUpdate = options.needsNaviNightUpdate(isNight)
+            if (needsUpdate) {
+                applyNaviMapStyle(options, isNight)
+                naviView.setViewOptions(options)
+            }
+            needsUpdate
+        }.getOrDefault(false)
+    }
+
+    private fun applyReflectedNaviNightOptions(target: Any, isNight: Boolean): Boolean {
+        var applied = false
+        REFLECTED_NAVI_OPTIONS_FIELDS.forEach { fieldName ->
+            val options = target.readPrivateField(fieldName) as? AMapNaviViewOptions ?: return@forEach
+            if (options.needsNaviNightUpdate(isNight)) {
+                applied = true
+            }
+            applyNaviMapStyle(options, isNight)
+        }
+        return applied
+    }
+
+    private fun AMapNaviViewOptions.needsNaviNightUpdate(isNight: Boolean): Boolean {
+        val currentIsNight = runCatching { isNaviNight() }.getOrNull()
+        val currentIsAuto = runCatching { isAutoNaviViewNightMode() }.getOrNull()
+        return currentIsNight != isNight || currentIsAuto != false
+    }
+
+    private fun forceSecondaryNaviMapType(targetMapType: Int): Boolean {
+        return runCatching {
+            val map = naviView.map ?: return@runCatching false
+            val before = map.mapType
+            if (before != targetMapType) {
+                map.mapType = targetMapType
+            }
+            before != targetMapType || map.mapType == targetMapType
+        }.getOrDefault(false)
+    }
+
+    private fun Any.invokeNoArg(name: String): Boolean {
+        return runCatching {
+            javaClass.getMethod(name).invoke(this)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun Any.invokeBoolean(name: String, value: Boolean): Boolean {
+        return runCatching {
+            javaClass.getMethod(name, java.lang.Boolean.TYPE).invoke(this, value)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun Any.readPrivateField(name: String): Any? {
+        var type: Class<*>? = javaClass
+        while (type != null) {
+            val field = runCatching { type.getDeclaredField(name) }.getOrNull()
+            if (field != null) {
+                return field.getAccessibleValue(this)
+            }
+            type = type.superclass
+        }
+        return null
+    }
+
+    private fun Field.getAccessibleValue(target: Any): Any? {
+        isAccessible = true
+        return get(target)
     }
 
     private fun applySecondaryUiTweaks() {
@@ -461,6 +636,8 @@ class RideNaviViewHost(
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
+        val SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS = longArrayOf(0L, 120L, 350L, 900L, 1800L)
+        val REFLECTED_NAVI_OPTIONS_FIELDS = arrayOf("be", "mAMapNaviViewOptions")
     }
 
     private fun diag(message: String) {

@@ -1,6 +1,7 @@
 package com.gtapp.gtmap
 
 import android.content.Context
+import com.gtapp.gtmap.pairing.RemoteThemeMode
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
 import org.json.JSONArray
@@ -9,10 +10,13 @@ import org.json.JSONObject
 object SettingsStore {
     private const val PREFS_NAME = "gtmap_settings"
     private val DEFAULT_CAST_TRANSPORT = TransportMode.UDP
+    private const val DEFAULT_CAST_PREPROCESS_VALUE = 0
     // 低分辨率投屏是本轮性能验证留下的实验项：ESP32S3 端会把小 JPEG 拉伸回 800x480。
     // 实测画面明显发糊，所以当前默认保持 100%，只保留开关/数值以便后续重新评估。
     private const val DEFAULT_CAST_RESOLUTION_PERCENT = 100
     private const val LOW_RES_CAST_EXPERIMENT_ENABLED = false
+    private const val KEY_DARK_MODE_ENABLED = "dark_mode_enabled"
+    private const val KEY_REMOTE_THEME_MODE = "remote_theme_mode"
     private const val KEY_SHOW_GPS_INFO = "show_gps_info"
     private const val KEY_CAST_ENABLED = "cast_enabled"
     private const val KEY_STREAM_MODE_SELECTED = "stream_mode_selected"
@@ -34,6 +38,61 @@ object SettingsStore {
     private const val KEY_SAVED_COMPANY_PLACES = "saved_company_places"
     private const val KEY_SAVED_FREQUENT_PLACES = "saved_frequent_places"
     private const val KEY_ADVANCED_OPTIONS_UNLOCKED = "advanced_options_unlocked"
+    private const val AMAP_NAVI_PREFS_NAME = "NAVI_STRATEGY"
+    private const val AMAP_NAVI_KEY_DAY_NIGHT_MODE = "DAY_NIGHT_MODE"
+    private const val AMAP_NAVI_MAP_STYLE_DAY = 1
+    private const val AMAP_NAVI_MAP_STYLE_NIGHT = 2
+
+    fun isDarkModeEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DARK_MODE_ENABLED, false)
+    }
+
+    fun setDarkModeEnabled(context: Context, enabled: Boolean) {
+        syncAmapNaviDayNightMode(context, enabled)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DARK_MODE_ENABLED, enabled)
+            .putString(
+                KEY_REMOTE_THEME_MODE,
+                if (enabled) RemoteThemeMode.Night.wireValue else RemoteThemeMode.Day.wireValue
+            )
+            .apply()
+    }
+
+    fun getRemoteThemeMode(context: Context): RemoteThemeMode {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return when (prefs.getString(KEY_REMOTE_THEME_MODE, null)) {
+            RemoteThemeMode.Night.wireValue -> RemoteThemeMode.Night
+            RemoteThemeMode.Auto.wireValue -> RemoteThemeMode.Auto
+            RemoteThemeMode.Day.wireValue -> RemoteThemeMode.Day
+            else -> if (prefs.getBoolean(KEY_DARK_MODE_ENABLED, false)) {
+                RemoteThemeMode.Night
+            } else {
+                RemoteThemeMode.Day
+            }
+        }
+    }
+
+    fun setRemoteThemeMode(context: Context, mode: RemoteThemeMode, effectiveNight: Boolean) {
+        syncAmapNaviDayNightMode(context, effectiveNight)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_REMOTE_THEME_MODE, mode.wireValue)
+            .putBoolean(KEY_DARK_MODE_ENABLED, effectiveNight)
+            .apply()
+    }
+
+    fun syncAmapNaviDayNightMode(context: Context, enabled: Boolean) {
+        // 高德导航 SDK 初始化 AMapNaviView 时会读取这组内部偏好并覆盖传入的 ViewOptions。
+        context.getSharedPreferences(AMAP_NAVI_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(
+                AMAP_NAVI_KEY_DAY_NIGHT_MODE,
+                if (enabled) AMAP_NAVI_MAP_STYLE_NIGHT else AMAP_NAVI_MAP_STYLE_DAY
+            )
+            .apply()
+    }
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -147,8 +206,7 @@ object SettingsStore {
     }
 
     fun isCastGrayscale(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_CAST_GRAYSCALE, false)
+        return false
     }
 
     fun setCastGrayscale(context: Context, enabled: Boolean) {
@@ -195,48 +253,40 @@ object SettingsStore {
     }
 
     fun getCastPosterizeStep(context: Context): Int {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_POSTERIZE_STEP, 12)
-            .coerceIn(1, 32)
+        return DEFAULT_CAST_PREPROCESS_VALUE
     }
 
     fun setCastPosterizeStep(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_POSTERIZE_STEP, value.coerceIn(1, 32))
+            .putInt(KEY_CAST_POSTERIZE_STEP, value.coerceIn(0, 32))
             .apply()
     }
 
     fun getCastContrastPercent(context: Context): Int {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_CONTRAST_PERCENT, 100)
-            .coerceIn(100, 220)
+        return DEFAULT_CAST_PREPROCESS_VALUE
     }
 
     fun setCastContrastPercent(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_CONTRAST_PERCENT, value.coerceIn(100, 220))
+            .putInt(KEY_CAST_CONTRAST_PERCENT, value.coerceIn(0, 220))
             .apply()
     }
 
     fun getCastSaturationPercent(context: Context): Int {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_SATURATION_PERCENT, 155)
-            .coerceIn(100, 180)
+        return DEFAULT_CAST_PREPROCESS_VALUE
     }
 
     fun setCastSaturationPercent(context: Context, value: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_SATURATION_PERCENT, value.coerceIn(100, 180))
+            .putInt(KEY_CAST_SATURATION_PERCENT, value.coerceIn(0, 180))
             .apply()
     }
 
     fun getCastSharpenPercent(context: Context): Int {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_SHARPEN_PERCENT, 65)
-            .coerceIn(0, 100)
+        return DEFAULT_CAST_PREPROCESS_VALUE
     }
 
     fun setCastSharpenPercent(context: Context, value: Int) {
@@ -247,10 +297,7 @@ object SettingsStore {
     }
 
     fun getCastTransport(context: Context): TransportMode {
-        val stored = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_CAST_TRANSPORT, DEFAULT_CAST_TRANSPORT.name)
-        return runCatching { TransportMode.valueOf(stored ?: DEFAULT_CAST_TRANSPORT.name) }
-            .getOrDefault(DEFAULT_CAST_TRANSPORT)
+        return DEFAULT_CAST_TRANSPORT
     }
 
     fun setCastTransport(context: Context, mode: TransportMode) {

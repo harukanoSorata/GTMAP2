@@ -300,6 +300,40 @@ object RideNaviSession {
         }
     }
 
+    // 副屏/Service 入口没有 Compose 状态，统一从持久化的 APP 深色设置补齐地图日夜状态。
+    fun syncDarkModeFromSettings(context: Context) {
+        val isDarkMode = SettingsStore.isDarkModeEnabled(context)
+        SettingsStore.syncAmapNaviDayNightMode(context, isDarkMode)
+        val mapType = if (isDarkMode) {
+            RideNaviDisplayState.MAP_TYPE_NIGHT
+        } else {
+            RideNaviDisplayState.MAP_TYPE_DAY
+        }
+        updateDisplayState(RideNaviDisplayState(mapType = mapType))
+    }
+
+    fun toggleCurrentThemeAfterNaviStart(context: Context, targetNight: Boolean, reason: String) {
+        diag("toggleCurrentThemeAfterNaviStart reason=$reason targetNight=$targetNight")
+        applyNaviThemeForToggle(context, !targetNight)
+        mainHandler.postDelayed(
+            { applyNaviThemeForToggle(context, targetNight) },
+            NAVI_THEME_TOGGLE_BACK_DELAY_MS
+        )
+    }
+
+    private fun applyNaviThemeForToggle(context: Context, isNight: Boolean) {
+        SettingsStore.syncAmapNaviDayNightMode(context, isNight)
+        updateDisplayState(
+            RideNaviDisplayState(
+                mapType = if (isNight) {
+                    RideNaviDisplayState.MAP_TYPE_NIGHT
+                } else {
+                    RideNaviDisplayState.MAP_TYPE_DAY
+                }
+            )
+        )
+    }
+
     fun currentDestination(): NaviLatLng? = endPoint ?: _uiState.value.destination
 
     fun setPerspectiveMode(useThreeDimensionalView: Boolean) {
@@ -1125,6 +1159,7 @@ object RideNaviSession {
     private const val DEFAULT_RIDE_EMULATOR_SPEED_KMH = 35
     private const val SINGLE_ROUTE_FALLBACK_ID = -1
     private const val DEFAULT_NAVI_TILT = 55
+    private const val NAVI_THEME_TOGGLE_BACK_DELAY_MS = 120L
     const val DEFAULT_NAVI_ZOOM = 16f
     const val MIN_NAVI_ZOOM = 14.1f
     const val MAX_NAVI_ZOOM = 20.5f

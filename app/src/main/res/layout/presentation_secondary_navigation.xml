@@ -55,8 +55,8 @@
         android:layout_height="match_parent"
         android:visibility="visible">
 
-        <com.amap.api.navi.AMapNaviView
-            android:id="@+id/navi_view"
+        <FrameLayout
+            android:id="@+id/navi_view_container"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:keepScreenOn="true" />

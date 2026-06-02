@@ -6,8 +6,11 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Display
 import android.view.View
+import android.widget.FrameLayout
 import com.amap.api.maps.MapView
 import com.amap.api.navi.AMapNaviView
+import com.amap.api.navi.AMapNaviViewOptions
+import com.amap.api.navi.enums.MapStyle
 import android.widget.TextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +48,8 @@ class RideNaviPresentation(
         super.onCreate(savedInstanceState)
         diag("onCreate display=${display.displayId} savedState=${savedInstanceState != null}")
         RideNaviSession.ensureInitialized(context)
+        // 异显示屏由 Service 创建，进入布局前先补齐 APP 的日夜地图状态。
+        RideNaviSession.syncDarkModeFromSettings(context)
         setContentView(R.layout.presentation_secondary_navigation)
         clockView = findViewById(R.id.secondary_clock)
         locationContainer = findViewById(R.id.secondary_location_container)
@@ -60,10 +65,12 @@ class RideNaviPresentation(
             host.create(savedInstanceState)
         }
 
+        val naviView = createSecondaryNaviView()
+
         viewHost = RideNaviViewHost(
             context = context,
             viewId = VIEW_ID,
-            naviView = findViewById<AMapNaviView>(R.id.navi_view),
+            naviView = naviView,
             routeInfoView = findViewById<TextView>(R.id.route_info),
             gpsInfoView = findViewById<TextView>(R.id.gps_info),
             loadingOverlayView = findViewById<View>(R.id.navi_loading_overlay),
@@ -81,6 +88,30 @@ class RideNaviPresentation(
         observeUiState()
         updateDisplayedMode(RideNaviSession.uiState.value)
         diag("onCreate done")
+    }
+
+    private fun createSecondaryNaviView(): AMapNaviView {
+        val container = findViewById<FrameLayout>(R.id.navi_view_container)
+        val naviView = AMapNaviView(context, buildSecondaryNaviOptions()).apply {
+            id = R.id.navi_view
+            keepScreenOn = true
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        // 导航地图样式属于初始化参数，XML 默认构造会先按白天样式建图。
+        container.addView(naviView, 0)
+        return naviView
+    }
+
+    private fun buildSecondaryNaviOptions(): AMapNaviViewOptions {
+        return AMapNaviViewOptions().apply {
+            setMapStyle(
+                if (SettingsStore.isDarkModeEnabled(context)) MapStyle.NIGHT else MapStyle.DAY,
+                ""
+            )
+        }
     }
 
     override fun dismiss() {

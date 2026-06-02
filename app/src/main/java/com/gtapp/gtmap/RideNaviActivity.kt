@@ -74,6 +74,12 @@ class RideNaviActivity : ComponentActivity() {
                             message = getString(R.string.begin_navi_unavailable)
                         )
                     )
+                } else {
+                    RideNaviSession.toggleCurrentThemeAfterNaviStart(
+                        context = applicationContext,
+                        targetNight = SettingsStore.isDarkModeEnabled(applicationContext),
+                        reason = "activityGps"
+                    )
                 }
             }
         }
@@ -86,6 +92,12 @@ class RideNaviActivity : ComponentActivity() {
                             title = "暂时不能开始模拟",
                             message = getString(R.string.simulate_route_unavailable)
                         )
+                    )
+                } else {
+                    RideNaviSession.toggleCurrentThemeAfterNaviStart(
+                        context = applicationContext,
+                        targetNight = SettingsStore.isDarkModeEnabled(applicationContext),
+                        reason = "activitySimulation"
                     )
                 }
             }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class ScreencastStats(
     val fps: Float = 0f,
     val kbps: Float = 0f,
+
     val lastFrameBytes: Int = 0,
     val totalFrames: Long = 0,
     val totalBytes: Long = 0,

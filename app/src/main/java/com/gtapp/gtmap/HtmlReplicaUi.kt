@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Place
@@ -80,6 +81,7 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -130,6 +132,7 @@ import com.gtapp.gtmap.ota.OtaUpdateStage
 import com.gtapp.gtmap.ota.OtaUpdateUiState
 import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
+import com.gtapp.gtmap.pairing.RemoteThemeMode
 import com.gtapp.gtmap.screencast.ScreencastStats
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
@@ -140,6 +143,13 @@ import kotlinx.coroutines.delay
 private enum class HtmlReplicaTab {
     Home,
     Settings
+}
+
+enum class RemoteDisplayModeSelection {
+    Dashboard,
+    Stream,
+    Settings,
+    Ota,
 }
 
 private data class StreamPoint(
@@ -186,8 +196,13 @@ private object HtmlReplicaColors {
     val SubtitleDark = Color(0xFF9CA3AF)
 }
 
-// 临时隐藏设置页的“显示模式”入口，保留内部实现便于后续恢复。
+// 封印：显示模式切换只保留底层遥控能力，不在 APP 界面提供用户入口。
 private const val SHOW_DISPLAY_MODE_SETTINGS = false
+// 封印：投屏调试参数暂不开放给用户，避免误操作影响副屏稳定性。
+private const val SHOW_CAST_TRANSPORT_SETTINGS = false
+private const val SHOW_CAST_GRAYSCALE_SETTINGS = false
+private const val SHOW_CAST_RESOLUTION_SETTINGS = false
+private const val SHOW_CAST_PREPROCESS_SETTINGS = false
 
 // 临时隐藏“避开限行”占位设置，待功能实装后再恢复入口。
 private const val SHOW_AVOID_RESTRICTION_SETTINGS = false
@@ -372,8 +387,14 @@ fun GtHtmlReplicaApp(
     advancedOptionsUnlocked: Boolean,
     onUnlockAdvancedOptions: () -> Unit,
     streamModeSelected: Boolean,
+    remoteDisplayModeSelection: RemoteDisplayModeSelection,
+    remoteThemeMode: RemoteThemeMode,
+    remoteThemeEffectiveNight: Boolean,
+    onSelectRemoteThemeMode: (RemoteThemeMode) -> Unit,
     onSelectStreamMode: () -> Unit,
     onSelectDashboardMode: () -> Unit,
+    onSelectSettingsMode: () -> Unit,
+    onSelectOtaMode: () -> Unit,
     castEnabled: Boolean,
     sessionRunning: Boolean,
     sessionStats: ScreencastStats,
@@ -616,8 +637,14 @@ fun GtHtmlReplicaApp(
                     pairingState = pairingState,
                     onStartPairingClick = onStartPairingClick,
                     streamModeSelected = streamModeSelected,
+                    remoteDisplayModeSelection = remoteDisplayModeSelection,
+                    remoteThemeMode = remoteThemeMode,
+                    remoteThemeEffectiveNight = remoteThemeEffectiveNight,
+                    onSelectRemoteThemeMode = onSelectRemoteThemeMode,
                     onSelectStreamMode = onSelectStreamMode,
                     onSelectDashboardMode = onSelectDashboardMode,
+                    onSelectSettingsMode = onSelectSettingsMode,
+                    onSelectOtaMode = onSelectOtaMode,
                     onOpenUserProfile = { showUserProfile = true },
                     showPairingDebugDetails = factoryDebugModeEnabled,
                     advancedUnlocked = advancedOptionsUnlocked,
@@ -2124,8 +2151,14 @@ private fun SettingsScreenReplica(
     pairingState: PairingUiState,
     onStartPairingClick: () -> Unit,
     streamModeSelected: Boolean,
+    remoteDisplayModeSelection: RemoteDisplayModeSelection,
+    remoteThemeMode: RemoteThemeMode,
+    remoteThemeEffectiveNight: Boolean,
+    onSelectRemoteThemeMode: (RemoteThemeMode) -> Unit,
     onSelectStreamMode: () -> Unit,
     onSelectDashboardMode: () -> Unit,
+    onSelectSettingsMode: () -> Unit,
+    onSelectOtaMode: () -> Unit,
     onOpenUserProfile: () -> Unit,
     showPairingDebugDetails: Boolean,
     advancedUnlocked: Boolean,
@@ -2234,7 +2267,7 @@ private fun SettingsScreenReplica(
             )
         }
 
-        if (SHOW_DISPLAY_MODE_SETTINGS) {
+        if (SHOW_DISPLAY_MODE_SETTINGS && advancedUnlocked) {
             HtmlCard(
                 darkMode = darkMode,
                 modifier = Modifier.padding(top = 16.dp)
@@ -2254,15 +2287,52 @@ private fun SettingsScreenReplica(
                         modifier = Modifier.padding(start = 8.dp)
                     )
                 }
-                ModeSegmentReplica(
-                    darkMode = darkMode,
-                    leftLabel = "仪表模式",
-                    rightLabel = "投屏模式",
-                    leftSelected = !streamModeSelected,
-                    onLeftClick = onSelectDashboardMode,
-                    onRightClick = onSelectStreamMode,
-                    modifier = Modifier.padding(top = 16.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    RemoteModeButtonReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Speed,
+                        label = "仪表",
+                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Dashboard,
+                        onClick = onSelectDashboardMode,
+                        modifier = Modifier.weight(1f)
+                    )
+                    RemoteModeButtonReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Cast,
+                        label = "投屏",
+                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Stream,
+                        onClick = onSelectStreamMode,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    RemoteModeButtonReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Settings,
+                        label = "设置",
+                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Settings,
+                        onClick = onSelectSettingsMode,
+                        modifier = Modifier.weight(1f)
+                    )
+                    RemoteModeButtonReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.PowerSettingsNew,
+                        label = "OTA",
+                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Ota,
+                        onClick = onSelectOtaMode,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
@@ -2313,33 +2383,69 @@ private fun SettingsScreenReplica(
             darkMode = darkMode,
             modifier = Modifier.padding(top = 16.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LeadingBadge(
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LeadingBadge(
+                            darkMode = darkMode,
+                            icon = Icons.Default.Palette,
+                            tint = HtmlReplicaColors.Primary
+                        )
+                        Column(modifier = Modifier.padding(start = 12.dp)) {
+                            Text(
+                                text = "主题切换",
+                                color = if (darkMode) Color.White else Color(0xFF111827),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = when (remoteThemeMode) {
+                                    RemoteThemeMode.Day -> "白天"
+                                    RemoteThemeMode.Night -> "黑夜"
+                                    RemoteThemeMode.Auto -> if (remoteThemeEffectiveNight) "自动：黑夜" else "自动：白天"
+                                },
+                                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    RemoteModeButtonReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.WbSunny,
+                        label = "白天",
+                        selected = remoteThemeMode == RemoteThemeMode.Day,
+                        onClick = { onSelectRemoteThemeMode(RemoteThemeMode.Day) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    RemoteModeButtonReplica(
                         darkMode = darkMode,
                         icon = Icons.Default.DarkMode,
-                        tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563)
+                        label = "黑夜",
+                        selected = remoteThemeMode == RemoteThemeMode.Night,
+                        onClick = { onSelectRemoteThemeMode(RemoteThemeMode.Night) },
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "深色模式",
-                        color = if (darkMode) Color.White else Color(0xFF111827),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        modifier = Modifier.padding(start = 12.dp)
+                    RemoteModeButtonReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Tune,
+                        label = "自动",
+                        selected = remoteThemeMode == RemoteThemeMode.Auto,
+                        onClick = { onSelectRemoteThemeMode(RemoteThemeMode.Auto) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                Switch(
-                    checked = darkMode,
-                    onCheckedChange = onDarkModeChange,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = HtmlReplicaColors.Primary
-                    )
-                )
             }
         }
     }
@@ -2601,48 +2707,54 @@ private fun AdvancedOptionsScreenReplica(
 
             HtmlCard(darkMode = darkMode) {
                 SectionTitle(text = "投屏与差分控制")
-                Text(
-                    text = "传输协议",
-                    color = if (darkMode) Color.White else Color(0xFF111827),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = if (castTransport == TransportMode.UDP) {
-                        "UDP 37020，实时优先，默认链路"
-                    } else {
-                        "KCP 37021，可靠有序，可能补旧帧"
-                    },
-                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-                ModeSegmentReplica(
-                    darkMode = darkMode,
-                    leftLabel = "UDP",
-                    rightLabel = "KCP",
-                    leftSelected = castTransport == TransportMode.UDP,
-                    onLeftClick = { onCastTransportChange(TransportMode.UDP) },
-                    onRightClick = { onCastTransportChange(TransportMode.KCP) },
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
-                )
-                SwitchRowReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Image,
-                    iconTint = Color(0xFF6B7280),
-                    title = "灰度模式",
-                    subtitle = "强制黑白传输，大幅降低带宽",
-                    checked = castGrayscale,
-                    onCheckedChange = onCastGrayscaleChange
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
-                )
+                if (SHOW_CAST_TRANSPORT_SETTINGS) {
+                    // 封印入口：传输协议切换暂不开放给用户，底层固定走默认 UDP。
+                    Text(
+                        text = "传输协议",
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (castTransport == TransportMode.UDP) {
+                            "UDP 37020，实时优先，默认链路"
+                        } else {
+                            "KCP 37021，可靠有序，可能补旧帧"
+                        },
+                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    ModeSegmentReplica(
+                        darkMode = darkMode,
+                        leftLabel = "UDP",
+                        rightLabel = "KCP",
+                        leftSelected = castTransport == TransportMode.UDP,
+                        onLeftClick = { onCastTransportChange(TransportMode.UDP) },
+                        onRightClick = { onCastTransportChange(TransportMode.KCP) },
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                }
+                if (SHOW_CAST_GRAYSCALE_SETTINGS) {
+                    // 封印入口：灰度模式暂不开放给用户，默认关闭。
+                    SwitchRowReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Image,
+                        iconTint = Color(0xFF6B7280),
+                        title = "灰度模式",
+                        subtitle = "强制黑白传输，大幅降低带宽",
+                        checked = castGrayscale,
+                        onCheckedChange = onCastGrayscaleChange
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                }
                 SliderSettingReplica(
                     darkMode = darkMode,
                     icon = Icons.Default.Image,
@@ -2658,26 +2770,28 @@ private fun AdvancedOptionsScreenReplica(
                     modifier = Modifier.padding(vertical = 14.dp),
                     color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
                 )
-                val encodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, castResolutionPercent)
-                val encodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, castResolutionPercent)
-                // 低分辨率投屏目前作为实验项保留，默认仍为 100%；实测低档位会明显变糊。
-                SliderSettingReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Image,
-                    iconTint = Color(0xFF0EA5E9),
-                    title = "编码分辨率",
-                    subtitle = "ESP32S3会拉伸到800x480，低档位更偏帧率",
-                    valueLabel = "$castResolutionPercent% · ${encodeWidth}x${encodeHeight}",
-                    value = castResolutionPercent.toFloat(),
-                    valueRange = 50f..100f,
-                    onValueChange = {
-                        onCastResolutionPercentChange(normalizeCastResolutionPercent(it.roundToInt()))
-                    }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
-                )
+                if (SHOW_CAST_RESOLUTION_SETTINGS) {
+                    // 封印入口：编码分辨率暂不开放给用户，默认保持 800x480。
+                    val encodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, castResolutionPercent)
+                    val encodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, castResolutionPercent)
+                    SliderSettingReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Image,
+                        iconTint = Color(0xFF0EA5E9),
+                        title = "编码分辨率",
+                        subtitle = "ESP32S3会拉伸到800x480，低档位更偏帧率",
+                        valueLabel = "$castResolutionPercent% · ${encodeWidth}x${encodeHeight}",
+                        value = castResolutionPercent.toFloat(),
+                        valueRange = 50f..100f,
+                        onValueChange = {
+                            onCastResolutionPercentChange(normalizeCastResolutionPercent(it.roundToInt()))
+                        }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                }
                 SwitchRowReplica(
                     darkMode = darkMode,
                     icon = Icons.Default.GridView,
@@ -2700,64 +2814,67 @@ private fun AdvancedOptionsScreenReplica(
                 )
             }
 
-            HtmlCard(darkMode = darkMode) {
-                SectionTitle(text = "图像预处理参数")
-                SliderSettingReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Tune,
-                    iconTint = Color(0xFF8B5CF6),
-                    title = "色调分离步长",
-                    subtitle = "减少色彩层级以降低图像数据量",
-                    valueLabel = castPosterizeStep.toString(),
-                    value = castPosterizeStep.toFloat(),
-                    valueRange = 1f..32f,
-                    onValueChange = { onCastPosterizeStepChange(it.roundToInt().coerceIn(1, 32)) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
-                )
-                SliderSettingReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Tune,
-                    iconTint = Color(0xFFEC4899),
-                    title = "对比度",
-                    subtitle = "调整画面明暗对比，增强仪表盘可读性",
-                    valueLabel = "$castContrastPercent%",
-                    value = castContrastPercent.toFloat(),
-                    valueRange = 100f..220f,
-                    onValueChange = { onCastContrastPercentChange(it.roundToInt().coerceIn(100, 220)) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
-                )
-                SliderSettingReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Tune,
-                    iconTint = Color(0xFF14B8A6),
-                    title = "饱和度",
-                    subtitle = "调节色彩鲜艳度，适应不同光照环境",
-                    valueLabel = "$castSaturationPercent%",
-                    value = castSaturationPercent.toFloat(),
-                    valueRange = 100f..180f,
-                    onValueChange = { onCastSaturationPercentChange(it.roundToInt().coerceIn(100, 180)) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 14.dp),
-                    color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
-                )
-                SliderSettingReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.Tune,
-                    iconTint = Color(0xFFF97316),
-                    title = "锐化",
-                    subtitle = "增强图像边缘清晰度，弥补压缩损失",
-                    valueLabel = "$castSharpenPercent%",
-                    value = castSharpenPercent.toFloat(),
-                    valueRange = 0f..100f,
-                    onValueChange = { onCastSharpenPercentChange(it.roundToInt().coerceIn(0, 100)) }
-                )
+            if (SHOW_CAST_PREPROCESS_SETTINGS) {
+                // 封印入口：图像预处理参数默认全部为 0，界面暂不开放。
+                HtmlCard(darkMode = darkMode) {
+                    SectionTitle(text = "图像预处理参数")
+                    SliderSettingReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Tune,
+                        iconTint = Color(0xFF8B5CF6),
+                        title = "色调分离步长",
+                        subtitle = "减少色彩层级以降低图像数据量",
+                        valueLabel = castPosterizeStep.toString(),
+                        value = castPosterizeStep.toFloat(),
+                        valueRange = 0f..32f,
+                        onValueChange = { onCastPosterizeStepChange(it.roundToInt().coerceIn(0, 32)) }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                    SliderSettingReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Tune,
+                        iconTint = Color(0xFFEC4899),
+                        title = "对比度",
+                        subtitle = "调整画面明暗对比，增强仪表盘可读性",
+                        valueLabel = "$castContrastPercent%",
+                        value = castContrastPercent.toFloat(),
+                        valueRange = 0f..220f,
+                        onValueChange = { onCastContrastPercentChange(it.roundToInt().coerceIn(0, 220)) }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                    SliderSettingReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Tune,
+                        iconTint = Color(0xFF14B8A6),
+                        title = "饱和度",
+                        subtitle = "调节色彩鲜艳度，适应不同光照环境",
+                        valueLabel = "$castSaturationPercent%",
+                        value = castSaturationPercent.toFloat(),
+                        valueRange = 0f..180f,
+                        onValueChange = { onCastSaturationPercentChange(it.roundToInt().coerceIn(0, 180)) }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
+                    )
+                    SliderSettingReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Tune,
+                        iconTint = Color(0xFFF97316),
+                        title = "锐化",
+                        subtitle = "增强图像边缘清晰度，弥补压缩损失",
+                        valueLabel = "$castSharpenPercent%",
+                        value = castSharpenPercent.toFloat(),
+                        valueRange = 0f..100f,
+                        onValueChange = { onCastSharpenPercentChange(it.roundToInt().coerceIn(0, 100)) }
+                    )
+                }
             }
 
             ExperimentalOptionsCard(darkMode = darkMode)
@@ -3960,6 +4077,57 @@ private fun SettingsEntryCard(
                 tint = Color(0xFF9CA3AF)
             )
         }
+    }
+}
+
+@Composable
+private fun RemoteModeButtonReplica(
+    darkMode: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (selected) HtmlReplicaColors.Primary else Color(0xFF6B7280)
+    val background = when {
+        selected && darkMode -> HtmlReplicaColors.Primary.copy(alpha = 0.20f)
+        selected -> Color(0xFFEFF6FF)
+        darkMode -> Color(0xFF1F2937)
+        else -> Color(0xFFF3F4F6)
+    }
+    val border = if (selected) HtmlReplicaColors.Primary else Color.Transparent
+
+    Column(
+        modifier = modifier
+            .height(74.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(background)
+            .border(1.dp, border, RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            color = if (selected) {
+                if (darkMode) Color.White else Color(0xFF111827)
+            } else {
+                if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151)
+            },
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp)
+        )
     }
 }
 

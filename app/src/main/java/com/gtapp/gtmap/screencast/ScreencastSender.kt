@@ -52,10 +52,10 @@ data class ScreencastConfig(
     val roiEnabled: Boolean = false,
     val roiBlockWidth: Int = 16,
     val roiBlockHeight: Int = 16,
-    val preprocessPosterizeStep: Int = 12,
-    val preprocessContrastPercent: Int = 100,
-    val preprocessSaturationPercent: Int = 155,
-    val preprocessSharpenPercent: Int = 65
+    val preprocessPosterizeStep: Int = 0,
+    val preprocessContrastPercent: Int = 0,
+    val preprocessSaturationPercent: Int = 0,
+    val preprocessSharpenPercent: Int = 0
 )
 
 data class ScreencastFrame(

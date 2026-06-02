@@ -78,6 +78,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.MapView
 import com.amap.api.maps.model.MyLocationStyle
@@ -95,6 +96,7 @@ import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
 import com.gtapp.gtmap.pairing.RememberedPairingDevice
 import com.gtapp.gtmap.pairing.RemoteDisplayMode
+import com.gtapp.gtmap.pairing.RemoteThemeMode
 import com.gtapp.gtmap.pairing.parsePairingQrPayload
 import com.gtapp.gtmap.screencast.CaptureMode
 import com.gtapp.gtmap.screencast.ScreencastConfig
@@ -167,7 +169,19 @@ class MainActivity : ComponentActivity() {
         RideNaviSession.ensureInitialized(applicationContext)
         ensureLocationPermission()
         setContent {
-            var darkModeEnabled by rememberSaveable { mutableStateOf(false) }
+            val initialRemoteThemeMode = SettingsStore.getRemoteThemeMode(this@MainActivity)
+            var darkModeEnabled by rememberSaveable {
+                mutableStateOf(
+                    when (initialRemoteThemeMode) {
+                        RemoteThemeMode.Day -> false
+                        RemoteThemeMode.Night -> true
+                        RemoteThemeMode.Auto -> SettingsStore.isDarkModeEnabled(this@MainActivity)
+                    }
+                )
+            }
+            var remoteThemeMode by rememberSaveable {
+                mutableStateOf(initialRemoteThemeMode)
+            }
             GTMAPTheme(darkTheme = darkModeEnabled, dynamicColor = false) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val context = this@MainActivity
@@ -181,8 +195,17 @@ class MainActivity : ComponentActivity() {
                     var streamModeSelected by rememberSaveable {
                         mutableStateOf(SettingsStore.isStreamModeSelected(context))
                     }
+                    var remoteDisplayModeSelection by rememberSaveable {
+                        mutableStateOf(
+                            if (streamModeSelected) {
+                                RemoteDisplayModeSelection.Stream
+                            } else {
+                                RemoteDisplayModeSelection.Dashboard
+                            }
+                        )
+                    }
                     var castEnabled by remember {
-                        mutableStateOf(SettingsStore.isCastEnabled(context) && streamModeSelected)
+                        mutableStateOf(SettingsStore.isCastEnabled(context))
                     }
                     var castTargetIp by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastTargetIp(context))
@@ -240,7 +263,7 @@ class MainActivity : ComponentActivity() {
                     var pendingScreenCaptureEnable by remember { mutableStateOf(false) }
                     var pendingStartupAutoProvision by remember { mutableStateOf(false) }
                     var secondaryCastRequested by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastEnabled(context) && streamModeSelected)
+                        mutableStateOf(SettingsStore.isCastEnabled(context))
                     }
                     val sessionRunning by ScreencastSession.running.collectAsState()
                     val sessionStats by ScreencastSession.stats.collectAsState()
@@ -248,6 +271,8 @@ class MainActivity : ComponentActivity() {
                     val rideDisplayState by RideNaviSession.displayState.collectAsState()
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
                     val otaUpdateState by OtaUpdateCoordinator.state.collectAsState()
+                    var applyingRemoteTheme by remember { mutableStateOf(false) }
+                    var darkModeEffectInitialized by remember { mutableStateOf(false) }
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -560,6 +585,17 @@ class MainActivity : ComponentActivity() {
                     var locationListenerSet by remember { mutableStateOf(false) }
                     var lastLocation by remember { mutableStateOf<Location?>(null) }
 
+                    val locationMapType = if (darkModeEnabled) {
+                        AMap.MAP_TYPE_NIGHT
+                    } else {
+                        AMap.MAP_TYPE_NORMAL
+                    }
+                    val naviMapType = if (darkModeEnabled) {
+                        RideNaviDisplayState.MAP_TYPE_NIGHT
+                    } else {
+                        RideNaviDisplayState.MAP_TYPE_DAY
+                    }
+
                     var searchKeyword by rememberSaveable { mutableStateOf("") }
                     var searchResults by remember { mutableStateOf(emptyList<SearchResultItem>()) }
                     var searchError by remember { mutableStateOf<String?>(null) }
@@ -569,10 +605,22 @@ class MainActivity : ComponentActivity() {
                     var suppressNextSearch by remember { mutableStateOf(false) }
                     var phoneNavigationVisible by rememberSaveable { mutableStateOf(false) }
                     val permissionVersion = permissionRefreshTick.value
+                    val deviceReadyForSecondaryDisplay =
+                        pairingState.status == PairingStatus.DeviceReady &&
+                            pairingState.discoveredIp != null
+                    val secondaryDisplayTargetIp = pairingState.discoveredIp ?: castTargetIp
+                    val secondaryDisplayTargetPort =
+                        if (deviceReadyForSecondaryDisplay) {
+                            SettingsStore.normalizeCastTargetPort(
+                                pairingState.discoveredPort,
+                                castTransport
+                            ).toString()
+                        } else {
+                            castTargetPort
+                        }
                     val hasPhoneNavigationSession = sessionRunning && rideNaviState.destination != null
                     val preferSecondaryNavigation =
-                        streamModeSelected &&
-                            pairingState.status == PairingStatus.DeviceReady &&
+                        deviceReadyForSecondaryDisplay &&
                             (secondaryCastRequested || castEnabled || sessionRunning)
                     val showPhoneNavigationControl = hasPhoneNavigationSession && phoneNavigationVisible
                     val permissionItems = remember(permissionVersion, hasLocationPermission) {
@@ -626,6 +674,47 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             }
+                        }
+                    }
+
+                    LaunchedEffect(darkModeEnabled) {
+                        if (applyingRemoteTheme) {
+                            applyingRemoteTheme = false
+                            SettingsStore.setRemoteThemeMode(context, remoteThemeMode, darkModeEnabled)
+                        } else if (!darkModeEffectInitialized) {
+                            darkModeEffectInitialized = true
+                            SettingsStore.setRemoteThemeMode(context, remoteThemeMode, darkModeEnabled)
+                        } else {
+                            val targetTheme = if (darkModeEnabled) {
+                                RemoteThemeMode.Night
+                            } else {
+                                RemoteThemeMode.Day
+                            }
+                            remoteThemeMode = targetTheme
+                            SettingsStore.setRemoteThemeMode(context, targetTheme, darkModeEnabled)
+                            DevicePairingCoordinator.sendThemeMode(targetTheme, darkModeEnabled)
+                        }
+                        mapView.map.mapType = locationMapType
+                        RideNaviSession.updateDisplayState(
+                            RideNaviDisplayState(mapType = naviMapType)
+                        )
+                    }
+
+                    LaunchedEffect(pairingState.remoteThemeStatus) {
+                        val status = pairingState.remoteThemeStatus
+                        if (status.lastUpdatedAtMillis == 0L) {
+                            return@LaunchedEffect
+                        }
+                        remoteThemeMode = status.theme
+                        SettingsStore.setRemoteThemeMode(context, status.theme, status.effectiveNight)
+                        if (darkModeEnabled != status.effectiveNight) {
+                            applyingRemoteTheme = true
+                            darkModeEnabled = status.effectiveNight
+                        } else {
+                            mapView.map.mapType = locationMapType
+                            RideNaviSession.updateDisplayState(
+                                RideNaviDisplayState(mapType = naviMapType)
+                            )
                         }
                     }
 
@@ -685,10 +774,11 @@ class MainActivity : ComponentActivity() {
                         castTargetPort = discoveredPort.toString()
                         SettingsStore.setCastTargetIp(context, discoveredIp)
                         SettingsStore.setCastTargetPort(context, discoveredPort)
+                        SettingsStore.setCastEnabled(context, true)
+                        secondaryCastRequested = true
+                        castEnabled = true
                         if (streamModeSelected) {
                             DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
-                            SettingsStore.setCastEnabled(context, true)
-                            castEnabled = true
                         }
                         showPrompt(
                             AppPromptState(
@@ -703,8 +793,9 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(
                         castEnabled,
-                        castTargetIp,
-                        castTargetPort,
+                        deviceReadyForSecondaryDisplay,
+                        secondaryDisplayTargetIp,
+                        secondaryDisplayTargetPort,
                         castJpegQuality,
                         castResolutionPercent,
                         castGrayscale,
@@ -724,12 +815,15 @@ class MainActivity : ComponentActivity() {
                             ScreenCaptureService.stop(context)
                             return@LaunchedEffect
                         }
+                        if (!deviceReadyForSecondaryDisplay) {
+                            return@LaunchedEffect
+                        }
                         if (!ensureNotificationPermission()) {
                             return@LaunchedEffect
                         }
                         val config = buildScreencastConfig(
-                            castTargetIp,
-                            castTargetPort,
+                            secondaryDisplayTargetIp,
+                            secondaryDisplayTargetPort,
                             castJpegQuality,
                             castResolutionPercent,
                             castGrayscale,
@@ -835,6 +929,7 @@ class MainActivity : ComponentActivity() {
                                             map.myLocationStyle = style
                                             map.moveCamera(CameraUpdateFactory.zoomTo(16f))
                                         }
+                                        map.mapType = locationMapType
                                         if (!locationListenerSet) {
                                             map.setOnMyLocationChangeListener { location ->
                                                 lastLocation = location
@@ -992,6 +1087,12 @@ class MainActivity : ComponentActivity() {
                                     title = "暂时不能开始导航",
                                     message = context.getString(R.string.begin_navi_unavailable)
                                 )
+                            } else {
+                                RideNaviSession.toggleCurrentThemeAfterNaviStart(
+                                    context = context,
+                                    targetNight = darkModeEnabled,
+                                    reason = "mainGps"
+                                )
                             }
                         },
                         onSimulateClick = {
@@ -1000,6 +1101,12 @@ class MainActivity : ComponentActivity() {
                                 showInfoPrompt(
                                     title = "暂时不能开始模拟",
                                     message = context.getString(R.string.simulate_route_unavailable)
+                                )
+                            } else {
+                                RideNaviSession.toggleCurrentThemeAfterNaviStart(
+                                    context = context,
+                                    targetNight = darkModeEnabled,
+                                    reason = "mainSimulation"
                                 )
                             }
                         },
@@ -1074,6 +1181,23 @@ class MainActivity : ComponentActivity() {
                             SettingsStore.setAdvancedOptionsUnlocked(context, true)
                         },
                         streamModeSelected = streamModeSelected,
+                        remoteDisplayModeSelection = remoteDisplayModeSelection,
+                        remoteThemeMode = remoteThemeMode,
+                        remoteThemeEffectiveNight = darkModeEnabled,
+                        onSelectRemoteThemeMode = { mode ->
+                            remoteThemeMode = mode
+                            val effectiveNight = when (mode) {
+                                RemoteThemeMode.Day -> false
+                                RemoteThemeMode.Night -> true
+                                RemoteThemeMode.Auto -> darkModeEnabled
+                            }
+                            SettingsStore.setRemoteThemeMode(context, mode, effectiveNight)
+                            DevicePairingCoordinator.sendThemeMode(mode, effectiveNight)
+                            if (darkModeEnabled != effectiveNight) {
+                                applyingRemoteTheme = true
+                                darkModeEnabled = effectiveNight
+                            }
+                        },
                         onSelectStreamMode = {
                             if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)) {
                                 showInfoPrompt(
@@ -1086,20 +1210,43 @@ class MainActivity : ComponentActivity() {
                                 SettingsStore.setCastEnabled(context, true)
                                 secondaryCastRequested = true
                                 castEnabled = true
+                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Stream
                             }
                         },
                         onSelectDashboardMode = {
-                            streamModeSelected = false
-                            SettingsStore.setStreamModeSelected(context, false)
-                            SettingsStore.setCastEnabled(context, false)
-                            secondaryCastRequested = false
-                            castEnabled = false
-                            ScreenCaptureService.stop(context)
                             if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
                                 showInfoPrompt(
                                     title = "设备未连接",
                                     message = context.getString(R.string.cast_mode_requires_device)
                                 )
+                            } else {
+                                streamModeSelected = false
+                                SettingsStore.setStreamModeSelected(context, false)
+                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Dashboard
+                            }
+                        },
+                        onSelectSettingsMode = {
+                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Settings)) {
+                                showInfoPrompt(
+                                    title = "设备未连接",
+                                    message = context.getString(R.string.cast_mode_requires_device)
+                                )
+                            } else {
+                                streamModeSelected = false
+                                SettingsStore.setStreamModeSelected(context, false)
+                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Settings
+                            }
+                        },
+                        onSelectOtaMode = {
+                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Ota)) {
+                                showInfoPrompt(
+                                    title = "设备未连接",
+                                    message = context.getString(R.string.cast_mode_requires_device)
+                                )
+                            } else {
+                                streamModeSelected = false
+                                SettingsStore.setStreamModeSelected(context, false)
+                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Ota
                             }
                         },
                         castEnabled = castEnabled,
@@ -1834,9 +1981,9 @@ class MainActivity : ComponentActivity() {
             roiEnabled = roiEnabled && steppedResolution == 100,
             roiBlockWidth = roiBlockW,
             roiBlockHeight = roiBlockH,
-            preprocessPosterizeStep = posterizeStep.coerceIn(1, 32),
-            preprocessContrastPercent = contrastPercent.coerceIn(100, 220),
-            preprocessSaturationPercent = saturationPercent.coerceIn(100, 180),
+            preprocessPosterizeStep = posterizeStep.coerceIn(0, 32),
+            preprocessContrastPercent = contrastPercent.coerceIn(0, 220),
+            preprocessSaturationPercent = saturationPercent.coerceIn(0, 180),
             preprocessSharpenPercent = sharpenPercent.coerceIn(0, 100)
         )
     }
@@ -2434,8 +2581,13 @@ private fun SettingsScreen(
     castStats: String
 ) {
     var showPreprocessSettings by rememberSaveable { mutableStateOf(false) }
+    val showDisplayModeSettings = false
+    val showCastTransportSettings = false
+    val showCastResolutionSettings = false
+    val showCastPreprocessSettings = false
+    val showCastGrayscaleSettings = false
 
-    if (showPreprocessSettings) {
+    if (showPreprocessSettings && showCastPreprocessSettings) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -2626,68 +2778,74 @@ private fun SettingsScreen(
             style = MaterialTheme.typography.titleMedium
         )
         Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ModeButton(
-                label = stringResource(R.string.cast_mode_stream),
-                selected = streamModeSelected,
-                onClick = onSelectStreamMode,
-                modifier = Modifier.weight(1f)
+        if (showDisplayModeSettings) {
+            // 封印入口：显示模式切换不再提供用户操作。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeButton(
+                    label = stringResource(R.string.cast_mode_stream),
+                    selected = streamModeSelected,
+                    onClick = onSelectStreamMode,
+                    modifier = Modifier.weight(1f)
+                )
+                ModeButton(
+                    label = stringResource(R.string.cast_mode_dashboard),
+                    selected = !streamModeSelected,
+                    onClick = onSelectDashboardMode,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(
+                    if (streamModeSelected) R.string.cast_mode_stream_desc
+                    else R.string.cast_mode_dashboard_desc
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            ModeButton(
-                label = stringResource(R.string.cast_mode_dashboard),
-                selected = !streamModeSelected,
-                onClick = onSelectDashboardMode,
-                modifier = Modifier.weight(1f)
-            )
+            Spacer(modifier = Modifier.height(16.dp))
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(
-                if (streamModeSelected) R.string.cast_mode_stream_desc
-                else R.string.cast_mode_dashboard_desc
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = stringResource(R.string.cast_transport_label),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ModeButton(
-                label = stringResource(R.string.cast_transport_udp),
-                selected = castTransport == TransportMode.UDP,
-                onClick = { onCastTransportChange(TransportMode.UDP) },
-                modifier = Modifier.weight(1f)
+        if (showCastTransportSettings) {
+            // 封印入口：传输协议切换不再提供用户操作。
+            Text(
+                text = stringResource(R.string.cast_transport_label),
+                style = MaterialTheme.typography.bodyMedium
             )
-            ModeButton(
-                label = stringResource(R.string.cast_transport_kcp),
-                selected = castTransport == TransportMode.KCP,
-                onClick = { onCastTransportChange(TransportMode.KCP) },
-                modifier = Modifier.weight(1f)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeButton(
+                    label = stringResource(R.string.cast_transport_udp),
+                    selected = castTransport == TransportMode.UDP,
+                    onClick = { onCastTransportChange(TransportMode.UDP) },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeButton(
+                    label = stringResource(R.string.cast_transport_kcp),
+                    selected = castTransport == TransportMode.KCP,
+                    onClick = { onCastTransportChange(TransportMode.KCP) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(
+                    if (castTransport == TransportMode.UDP) {
+                        R.string.cast_transport_udp_desc
+                    } else {
+                        R.string.cast_transport_kcp_desc
+                    }
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(modifier = Modifier.height(16.dp))
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(
-                if (castTransport == TransportMode.UDP) {
-                    R.string.cast_transport_udp_desc
-                } else {
-                    R.string.cast_transport_kcp_desc
-                }
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.cast_quality_label, castJpegQuality),
             style = MaterialTheme.typography.bodyMedium
@@ -2702,62 +2860,70 @@ private fun SettingsScreen(
             steps = 99,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(modifier = Modifier.height(12.dp))
-        val castEncodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, castResolutionPercent)
-        val castEncodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, castResolutionPercent)
-        // 低分辨率档位保留为实验项，默认 100%。目前实测画面偏糊，正式使用建议保持 800x480。
-        Text(
-            text = stringResource(
-                R.string.cast_resolution_label,
-                castResolutionPercent,
-                castEncodeWidth,
-                castEncodeHeight
-            ),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Slider(
-            value = castResolutionPercent.toFloat(),
-            onValueChange = { value ->
-                onCastResolutionPercentChange(SettingsStore.normalizeCastResolutionPercent(value.roundToInt()))
-            },
-            valueRange = 50f..100f,
-            steps = 4,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.cast_resolution_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        SettingsMenuEntry(
-            title = stringResource(R.string.cast_preprocess_menu_title),
-            summary = stringResource(
-                R.string.cast_preprocess_menu_summary,
-                castPosterizeStep,
-                castContrastPercent,
-                castSaturationPercent,
-                castSharpenPercent
-            ),
-            onClick = { showPreprocessSettings = true }
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = stringResource(R.string.cast_grayscale_label))
-            Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castGrayscale, onCheckedChange = onCastGrayscaleChange)
+        if (showCastResolutionSettings) {
+            // 封印入口：编码分辨率不再提供用户操作。
+            Spacer(modifier = Modifier.height(12.dp))
+            val castEncodeWidth = scaledCastDimension(ScreencastProtocol.TARGET_WIDTH, castResolutionPercent)
+            val castEncodeHeight = scaledCastDimension(ScreencastProtocol.TARGET_HEIGHT, castResolutionPercent)
+            Text(
+                text = stringResource(
+                    R.string.cast_resolution_label,
+                    castResolutionPercent,
+                    castEncodeWidth,
+                    castEncodeHeight
+                ),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Slider(
+                value = castResolutionPercent.toFloat(),
+                onValueChange = { value ->
+                    onCastResolutionPercentChange(SettingsStore.normalizeCastResolutionPercent(value.roundToInt()))
+                },
+                valueRange = 50f..100f,
+                steps = 4,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.cast_resolution_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.cast_grayscale_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        if (showCastPreprocessSettings) {
+            // 封印入口：图像预处理参数不再提供用户操作。
+            SettingsMenuEntry(
+                title = stringResource(R.string.cast_preprocess_menu_title),
+                summary = stringResource(
+                    R.string.cast_preprocess_menu_summary,
+                    castPosterizeStep,
+                    castContrastPercent,
+                    castSaturationPercent,
+                    castSharpenPercent
+                ),
+                onClick = { showPreprocessSettings = true }
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        if (showCastGrayscaleSettings) {
+            // 封印入口：灰度模式不再提供用户操作。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = stringResource(R.string.cast_grayscale_label))
+                Spacer(modifier = Modifier.weight(1f))
+                Switch(checked = castGrayscale, onCheckedChange = onCastGrayscaleChange)
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.cast_grayscale_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

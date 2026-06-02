@@ -53,9 +53,25 @@ enum class PairingStatus {
 }
 
 enum class RemoteDisplayMode(val wireValue: String) {
-    Stream("stream"),
     Dashboard("lvgl"),
+    Stream("stream"),
+    Settings("settings"),
+    Ota("ota"),
 }
+
+enum class RemoteThemeMode(val wireValue: String) {
+    Day("day"),
+    Night("night"),
+    Auto("auto"),
+}
+
+data class RemoteThemeStatus(
+    val theme: RemoteThemeMode = RemoteThemeMode.Day,
+    val effectiveNight: Boolean = false,
+    val owner: String = "phone",
+    val seq: Long = 0L,
+    val lastUpdatedAtMillis: Long = 0L,
+)
 
 data class PairingUiState(
     val status: PairingStatus = PairingStatus.Idle,
@@ -72,6 +88,7 @@ data class PairingUiState(
     val deviceStatusText: String? = null,
     val lastSeenAtMillis: Long = 0L,
     val rememberedDevices: List<RememberedPairingDevice> = emptyList(),
+    val remoteThemeStatus: RemoteThemeStatus = RemoteThemeStatus(),
 )
 
 object DevicePairingCoordinator {
@@ -85,6 +102,7 @@ object DevicePairingCoordinator {
     private const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
+    private const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
     private const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
     private const val BLE_CHUNK_DATA_BYTES = 14
     private const val HOTSPOT_24G_MAX_RETRIES = 3
@@ -102,10 +120,15 @@ object DevicePairingCoordinator {
     private var discoverySocket: DatagramSocket? = null
 
     @Volatile
+    private var controlSocket: DatagramSocket? = null
+
+    @Volatile
     private var bluetoothGatt: BluetoothGatt? = null
 
     private var discoveryJob: Job? = null
+    private var controlListenerJob: Job? = null
     private var discoveryGenerationCounter = 0L
+    private var themeSeqCounter = 0L
     private var expectedDeviceId: String? = null
     private var expectedSessionToken: String? = null
     private var suppressHotspotStoppedErrorUntilMillis = 0L
@@ -125,6 +148,7 @@ object DevicePairingCoordinator {
 
     fun prepareForAppLaunch(context: Context): Boolean {
         val appContext = context.applicationContext
+        ensureControlListenerStarted()
         if (reservation != null) {
             Log.i(TAG, "Closing leftover app LocalOnlyHotspot on launch")
             stop(clearState = false)
@@ -197,7 +221,7 @@ object DevicePairingCoordinator {
             repeat(3) { attempt ->
                 runCatching {
                     DatagramSocket().use { socket ->
-                        val payload = "GTCMD;1;device_id=$deviceId;mode=${mode.wireValue}"
+                        val payload = "GTCMD;1;device_id=$deviceId;cmd=mode;mode=${mode.wireValue}"
                         val bytes = payload.toByteArray(Charsets.UTF_8)
                         val packet = DatagramPacket(
                             bytes,
@@ -215,9 +239,240 @@ object DevicePairingCoordinator {
         return true
     }
 
+    fun setLocalThemeMode(mode: RemoteThemeMode, effectiveNight: Boolean) {
+        themeSeqCounter += 1
+        updateThemeStatus(
+            RemoteThemeStatus(
+                theme = mode,
+                effectiveNight = effectiveNight,
+                owner = "phone",
+                seq = themeSeqCounter,
+                lastUpdatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    fun sendThemeMode(mode: RemoteThemeMode, effectiveNight: Boolean): Boolean {
+        setLocalThemeMode(mode, effectiveNight)
+        val snapshot = _state.value
+        val targetIp = snapshot.discoveredIp ?: run {
+            Log.w(TAG, "sendThemeMode ignored: no discovered IP, theme=${mode.wireValue}")
+            return false
+        }
+        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: run {
+            Log.w(TAG, "sendThemeMode ignored: no device ID, theme=${mode.wireValue}")
+            return false
+        }
+        val seq = _state.value.remoteThemeStatus.seq
+        Log.i(TAG, "sendThemeMode theme=${mode.wireValue} target=$targetIp:$CONTROL_PORT seq=$seq")
+        scope.launch {
+            repeat(3) { attempt ->
+                sendControlPayload(
+                    targetIp = targetIp,
+                    payload = "GTCMD;1;device_id=$deviceId;cmd=theme;theme=${mode.wireValue};src=phone;seq=$seq"
+                )
+                if (attempt < 2) {
+                    delay(80)
+                }
+            }
+        }
+        return true
+    }
+
+    fun requestRemoteThemeStatus(): Boolean {
+        val snapshot = _state.value
+        val targetIp = snapshot.discoveredIp ?: run {
+            Log.w(TAG, "requestRemoteThemeStatus ignored: no discovered IP")
+            return false
+        }
+        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: run {
+            Log.w(TAG, "requestRemoteThemeStatus ignored: no device ID")
+            return false
+        }
+        val seq = snapshot.remoteThemeStatus.seq
+        scope.launch {
+            sendControlPayload(
+                targetIp = targetIp,
+                payload = "GTCMD;1;device_id=$deviceId;cmd=status_get;src=phone;seq=$seq"
+            )
+        }
+        return true
+    }
+
     fun start(context: Context, payload: PairingQrPayload) {
         hotspotBandRetryCount = 0
         startInternal(context, payload, autoRecovery = false, forceNewHotspot = true)
+    }
+
+    private fun sendControlPayload(targetIp: String, payload: String) {
+        runCatching {
+            DatagramSocket().use { socket ->
+                val bytes = payload.toByteArray(Charsets.UTF_8)
+                socket.send(
+                    DatagramPacket(
+                        bytes,
+                        bytes.size,
+                        InetSocketAddress(targetIp, CONTROL_PORT)
+                    )
+                )
+            }
+        }.onFailure { error ->
+            Log.w(TAG, "send control failed: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    private fun ensureControlListenerStarted() {
+        if (controlListenerJob != null) {
+            return
+        }
+        controlListenerJob = scope.launch {
+            val socket = runCatching {
+                DatagramSocket(null).apply {
+                    reuseAddress = true
+                    soTimeout = SOCKET_TIMEOUT_MS
+                    bind(InetSocketAddress(CONTROL_PORT))
+                }
+            }.getOrElse { error ->
+                Log.w(TAG, "Control listener failed: ${error.message ?: error.javaClass.simpleName}")
+                controlListenerJob = null
+                return@launch
+            }
+            controlSocket = socket
+            Log.i(TAG, "Start UDP control listener port=$CONTROL_PORT")
+            val buffer = ByteArray(512)
+            while (isActive) {
+                val packet = DatagramPacket(buffer, buffer.size)
+                val received = try {
+                    socket.receive(packet)
+                    packet
+                } catch (error: Throwable) {
+                    if (socket.isClosed || !isActive) {
+                        break
+                    }
+                    if (error !is java.net.SocketTimeoutException) {
+                        Log.w(TAG, "Control receive failed: ${error.message ?: error.javaClass.simpleName}")
+                    }
+                    continue
+                }
+                val body = String(received.data, 0, received.length, Charsets.UTF_8)
+                handleControlPacket(body, received.address.hostAddress.orEmpty())
+            }
+            runCatching { socket.close() }
+            controlSocket = null
+            controlListenerJob = null
+        }
+    }
+
+    private fun handleControlPacket(body: String, sourceIp: String) {
+        if (body.startsWith("GTSTAT;1;")) {
+            handleRemoteThemeStatus(body)
+            return
+        }
+        if (!body.startsWith("GTCMD;1;")) {
+            return
+        }
+        val fields = parseControlFields(body)
+        if (!validateControlDevice(fields)) {
+            return
+        }
+        when (fields["cmd"]?.lowercase(Locale.US)) {
+            "status_get" -> sendLocalThemeStatus(sourceIp)
+            "theme" -> handleRemoteThemeCommand(fields)
+        }
+    }
+
+    private fun handleRemoteThemeCommand(fields: Map<String, String>) {
+        val mode = parseRemoteThemeMode(fields["theme"]) ?: return
+        val effectiveNight = when (mode) {
+            RemoteThemeMode.Day -> false
+            RemoteThemeMode.Night -> true
+            RemoteThemeMode.Auto -> _state.value.remoteThemeStatus.effectiveNight
+        }
+        val seq = fields["seq"]?.toLongOrNull() ?: _state.value.remoteThemeStatus.seq
+        updateThemeStatus(
+            RemoteThemeStatus(
+                theme = mode,
+                effectiveNight = effectiveNight,
+                owner = fields["src"] ?: "esp32",
+                seq = seq,
+                lastUpdatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    private fun handleRemoteThemeStatus(body: String) {
+        val fields = parseControlFields(body)
+        if (!validateControlDevice(fields)) {
+            return
+        }
+        val mode = parseRemoteThemeMode(fields["theme"]) ?: return
+        val effectiveNight = when (fields["effective"]?.lowercase(Locale.US)) {
+            "night", "dark" -> true
+            "day", "light" -> false
+            else -> mode == RemoteThemeMode.Night
+        }
+        val seq = fields["seq"]?.toLongOrNull() ?: _state.value.remoteThemeStatus.seq
+        val now = System.currentTimeMillis()
+        val current = _state.value.remoteThemeStatus
+        if (current.owner == "phone" &&
+            now - current.lastUpdatedAtMillis < THEME_LOCAL_COMMAND_GUARD_MS &&
+            mode != current.theme) {
+            Log.i(TAG, "Ignore stale theme status theme=${mode.wireValue} after local ${current.theme.wireValue}")
+            return
+        }
+        updateThemeStatus(
+            RemoteThemeStatus(
+                theme = mode,
+                effectiveNight = effectiveNight,
+                owner = fields["owner"] ?: "esp32",
+                seq = seq,
+                lastUpdatedAtMillis = now,
+            )
+        )
+    }
+
+    private fun sendLocalThemeStatus(targetIp: String) {
+        val snapshot = _state.value
+        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: return
+        val status = snapshot.remoteThemeStatus
+        val effective = if (status.effectiveNight) "night" else "day"
+        val payload =
+            "GTSTAT;1;device_id=$deviceId;theme=${status.theme.wireValue};effective=$effective;owner=${status.owner};seq=${status.seq}"
+        scope.launch {
+            sendControlPayload(targetIp, payload)
+        }
+    }
+
+    private fun updateThemeStatus(status: RemoteThemeStatus) {
+        _state.value = _state.value.copy(remoteThemeStatus = status)
+    }
+
+    private fun parseRemoteThemeMode(value: String?): RemoteThemeMode? {
+        return when (value?.lowercase(Locale.US)) {
+            "day", "light" -> RemoteThemeMode.Day
+            "night", "dark" -> RemoteThemeMode.Night
+            "auto", "sensor" -> RemoteThemeMode.Auto
+            else -> null
+        }
+    }
+
+    private fun parseControlFields(body: String): Map<String, String> {
+        return body.split(';')
+            .drop(2)
+            .mapNotNull { field ->
+                val index = field.indexOf('=')
+                if (index <= 0 || index >= field.lastIndex) {
+                    null
+                } else {
+                    field.substring(0, index) to field.substring(index + 1)
+                }
+            }
+            .toMap()
+    }
+
+    private fun validateControlDevice(fields: Map<String, String>): Boolean {
+        val expected = _state.value.deviceId.takeIf { it.isNotBlank() } ?: return false
+        return fields["device_id"] == expected
     }
 
     private fun startInternal(
@@ -234,6 +489,7 @@ object DevicePairingCoordinator {
             stopGatt()
             stopDiscoveryListener()
         }
+        ensureControlListenerStarted()
 
         if (autoRecovery) {
             autoProvisioningActive = true
@@ -275,6 +531,7 @@ object DevicePairingCoordinator {
 
         val reusableHotspotSsid = _state.value.hotspotSsid
         val reusableHotspotPassword = _state.value.hotspotPassword
+        val currentThemeStatus = _state.value.remoteThemeStatus
         expectedDeviceId = payload.deviceId
         expectedSessionToken = randomSessionToken()
         _state.value = PairingUiState(
@@ -284,6 +541,7 @@ object DevicePairingCoordinator {
             bleMac = payload.bleMac,
             phaseDetail = "准备创建手机本地热点",
             rememberedDevices = remembered,
+            remoteThemeStatus = currentThemeStatus,
         )
 
         if (!forceNewHotspot &&
@@ -427,7 +685,10 @@ object DevicePairingCoordinator {
         expectedDeviceId = null
         expectedSessionToken = null
         if (clearState) {
-            _state.value = PairingUiState(rememberedDevices = _state.value.rememberedDevices)
+            _state.value = PairingUiState(
+                rememberedDevices = _state.value.rememberedDevices,
+                remoteThemeStatus = _state.value.remoteThemeStatus,
+            )
         }
     }
 
@@ -1277,6 +1538,7 @@ object DevicePairingCoordinator {
                         lastSeenAtMillis = now,
                         rememberedDevices = remembered,
                     )
+                    requestRemoteThemeStatus()
                 } else {
                     val remembered = if (now - lastRememberedStoreUpdateAtMillis >= 30000L) {
                         lastRememberedStoreUpdateAtMillis = now
@@ -1384,6 +1646,7 @@ object DevicePairingCoordinator {
             phaseDetail = current.phaseDetail,
             deviceStatusText = current.deviceStatusText,
             rememberedDevices = current.rememberedDevices,
+            remoteThemeStatus = current.remoteThemeStatus,
         )
         scheduleAutoProvisioningRetry(payload, detail)
     }

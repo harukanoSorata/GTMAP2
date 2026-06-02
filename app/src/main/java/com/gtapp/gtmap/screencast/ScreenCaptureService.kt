@@ -331,6 +331,8 @@ class ScreenCaptureService : Service() {
             naviDiag("startSecondaryCapturePipeline navi init failed")
             error("secondary_navi_init_failed")
         }
+        // 副屏投屏由 Service 驱动，创建 Presentation 前先按 APP 设置同步日夜地图状态。
+        RideNaviSession.syncDarkModeFromSettings(this)
         val captureWidth = cfg.renderWidth
         val captureHeight = cfg.renderHeight
         val densityDpi = resources.displayMetrics.densityDpi
@@ -921,9 +923,9 @@ class ScreenCaptureService : Service() {
         val height = bitmap.height
         val pixelCount = width * height
         if (pixelCount <= 0) return null
-        val posterizeStep = cfg.preprocessPosterizeStep.coerceIn(1, 32)
-        val contrastPercent = cfg.preprocessContrastPercent.coerceIn(100, 220)
-        val saturationPercent = cfg.preprocessSaturationPercent.coerceIn(100, 180)
+        val posterizeStep = cfg.preprocessPosterizeStep.coerceIn(0, 32)
+        val contrastPercent = cfg.preprocessContrastPercent.coerceIn(0, 220)
+        val saturationPercent = cfg.preprocessSaturationPercent.coerceIn(0, 180)
         val sharpenPercent = cfg.preprocessSharpenPercent.coerceIn(0, 100)
 
         val pixels = preprocessPixels?.takeIf { it.size >= pixelCount } ?: IntArray(pixelCount).also {
@@ -949,17 +951,17 @@ class ScreenCaptureService : Service() {
             val green = (color ushr 8) and 0xFF
             val blue = color and 0xFF
 
-            var outRed = quantizeChannel(red, posterizeStep)
-            var outGreen = quantizeChannel(green, posterizeStep)
-            var outBlue = quantizeChannel(blue, posterizeStep)
+            var outRed = if (posterizeStep > 0) quantizeChannel(red, posterizeStep) else red
+            var outGreen = if (posterizeStep > 0) quantizeChannel(green, posterizeStep) else green
+            var outBlue = if (posterizeStep > 0) quantizeChannel(blue, posterizeStep) else blue
 
-            if (contrastPercent != 100) {
+            if (contrastPercent > 0 && contrastPercent != 100) {
                 outRed = applyContrastChannel(outRed, contrastPercent)
                 outGreen = applyContrastChannel(outGreen, contrastPercent)
                 outBlue = applyContrastChannel(outBlue, contrastPercent)
             }
 
-            if (!cfg.grayscaleMode && saturationPercent != 100) {
+            if (!cfg.grayscaleMode && saturationPercent > 0 && saturationPercent != 100) {
                 val gray = ((outRed * 77) + (outGreen * 150) + (outBlue * 29)) shr 8
                 outRed = clampToByte(gray + (((outRed - gray) * saturationPercent) / 100))
                 outGreen = clampToByte(gray + (((outGreen - gray) * saturationPercent) / 100))
@@ -1358,10 +1360,10 @@ class ScreenCaptureService : Service() {
             encodeHeight == ScreencastProtocol.TARGET_HEIGHT
         val roiBlockW = intent.getIntExtra(EXTRA_ROI_BLOCK_W, 16)
         val roiBlockH = intent.getIntExtra(EXTRA_ROI_BLOCK_H, 16)
-        val posterizeStep = intent.getIntExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, 12)
-        val contrastPercent = intent.getIntExtra(EXTRA_PREPROCESS_CONTRAST_PERCENT, 100)
-        val saturationPercent = intent.getIntExtra(EXTRA_PREPROCESS_SATURATION_PERCENT, 155)
-        val sharpenPercent = intent.getIntExtra(EXTRA_PREPROCESS_SHARPEN_PERCENT, 65)
+        val posterizeStep = intent.getIntExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, 0)
+        val contrastPercent = intent.getIntExtra(EXTRA_PREPROCESS_CONTRAST_PERCENT, 0)
+        val saturationPercent = intent.getIntExtra(EXTRA_PREPROCESS_SATURATION_PERCENT, 0)
+        val sharpenPercent = intent.getIntExtra(EXTRA_PREPROCESS_SHARPEN_PERCENT, 0)
         return ScreencastConfig(
             targetIp = ip,
             targetPort = port,
