@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +91,8 @@ import com.amap.api.services.core.PoiItem
 import com.amap.api.services.poisearch.PoiResult
 import com.amap.api.services.poisearch.PoiSearch
 import com.gtapp.gtmap.ota.OtaUpdateCoordinator
+import com.gtapp.gtmap.ota.RemoteOtaPromptType
+import com.gtapp.gtmap.ota.RemoteOtaUpdateCoordinator
 import com.gtapp.gtmap.pairing.DevicePairingCoordinator
 import com.gtapp.gtmap.pairing.PairingQrPayload
 import com.gtapp.gtmap.pairing.PairingStatus
@@ -271,8 +274,11 @@ class MainActivity : ComponentActivity() {
                     val rideDisplayState by RideNaviSession.displayState.collectAsState()
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
                     val otaUpdateState by OtaUpdateCoordinator.state.collectAsState()
+                    val remoteOtaState by RemoteOtaUpdateCoordinator.state.collectAsState()
+                    val mainScope = rememberCoroutineScope()
                     var applyingRemoteTheme by remember { mutableStateOf(false) }
                     var darkModeEffectInitialized by remember { mutableStateOf(false) }
+                    var handledRemoteOtaPromptId by rememberSaveable { mutableStateOf(0L) }
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -789,6 +795,96 @@ class MainActivity : ComponentActivity() {
                                 autoDismissMillis = 1600L
                             )
                         )
+                    }
+
+                    LaunchedEffect(Unit) {
+                        RemoteOtaUpdateCoordinator.checkForUpdate(context)
+                    }
+
+                    LaunchedEffect(remoteOtaState.promptId, remoteOtaState.promptType) {
+                        val promptType = remoteOtaState.promptType ?: return@LaunchedEffect
+                        val promptId = remoteOtaState.promptId
+                        if (promptId == 0L || promptId == handledRemoteOtaPromptId) {
+                            return@LaunchedEffect
+                        }
+                        handledRemoteOtaPromptId = promptId
+
+                        when (promptType) {
+                            RemoteOtaPromptType.UpdateReady -> {
+                                val manifest = remoteOtaState.manifest
+                                val notes = manifest?.releaseNotes.orEmpty()
+                                val noteText = if (notes.isNotEmpty()) {
+                                    notes.joinToString(separator = "\n") { "· $it" }
+                                } else {
+                                    "· 优化仪表固件稳定性"
+                                }
+                                val versionText = manifest?.version?.takeIf { it.isNotBlank() }?.let {
+                                    "版本 $it\n"
+                                }.orEmpty()
+                                showPrompt(
+                                    AppPromptState(
+                                        title = "检测到仪表软件更新",
+                                        message = "${versionText}本次优化项目：\n$noteText",
+                                        tone = AppPromptTone.Info,
+                                        confirmLabel = "立即升级",
+                                        dismissLabel = "稍后",
+                                        onConfirm = {
+                                            RemoteOtaUpdateCoordinator.dismissPrompt()
+                                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Ota)) {
+                                                RemoteOtaUpdateCoordinator.reportUpgradeError(
+                                                    "未发现 ESP32 设备。请先完成设备连接，再重试仪表 OTA 升级。"
+                                                )
+                                            } else {
+                                                mainScope.launch {
+                                                    delay(1200)
+                                                    RemoteOtaUpdateCoordinator.beginConfirmedUpdate(
+                                                        context = context,
+                                                        targetIp = DevicePairingCoordinator.state.value.discoveredIp
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDismiss = {
+                                            RemoteOtaUpdateCoordinator.dismissPrompt()
+                                        }
+                                    )
+                                )
+                            }
+                            RemoteOtaPromptType.ManualOtaModeRequired -> {
+                                showPrompt(
+                                    AppPromptState(
+                                        title = "请打开仪表 OTA 模式",
+                                        message = remoteOtaState.errorDetail
+                                            ?: "未检测到仪表 OTA 服务。请在仪表端手动进入 OTA 模式后，再点击继续升级。",
+                                        tone = AppPromptTone.Warning,
+                                        confirmLabel = "继续检测",
+                                        dismissLabel = "稍后",
+                                        onConfirm = {
+                                            RemoteOtaUpdateCoordinator.dismissPrompt()
+                                            RemoteOtaUpdateCoordinator.beginConfirmedUpdate(
+                                                context = context,
+                                                targetIp = DevicePairingCoordinator.state.value.discoveredIp
+                                            )
+                                        },
+                                        onDismiss = {
+                                            RemoteOtaUpdateCoordinator.dismissPrompt()
+                                        }
+                                    )
+                                )
+                            }
+                            RemoteOtaPromptType.Error -> {
+                                showPrompt(
+                                    AppPromptState(
+                                        title = remoteOtaState.statusText,
+                                        message = remoteOtaState.errorDetail ?: "远程 OTA 暂时不可用。",
+                                        tone = AppPromptTone.Warning,
+                                        onDismiss = {
+                                            RemoteOtaUpdateCoordinator.dismissPrompt()
+                                        }
+                                    )
+                                )
+                            }
+                        }
                     }
 
                     LaunchedEffect(

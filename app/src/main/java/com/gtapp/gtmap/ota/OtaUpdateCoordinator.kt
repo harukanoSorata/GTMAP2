@@ -92,6 +92,48 @@ object OtaUpdateCoordinator {
         }
     }
 
+    suspend fun prepareLocalFile(
+        context: Context,
+        sourceFile: File,
+        displayName: String = sourceFile.name,
+        readyStatusText: String = "OTA 文件已准备，等待上传"
+    ): Boolean {
+        if (_state.value.busy) {
+            return false
+        }
+
+        activeJob?.cancel()
+        activeJob = null
+        _state.value = OtaUpdateUiState(
+            stage = OtaUpdateStage.PreparingFile,
+            statusText = "正在读取 OTA 文件并计算校验值"
+        )
+
+        return runCatching {
+            withContext(Dispatchers.IO) {
+                prepareFile(context.applicationContext, sourceFile, displayName)
+            }
+        }.map { file ->
+            preparedFile = file
+            _state.value = OtaUpdateUiState(
+                stage = OtaUpdateStage.FileReady,
+                selectedFileName = file.name,
+                selectedFileSize = file.size,
+                sha256 = file.sha256,
+                statusText = readyStatusText
+            )
+            true
+        }.getOrElse { throwable ->
+            preparedFile = null
+            _state.value = OtaUpdateUiState(
+                stage = OtaUpdateStage.Error,
+                statusText = "OTA 文件读取失败",
+                errorDetail = throwable.message ?: "未知文件错误"
+            )
+            false
+        }
+    }
+
     fun upload(targetIp: String?) {
         val ip = targetIp?.takeIf { it.isNotBlank() }
         val file = preparedFile
@@ -151,6 +193,45 @@ object OtaUpdateCoordinator {
     private fun prepareFile(context: Context, uri: Uri): PreparedOtaFile {
         val resolver = context.contentResolver
         val name = queryFileName(context, uri) ?: "firmware.bin"
+        return copyAndHashFile(context, name) { output, digest ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            resolver.openInputStream(uri)?.use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) {
+                        break
+                    }
+                    digest.update(buffer, 0, read)
+                    output.write(buffer, 0, read)
+                }
+            } ?: throw IOException("无法打开文件")
+        }
+    }
+
+    private fun prepareFile(context: Context, sourceFile: File, displayName: String): PreparedOtaFile {
+        if (!sourceFile.isFile) {
+            throw IOException("文件不存在")
+        }
+        return copyAndHashFile(context, displayName.ifBlank { sourceFile.name }) { output, digest ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            FileInputStream(sourceFile).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) {
+                        break
+                    }
+                    digest.update(buffer, 0, read)
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+    }
+
+    private fun copyAndHashFile(
+        context: Context,
+        name: String,
+        copyBody: (FileOutputStream, MessageDigest) -> Unit
+    ): PreparedOtaFile {
         val dir = File(context.cacheDir, "ota_upload").apply {
             if (!exists()) {
                 mkdirs()
@@ -163,22 +244,12 @@ object OtaUpdateCoordinator {
         val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = File(dir, safeName.ifBlank { "firmware.bin" })
         val digest = MessageDigest.getInstance("SHA-256")
-        var total = 0L
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
 
-        resolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(target).use { output ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) {
-                        break
-                    }
-                    digest.update(buffer, 0, read)
-                    output.write(buffer, 0, read)
-                    total += read.toLong()
-                }
-            }
-        } ?: throw IOException("无法打开文件")
+        FileOutputStream(target).use { output ->
+            copyBody(output, digest)
+        }
+
+        val total = target.length()
 
         if (total <= 0L) {
             target.delete()
