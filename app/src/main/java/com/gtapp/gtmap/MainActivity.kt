@@ -786,15 +786,17 @@ class MainActivity : ComponentActivity() {
                         if (streamModeSelected) {
                             DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
                         }
-                        showPrompt(
-                            AppPromptState(
-                                title = "设备已连接",
-                                message = getString(R.string.pairing_device_connected, discoveredIp),
-                                tone = AppPromptTone.Success,
-                                confirmLabel = "",
-                                autoDismissMillis = 1600L
+                        if (promptState.value == null) {
+                            showPrompt(
+                                AppPromptState(
+                                    title = "设备已连接",
+                                    message = getString(R.string.pairing_device_connected, discoveredIp),
+                                    tone = AppPromptTone.Success,
+                                    confirmLabel = "",
+                                    autoDismissMillis = 1600L
+                                )
                             )
-                        )
+                        }
                     }
 
                     LaunchedEffect(Unit) {
