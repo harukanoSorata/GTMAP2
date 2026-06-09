@@ -238,7 +238,7 @@ GTMAP 提供地图浏览、地点搜索、路线规划、骑行导航辅助、ES
 
 4. 高级选项与工厂调试
 
-高级选项、工厂调试模式、投屏参数、传输协议、OTA 上传和显示模式切换可能影响设备稳定性。请仅在理解相关风险或工作人员指导下使用。
+高级选项、工厂调试模式、投屏参数、传输协议和 OTA 上传可能影响设备稳定性。请仅在理解相关风险或工作人员指导下使用。
 
 5. 第三方服务
 
@@ -2293,37 +2293,6 @@ private fun SettingsScreenReplica(
                         .padding(top = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    RemoteModeButtonReplica(
-                        darkMode = darkMode,
-                        icon = Icons.Default.Speed,
-                        label = "仪表",
-                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Dashboard,
-                        onClick = onSelectDashboardMode,
-                        modifier = Modifier.weight(1f)
-                    )
-                    RemoteModeButtonReplica(
-                        darkMode = darkMode,
-                        icon = Icons.Default.Cast,
-                        label = "投屏",
-                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Stream,
-                        onClick = onSelectStreamMode,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    RemoteModeButtonReplica(
-                        darkMode = darkMode,
-                        icon = Icons.Default.Settings,
-                        label = "设置",
-                        selected = remoteDisplayModeSelection == RemoteDisplayModeSelection.Settings,
-                        onClick = onSelectSettingsMode,
-                        modifier = Modifier.weight(1f)
-                    )
                     RemoteModeButtonReplica(
                         darkMode = darkMode,
                         icon = Icons.Default.PowerSettingsNew,

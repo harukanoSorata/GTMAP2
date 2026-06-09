@@ -32,7 +32,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
@@ -53,9 +55,6 @@ enum class PairingStatus {
 }
 
 enum class RemoteDisplayMode(val wireValue: String) {
-    Dashboard("lvgl"),
-    Stream("stream"),
-    Settings("settings"),
     Ota("ota"),
 }
 
@@ -99,6 +98,8 @@ object DevicePairingCoordinator {
     private const val DISCOVERY_WAIT_TIMEOUT_MS = 7000L
     private const val LINK_UNSTABLE_TIMEOUT_MS = 3500L
     private const val LINK_LOST_TIMEOUT_MS = 7000L
+    private const val LAN_PROBE_TIMEOUT_MS = 450
+    private const val LAN_PROBE_RESPONSE_BYTES = 512
     private const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
@@ -473,6 +474,212 @@ object DevicePairingCoordinator {
     private fun validateControlDevice(fields: Map<String, String>): Boolean {
         val expected = _state.value.deviceId.takeIf { it.isNotBlank() } ?: return false
         return fields["device_id"] == expected
+    }
+
+    private fun confirmOnlineByLanProbe(
+        appContext: Context,
+        payload: PairingQrPayload,
+    ): DiscoveredDevice? {
+        val targets = buildLanProbeTargets(appContext, payload)
+        if (targets.isEmpty()) {
+            return null
+        }
+        for (target in targets) {
+            val device = probeLanTarget(target, payload.deviceId)
+            if (device != null) {
+                Log.i(
+                    TAG,
+                    "LAN probe confirmed device ip=${device.ip} port=${device.port} broadcast=${target.broadcast}"
+                )
+                return device
+            }
+        }
+        return null
+    }
+
+    private fun buildLanProbeTargets(
+        appContext: Context,
+        payload: PairingQrPayload,
+    ): List<LanProbeTarget> {
+        val current = _state.value
+        val remembered = (current.rememberedDevices + PairingDeviceStore.load(appContext))
+            .filter { it.deviceId == payload.deviceId }
+            .distinctBy { it.ip }
+        val defaultStreamPort = current.discoveredPort
+            .takeIf { it in 1..65535 }
+            ?: remembered.firstOrNull()?.port
+            ?: ScreencastProtocol.UDP_DATA_PORT
+        val seedIps = linkedSetOf<String>()
+        current.discoveredIp?.takeIf(::isValidIpv4)?.let(seedIps::add)
+        remembered.mapNotNull { it.ip.takeIf(::isValidIpv4) }.forEach(seedIps::add)
+
+        val targets = mutableListOf<LanProbeTarget>()
+        val seen = linkedSetOf<String>()
+        fun addTarget(address: InetAddress, streamPort: Int, broadcast: Boolean) {
+            val key = "${address.hostAddress}:${streamPort}:$broadcast"
+            if (seen.add(key)) {
+                targets += LanProbeTarget(address, streamPort, broadcast)
+            }
+        }
+
+        seedIps.forEach { ip ->
+            val streamPort = remembered.firstOrNull { it.ip == ip }?.port ?: defaultStreamPort
+            runCatching { InetAddress.getByName(ip) }
+                .getOrNull()
+                ?.let { addTarget(it, streamPort, broadcast = false) }
+        }
+
+        getLanProbeBroadcastAddresses(seedIps).forEach { address ->
+            addTarget(address, defaultStreamPort, broadcast = true)
+        }
+        return targets
+    }
+
+    private fun probeLanTarget(target: LanProbeTarget, expectedDeviceId: String): DiscoveredDevice? {
+        val seq = System.currentTimeMillis()
+        val payload = "GTCMD;1;device_id=$expectedDeviceId;cmd=status_get;src=probe;seq=$seq"
+        val bytes = payload.toByteArray(Charsets.UTF_8)
+        return runCatching {
+            DatagramSocket(null).use { socket ->
+                socket.reuseAddress = true
+                socket.broadcast = target.broadcast
+                socket.soTimeout = LAN_PROBE_TIMEOUT_MS
+                socket.bind(InetSocketAddress(0))
+                socket.send(
+                    DatagramPacket(
+                        bytes,
+                        bytes.size,
+                        target.address,
+                        CONTROL_PORT,
+                    )
+                )
+
+                val buffer = ByteArray(LAN_PROBE_RESPONSE_BYTES)
+                val deadline = System.currentTimeMillis() + LAN_PROBE_TIMEOUT_MS
+                while (System.currentTimeMillis() < deadline) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    val received = try {
+                        socket.receive(packet)
+                        packet
+                    } catch (_: java.net.SocketTimeoutException) {
+                        break
+                    }
+                    val body = String(received.data, 0, received.length, Charsets.UTF_8)
+                    val device = parseLanProbeResponse(
+                        body = body,
+                        fallbackIp = received.address.hostAddress.orEmpty(),
+                        expectedDeviceId = expectedDeviceId,
+                        streamPort = target.streamPort,
+                    )
+                    if (device != null) {
+                        return@runCatching device
+                    }
+                }
+                null
+            }
+        }.onFailure { error ->
+            Log.d(TAG, "LAN probe failed: ${error.message ?: error.javaClass.simpleName}")
+        }.getOrNull()
+    }
+
+    private fun parseLanProbeResponse(
+        body: String,
+        fallbackIp: String,
+        expectedDeviceId: String,
+        streamPort: Int,
+    ): DiscoveredDevice? {
+        if (!body.startsWith("GTSTAT;1;")) {
+            return null
+        }
+        val fields = parseControlFields(body)
+        if (fields["device_id"] != expectedDeviceId) {
+            return null
+        }
+        val ip = fallbackIp.takeIf(::isValidIpv4) ?: return null
+        val port = streamPort.takeIf { it in 1..65535 } ?: ScreencastProtocol.UDP_DATA_PORT
+        return DiscoveredDevice(ip = ip, port = port)
+    }
+
+    private fun getLanProbeBroadcastAddresses(seedIps: Set<String>): List<InetAddress> {
+        val addresses = linkedSetOf<InetAddress>()
+        seedIps.mapNotNull(::subnetBroadcastFromIpv4).forEach(addresses::add)
+        runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val iface = interfaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) {
+                    continue
+                }
+                iface.interfaceAddresses.forEach { address ->
+                    address.broadcast?.let(addresses::add)
+                }
+            }
+        }
+        runCatching {
+            addresses += InetAddress.getByName("255.255.255.255")
+        }
+        return addresses.toList()
+    }
+
+    private fun subnetBroadcastFromIpv4(ip: String): InetAddress? {
+        val parts = ip.split(".")
+        if (parts.size != 4) {
+            return null
+        }
+        val bytes = ByteArray(4)
+        for (index in 0..2) {
+            val value = parts[index].toIntOrNull() ?: return null
+            if (value !in 0..255) {
+                return null
+            }
+            bytes[index] = value.toByte()
+        }
+        bytes[3] = 255.toByte()
+        return runCatching { InetAddress.getByAddress(bytes) }.getOrNull()
+    }
+
+    private fun markDeviceReadyFromLanProbe(
+        appContext: Context,
+        payload: PairingQrPayload,
+        device: DiscoveredDevice,
+        phaseDetail: String,
+    ) {
+        val now = System.currentTimeMillis()
+        val current = _state.value
+        val shouldAdvanceGeneration =
+            current.discoveryGeneration <= 0L ||
+                current.status != PairingStatus.DeviceReady ||
+                current.discoveredIp != device.ip ||
+                current.discoveredPort != device.port
+        val nextGeneration = if (shouldAdvanceGeneration) {
+            discoveryGenerationCounter = maxOf(discoveryGenerationCounter + 1, current.discoveryGeneration + 1)
+            discoveryGenerationCounter
+        } else {
+            current.discoveryGeneration
+        }
+        clearAutoProvisioning()
+        val remembered = PairingDeviceStore.upsert(
+            appContext,
+            RememberedPairingDevice(
+                deviceId = payload.deviceId,
+                wifiMac = payload.wifiMac,
+                bleMac = payload.bleMac,
+                ip = device.ip,
+                port = device.port,
+                lastSeenAtMillis = now,
+            )
+        )
+        _state.value = current.copy(
+            status = PairingStatus.DeviceReady,
+            discoveredIp = device.ip,
+            discoveredPort = device.port,
+            discoveryGeneration = nextGeneration,
+            errorDetail = null,
+            phaseDetail = phaseDetail,
+            deviceStatusText = "局域网状态查询正常",
+            lastSeenAtMillis = now,
+            rememberedDevices = remembered,
+        )
     }
 
     private fun startInternal(
@@ -1469,6 +1676,20 @@ object DevicePairingCoordinator {
                 val now = System.currentTimeMillis()
                 if (received == null) {
                     if (!acceptedOnce && now - startedAt >= DISCOVERY_WAIT_TIMEOUT_MS) {
+                        val probedDevice = confirmOnlineByLanProbe(appContext, payload)
+                        if (probedDevice != null) {
+                            acceptedOnce = true
+                            linkUnstableMarked = false
+                            lastSeenAtMillis = System.currentTimeMillis()
+                            lastRememberedStoreUpdateAtMillis = lastSeenAtMillis
+                            markDeviceReadyFromLanProbe(
+                                appContext = appContext,
+                                payload = payload,
+                                device = probedDevice,
+                                phaseDetail = "未收到 GTDISC，局域网探测确认设备在线",
+                            )
+                            continue
+                        }
                         Log.w(TAG, "Discovery timed out after ${DISCOVERY_WAIT_TIMEOUT_MS}ms")
                         triggerAutoReprovision(
                             appContext = appContext,
@@ -1480,6 +1701,19 @@ object DevicePairingCoordinator {
                     if (acceptedOnce) {
                         val missingForMillis = now - lastSeenAtMillis
                         if (missingForMillis >= LINK_LOST_TIMEOUT_MS) {
+                            val probedDevice = confirmOnlineByLanProbe(appContext, payload)
+                            if (probedDevice != null) {
+                                linkUnstableMarked = false
+                                lastSeenAtMillis = System.currentTimeMillis()
+                                lastRememberedStoreUpdateAtMillis = lastSeenAtMillis
+                                markDeviceReadyFromLanProbe(
+                                    appContext = appContext,
+                                    payload = payload,
+                                    device = probedDevice,
+                                    phaseDetail = "GTDISC 心跳中断，局域网探测确认设备在线",
+                                )
+                                continue
+                            }
                             Log.w(TAG, "GTDISC heartbeat lost for ${missingForMillis}ms; auto reprovisioning")
                             triggerAutoReprovision(
                                 appContext = appContext,
@@ -1729,6 +1963,12 @@ object DevicePairingCoordinator {
     private data class DiscoveredDevice(
         val ip: String,
         val port: Int,
+    )
+
+    private data class LanProbeTarget(
+        val address: InetAddress,
+        val streamPort: Int,
+        val broadcast: Boolean,
     )
 
     private data class DeviceProvisioningStatus(

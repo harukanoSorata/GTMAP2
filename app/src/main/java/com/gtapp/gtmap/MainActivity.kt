@@ -783,9 +783,6 @@ class MainActivity : ComponentActivity() {
                         SettingsStore.setCastEnabled(context, true)
                         secondaryCastRequested = true
                         castEnabled = true
-                        if (streamModeSelected) {
-                            DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)
-                        }
                         if (promptState.value == null) {
                             showPrompt(
                                 AppPromptState(
@@ -1297,43 +1294,23 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onSelectStreamMode = {
-                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Stream)) {
-                                showInfoPrompt(
-                                    title = "设备未连接",
-                                    message = context.getString(R.string.cast_mode_requires_device)
-                                )
-                            } else {
-                                streamModeSelected = true
-                                SettingsStore.setStreamModeSelected(context, true)
-                                SettingsStore.setCastEnabled(context, true)
-                                secondaryCastRequested = true
-                                castEnabled = true
-                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Stream
-                            }
+                            streamModeSelected = true
+                            SettingsStore.setStreamModeSelected(context, true)
+                            SettingsStore.setCastEnabled(context, true)
+                            secondaryCastRequested = true
+                            castEnabled = true
+                            remoteDisplayModeSelection = RemoteDisplayModeSelection.Stream
                         },
                         onSelectDashboardMode = {
-                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Dashboard)) {
-                                showInfoPrompt(
-                                    title = "设备未连接",
-                                    message = context.getString(R.string.cast_mode_requires_device)
-                                )
-                            } else {
-                                streamModeSelected = false
-                                SettingsStore.setStreamModeSelected(context, false)
-                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Dashboard
-                            }
+                            streamModeSelected = false
+                            SettingsStore.setStreamModeSelected(context, false)
+                            remoteDisplayModeSelection = RemoteDisplayModeSelection.Dashboard
                         },
                         onSelectSettingsMode = {
-                            if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Settings)) {
-                                showInfoPrompt(
-                                    title = "设备未连接",
-                                    message = context.getString(R.string.cast_mode_requires_device)
-                                )
-                            } else {
-                                streamModeSelected = false
-                                SettingsStore.setStreamModeSelected(context, false)
-                                remoteDisplayModeSelection = RemoteDisplayModeSelection.Settings
-                            }
+                            showInfoPrompt(
+                                title = "请使用仪表按键",
+                                message = "手机端不再控制仪表显示模式，请使用 ESP32 物理按键切换设置界面。"
+                            )
                         },
                         onSelectOtaMode = {
                             if (!DevicePairingCoordinator.sendDisplayMode(RemoteDisplayMode.Ota)) {
