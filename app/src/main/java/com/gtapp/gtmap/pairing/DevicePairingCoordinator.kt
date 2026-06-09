@@ -12,6 +12,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.SoftApConfiguration
+import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -108,6 +109,10 @@ object DevicePairingCoordinator {
     private const val BLE_CHUNK_DATA_BYTES = 14
     private const val HOTSPOT_24G_MAX_RETRIES = 3
     private const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
+    private const val HOTSPOT_START_MAX_RETRIES = 1
+    private const val HOTSPOT_RELEASE_COOLDOWN_API_26_32_MS = 1200L
+    private const val HOTSPOT_RELEASE_COOLDOWN_API_33_35_MS = 1800L
+    private const val HOTSPOT_RELEASE_COOLDOWN_API_36_PLUS_MS = 2200L
     private const val WIFI_5GHZ_MIN_FREQUENCY_MHZ = 4900
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -140,6 +145,8 @@ object DevicePairingCoordinator {
     private var autoProvisioningContext: Context? = null
     private var autoProvisioningRetryJob: Job? = null
     private var hotspotBandRetryCount = 0
+    private var hotspotStartRetryCount = 0
+    private var lastHotspotReservationClosedAtMillis = 0L
 
     private val serviceUuid: UUID = UUID.fromString("9d0a0001-7b4f-4ce6-9f7d-1d71b2b1a001")
     private val provisionUuid: UUID = UUID.fromString("9d0a0002-7b4f-4ce6-9f7d-1d71b2b1a001")
@@ -203,6 +210,7 @@ object DevicePairingCoordinator {
         )
         Log.i(TAG, "Remembered auto provisioning start deviceId=${device.deviceId}: $reason")
         hotspotBandRetryCount = 0
+        hotspotStartRetryCount = 0
         startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         return true
     }
@@ -302,6 +310,7 @@ object DevicePairingCoordinator {
 
     fun start(context: Context, payload: PairingQrPayload) {
         hotspotBandRetryCount = 0
+        hotspotStartRetryCount = 0
         startInternal(context, payload, autoRecovery = false, forceNewHotspot = true)
     }
 
@@ -716,6 +725,10 @@ object DevicePairingCoordinator {
             emitError(payload, "手机无线网络服务不可用，无法创建本地热点")
             return
         }
+        if (!isLocalOnlyHotspotSupported()) {
+            emitError(payload, unsupportedLocalOnlyHotspotText())
+            return
+        }
         activeWifiHotspotCompatibilityError(appContext)?.let { detail ->
             emitError(payload, detail)
             return
@@ -784,13 +797,14 @@ object DevicePairingCoordinator {
         }
 
         try {
-            val hotspotCallback = object : WifiManager.LocalOnlyHotspotCallback() {
+            lateinit var hotspotCallback: WifiManager.LocalOnlyHotspotCallback
+            hotspotCallback = object : WifiManager.LocalOnlyHotspotCallback() {
                     private var ownedReservation: WifiManager.LocalOnlyHotspotReservation? = null
 
                     override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
                         ownedReservation = reservation
                         this@DevicePairingCoordinator.reservation = reservation
-                        val config = reservation.softApConfiguration
+                        val config = localOnlyHotspotConfiguration(reservation)
                         val rejectedReason = non24GHzHotspotReason(config)
                         if (rejectedReason != null) {
                             handleNon24GHzHotspot(
@@ -803,8 +817,9 @@ object DevicePairingCoordinator {
                             return
                         }
                         hotspotBandRetryCount = 0
-                        val hotspotSsid = config.ssid.orEmpty()
-                        val hotspotPassword = config.passphrase.orEmpty()
+                        hotspotStartRetryCount = 0
+                        val hotspotSsid = hotspotConfigSsid(config)
+                        val hotspotPassword = hotspotConfigPassphrase(config)
                         if (hotspotSsid.isBlank()) {
                             emitError(payload, "手机本地热点已启动，但系统没有返回热点名称")
                             return
@@ -872,10 +887,25 @@ object DevicePairingCoordinator {
                         stopDiscoveryListener()
                         this@DevicePairingCoordinator.reservation = null
                         Log.w(TAG, "LocalOnlyHotspot failed reason=$reason")
+                        if (scheduleHotspotStartRetry(
+                                payload = payload,
+                                wifiManager = wifiManager,
+                                callback = hotspotCallback,
+                                reason = reason,
+                            )
+                        ) {
+                            return
+                        }
+                        hotspotStartRetryCount = 0
                         emitError(payload, hotspotFailureReason(reason))
                     }
                 }
-            startLocalOnlyHotspotCompat(wifiManager, hotspotCallback)
+            requestLocalOnlyHotspotStart(
+                payload = payload,
+                wifiManager = wifiManager,
+                callback = hotspotCallback,
+                forcePlainStart = false,
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "LocalOnlyHotspot start exception", t)
             emitError(payload, "手机本地热点启动异常，请关闭无线网络/系统热点后重试")
@@ -885,11 +915,14 @@ object DevicePairingCoordinator {
     fun stop(clearState: Boolean = true) {
         stopGatt()
         stopDiscoveryListener()
-        if (reservation != null) {
+        val currentReservation = reservation
+        if (currentReservation != null) {
             suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
+            lastHotspotReservationClosedAtMillis = System.currentTimeMillis()
         }
-        runCatching { reservation?.close() }
+        runCatching { currentReservation?.close() }
         reservation = null
+        hotspotStartRetryCount = 0
         expectedDeviceId = null
         expectedSessionToken = null
         if (clearState) {
@@ -933,6 +966,7 @@ object DevicePairingCoordinator {
             }
             autoProvisioningRetryJob = null
             hotspotBandRetryCount = 0
+            hotspotStartRetryCount = 0
             startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         }
     }
@@ -1359,12 +1393,99 @@ object DevicePairingCoordinator {
         return state == "BLE_CONNECTED" || state == "BLE_ADVERTISING"
     }
 
+    private fun requestLocalOnlyHotspotStart(
+        payload: PairingQrPayload,
+        wifiManager: WifiManager,
+        callback: WifiManager.LocalOnlyHotspotCallback,
+        forcePlainStart: Boolean,
+    ) {
+        if (!isLocalOnlyHotspotSupported()) {
+            emitError(payload, unsupportedLocalOnlyHotspotText())
+            return
+        }
+        val sessionToken = expectedSessionToken
+        val delayMs = remainingHotspotReleaseDelayMs()
+        val startRequest = fun() {
+            if (expectedDeviceId != payload.deviceId || expectedSessionToken != sessionToken) {
+                Log.i(TAG, "Skip stale LocalOnlyHotspot start request for deviceId=${payload.deviceId}")
+                return
+            }
+            runCatching {
+                startLocalOnlyHotspotCompat(
+                    wifiManager = wifiManager,
+                    callback = callback,
+                    forcePlainStart = forcePlainStart,
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "LocalOnlyHotspot start exception strategy=${hotspotStrategyName(forcePlainStart)}", error)
+                hotspotStartRetryCount = 0
+                emitError(payload, "手机本地热点启动异常，请关闭无线网络/系统热点后重试")
+            }
+        }
+
+        if (delayMs > 0L) {
+            Log.i(TAG, "Delay LocalOnlyHotspot start ${delayMs}ms for ${hotspotStrategyName(forcePlainStart)}")
+            _state.value = _state.value.copy(
+                phaseDetail = "等待系统释放热点资源，准备创建手机本地热点",
+            )
+            callbackHandler.postDelayed({ startRequest() }, delayMs)
+        } else {
+            startRequest()
+        }
+    }
+
+    private fun scheduleHotspotStartRetry(
+        payload: PairingQrPayload,
+        wifiManager: WifiManager,
+        callback: WifiManager.LocalOnlyHotspotCallback,
+        reason: Int,
+    ): Boolean {
+        if (!isRetryableHotspotStartFailure(reason)) {
+            return false
+        }
+        val nextRetry = hotspotStartRetryCount + 1
+        if (nextRetry > HOTSPOT_START_MAX_RETRIES) {
+            return false
+        }
+        hotspotStartRetryCount = nextRetry
+        val forcePlainStart = Build.VERSION.SDK_INT >= 36
+        val delayMs = hotspotReleaseCooldownMillis()
+        _state.value = _state.value.copy(
+            status = PairingStatus.StartingHotspot,
+            hotspotSsid = "",
+            hotspotPassword = "",
+            errorDetail = null,
+            phaseDetail = "手机本地热点启动失败，等待系统释放后重试 ($nextRetry/$HOTSPOT_START_MAX_RETRIES)",
+            deviceStatusText = null,
+        )
+        Log.w(
+            TAG,
+            "Retry LocalOnlyHotspot start reason=$reason retry=$nextRetry/$HOTSPOT_START_MAX_RETRIES delay=${delayMs}ms strategy=${hotspotStrategyName(forcePlainStart)}"
+        )
+        val sessionToken = expectedSessionToken
+        callbackHandler.postDelayed(
+            {
+                if (expectedDeviceId == payload.deviceId && expectedSessionToken == sessionToken) {
+                    requestLocalOnlyHotspotStart(
+                        payload = payload,
+                        wifiManager = wifiManager,
+                        callback = callback,
+                        forcePlainStart = forcePlainStart,
+                    )
+                }
+            },
+            delayMs,
+        )
+        return true
+    }
+
     @SuppressLint("NewApi")
     private fun startLocalOnlyHotspotCompat(
         wifiManager: WifiManager,
         callback: WifiManager.LocalOnlyHotspotCallback,
+        forcePlainStart: Boolean,
     ) {
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (Build.VERSION.SDK_INT >= 36 && !forcePlainStart) {
             val channels = SparseIntArray().apply {
                 put(SoftApConfiguration.BAND_2GHZ, 0)
             }
@@ -1384,7 +1505,90 @@ object DevicePairingCoordinator {
                 Log.w(TAG, "2.4GHz LocalOnlyHotspot request failed, falling back: ${error.message}")
             }
         }
+        Log.i(TAG, "LocalOnlyHotspot requested with standard API strategy=${hotspotStrategyName(forcePlainStart)}")
         wifiManager.startLocalOnlyHotspot(callback, callbackHandler)
+    }
+
+    private fun isLocalOnlyHotspotSupported(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+    }
+
+    private fun unsupportedLocalOnlyHotspotText(): String {
+        return "当前手机系统版本过低，APP 本地热点配网需要 Android 8.0 或更高版本"
+    }
+
+    private fun hotspotReleaseCooldownMillis(): Long {
+        return when {
+            Build.VERSION.SDK_INT >= 36 -> HOTSPOT_RELEASE_COOLDOWN_API_36_PLUS_MS
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> HOTSPOT_RELEASE_COOLDOWN_API_33_35_MS
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> HOTSPOT_RELEASE_COOLDOWN_API_26_32_MS
+            else -> 0L
+        }
+    }
+
+    private fun remainingHotspotReleaseDelayMs(): Long {
+        if (lastHotspotReservationClosedAtMillis <= 0L) {
+            return 0L
+        }
+        val elapsedMs = System.currentTimeMillis() - lastHotspotReservationClosedAtMillis
+        val cooldownMs = hotspotReleaseCooldownMillis()
+        return (cooldownMs - elapsedMs).coerceAtLeast(0L)
+    }
+
+    private fun hotspotStrategyName(forcePlainStart: Boolean): String {
+        return when {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.O -> "unsupported_api_${Build.VERSION.SDK_INT}"
+            Build.VERSION.SDK_INT >= 36 && !forcePlainStart -> "api36_configured_24g"
+            Build.VERSION.SDK_INT >= 36 -> "api36_standard_fallback"
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> "api33_35_standard"
+            else -> "api26_32_standard"
+        }
+    }
+
+    private fun isRetryableHotspotStartFailure(reason: Int): Boolean {
+        return when (reason) {
+            WifiManager.LocalOnlyHotspotCallback.ERROR_GENERIC,
+            WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE,
+            WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> true
+            else -> false
+        }
+    }
+
+    @SuppressLint("NewApi")
+    private fun localOnlyHotspotConfiguration(
+        reservation: WifiManager.LocalOnlyHotspotReservation,
+    ): Any? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return reservation.softApConfiguration
+        }
+        @Suppress("DEPRECATION")
+        return reflectNoArg(reservation, "getWifiConfiguration")
+    }
+
+    private fun hotspotConfigSsid(config: Any?): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && config is SoftApConfiguration) {
+            return config.ssid.orEmpty()
+        }
+        @Suppress("DEPRECATION")
+        if (config is WifiConfiguration) {
+            return unquoteWifiValue(config.SSID)
+        }
+        return reflectNoArg(config ?: return "", "getSsid")?.toString().orEmpty()
+    }
+
+    private fun hotspotConfigPassphrase(config: Any?): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && config is SoftApConfiguration) {
+            return config.passphrase.orEmpty()
+        }
+        @Suppress("DEPRECATION")
+        if (config is WifiConfiguration) {
+            return unquoteWifiValue(config.preSharedKey)
+        }
+        return reflectNoArg(config ?: return "", "getPassphrase")?.toString().orEmpty()
+    }
+
+    private fun unquoteWifiValue(value: String?): String {
+        return value?.trim()?.trim('"').orEmpty()
     }
 
     private fun handleNon24GHzHotspot(
@@ -1398,6 +1602,7 @@ object DevicePairingCoordinator {
         stopGatt()
         stopDiscoveryListener()
         suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
+        lastHotspotReservationClosedAtMillis = System.currentTimeMillis()
         runCatching { reservation.close() }
         if (this@DevicePairingCoordinator.reservation === reservation) {
             this@DevicePairingCoordinator.reservation = null
@@ -1428,7 +1633,7 @@ object DevicePairingCoordinator {
                         )
                     }
                 },
-                HOTSPOT_24G_RETRY_DELAY_MS,
+                maxOf(HOTSPOT_24G_RETRY_DELAY_MS, hotspotReleaseCooldownMillis()),
             )
             return
         }
@@ -1440,41 +1645,60 @@ object DevicePairingCoordinator {
         )
     }
 
-    private fun non24GHzHotspotReason(config: SoftApConfiguration): String? {
-        val channels = reflectNoArg(config, "getChannels")
-        if (channels is SparseIntArray && channels.size() > 0) {
-            var has24GHzBand = false
-            for (index in 0 until channels.size()) {
-                if (bandIncludes24GHz(channels.keyAt(index))) {
-                    has24GHzBand = true
-                    break
+    private fun non24GHzHotspotReason(config: Any?): String? {
+        if (config == null) {
+            Log.w(TAG, "LocalOnlyHotspot config unavailable; continuing without 2.4GHz verification")
+            return null
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && config is SoftApConfiguration) {
+            val channels = reflectNoArg(config, "getChannels")
+            if (channels is SparseIntArray && channels.size() > 0) {
+                var has24GHzBand = false
+                for (index in 0 until channels.size()) {
+                    if (bandIncludes24GHz(channels.keyAt(index))) {
+                        has24GHzBand = true
+                        break
+                    }
                 }
+                if (!has24GHzBand) {
+                    return "channels=${describeChannels(channels)}"
+                }
+                return null
             }
-            if (!has24GHzBand) {
-                return "channels=${describeChannels(channels)}"
+
+            val channel = reflectNoArg(config, "getChannel") as? Int
+            if (channel != null && channel > 14) {
+                return "channel=$channel"
             }
-            return null
+
+            val bands = reflectNoArg(config, "getBands")
+            if (bands is IntArray && bands.isNotEmpty()) {
+                if (bands.none { bandIncludes24GHz(it) }) {
+                    return "bands=${bands.joinToString(prefix = "[", postfix = "]")}"
+                }
+                return null
+            }
+
+            val band = reflectNoArg(config, "getBand") as? Int
+            if (band != null) {
+                if (!bandIncludes24GHz(band)) {
+                    return "band=$band"
+                }
+                return null
+            }
         }
 
-        val channel = reflectNoArg(config, "getChannel") as? Int
-        if (channel != null && channel > 14) {
-            return "channel=$channel"
-        }
-
-        val bands = reflectNoArg(config, "getBands")
-        if (bands is IntArray && bands.isNotEmpty()) {
-            if (bands.none { bandIncludes24GHz(it) }) {
-                return "bands=${bands.joinToString(prefix = "[", postfix = "]")}"
+        @Suppress("DEPRECATION")
+        if (config is WifiConfiguration) {
+            val channel = reflectIntField(config, "apChannel")
+            if (channel != null && channel > 14) {
+                return "legacyChannel=$channel"
             }
-            return null
-        }
-
-        val band = reflectNoArg(config, "getBand") as? Int
-        if (band != null) {
-            if (!bandIncludes24GHz(band)) {
-                return "band=$band"
+            val band = reflectIntField(config, "apBand")
+            if (band == 1) {
+                return "legacyBand=$band"
             }
-            return null
         }
 
         Log.w(TAG, "LocalOnlyHotspot band unknown; continuing without 2.4GHz verification")
@@ -1550,6 +1774,16 @@ object DevicePairingCoordinator {
             target.javaClass.methods
                 .firstOrNull { it.name == methodName && it.parameterTypes.isEmpty() }
                 ?.invoke(target)
+        }.getOrNull()
+    }
+
+    private fun reflectIntField(target: Any, fieldName: String): Int? {
+        return runCatching {
+            val field = target.javaClass.fields.firstOrNull { it.name == fieldName }
+                ?: target.javaClass.declaredFields.firstOrNull { it.name == fieldName }
+                ?: return@runCatching null
+            field.isAccessible = true
+            field.get(target) as? Int
         }.getOrNull()
     }
 
@@ -1841,6 +2075,7 @@ object DevicePairingCoordinator {
             stopDiscoveryListener()
             delay(250)
             hotspotBandRetryCount = 0
+            hotspotStartRetryCount = 0
             startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         }
     }

@@ -1483,6 +1483,15 @@ class MainActivity : ComponentActivity() {
 
     private fun buildPairingReadinessCheck(): PairingReadinessCheck {
         // 统一的配网前体检：先处理可弹系统授权框的问题，再处理系统总开关和热点占用。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return PairingReadinessCheck(
+                ready = false,
+                action = PairingReadinessAction.None,
+                title = "系统版本过低",
+                message = "APP 本地热点配网需要 Android 8.0 或更高版本。当前系统无法创建给仪表使用的本地热点。",
+            )
+        }
+
         val missingPermissions = missingPairingRuntimePermissions()
         if (missingPermissions.isNotEmpty()) {
             val openSettings = shouldOpenPermissionSettings(missingPermissions)
