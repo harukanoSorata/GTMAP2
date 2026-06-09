@@ -202,6 +202,7 @@ private const val SHOW_DISPLAY_MODE_SETTINGS = false
 private const val SHOW_CAST_TRANSPORT_SETTINGS = false
 private const val SHOW_CAST_GRAYSCALE_SETTINGS = false
 private const val SHOW_CAST_RESOLUTION_SETTINGS = false
+private const val SHOW_CAST_ROI_SETTINGS = false
 private const val SHOW_CAST_PREPROCESS_SETTINGS = false
 
 // 临时隐藏“避开限行”占位设置，待功能实装后再恢复入口。
@@ -2675,7 +2676,7 @@ private fun AdvancedOptionsScreenReplica(
             }
 
             HtmlCard(darkMode = darkMode) {
-                SectionTitle(text = "投屏与差分控制")
+                SectionTitle(text = "投屏控制")
                 if (SHOW_CAST_TRANSPORT_SETTINGS) {
                     // 封印入口：传输协议切换暂不开放给用户，底层固定走默认 UDP。
                     Text(
@@ -2761,26 +2762,29 @@ private fun AdvancedOptionsScreenReplica(
                         color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6)
                     )
                 }
-                SwitchRowReplica(
-                    darkMode = darkMode,
-                    icon = Icons.Default.GridView,
-                    iconTint = Color(0xFF6366F1),
-                    title = "差分模式 (ROI)",
-                    subtitle = if (castTransport == TransportMode.KCP) {
-                        "改变局部刷新颗粒度，越细致占用带宽越高"
-                    } else {
-                        "UDP 实时链路下发送局部变化块"
-                    },
-                    checked = castRoiEnabled,
-                    onCheckedChange = onCastRoiEnabledChange
-                )
-                RoiPickerReplica(
-                    darkMode = darkMode,
-                    currentW = castRoiBlockW,
-                    currentH = castRoiBlockH,
-                    onSelect = onCastRoiBlockChange,
-                    modifier = Modifier.padding(top = 16.dp)
-                )
+                if (SHOW_CAST_ROI_SETTINGS) {
+                    // 封印入口：ROI 差分模式不再开放给用户，运行层固定走完整帧。
+                    SwitchRowReplica(
+                        darkMode = darkMode,
+                        icon = Icons.Default.GridView,
+                        iconTint = Color(0xFF6366F1),
+                        title = "差分模式 (ROI)",
+                        subtitle = if (castTransport == TransportMode.KCP) {
+                            "改变局部刷新颗粒度，越细致占用带宽越高"
+                        } else {
+                            "UDP 实时链路下发送局部变化块"
+                        },
+                        checked = castRoiEnabled,
+                        onCheckedChange = onCastRoiEnabledChange
+                    )
+                    RoiPickerReplica(
+                        darkMode = darkMode,
+                        currentW = castRoiBlockW,
+                        currentH = castRoiBlockH,
+                        onSelect = onCastRoiBlockChange,
+                        modifier = Modifier.padding(top = 16.dp)
+                    )
+                }
             }
 
             if (SHOW_CAST_PREPROCESS_SETTINGS) {

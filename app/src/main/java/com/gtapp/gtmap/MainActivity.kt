@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         RideNaviSession.ensureInitialized(applicationContext)
+        SettingsStore.enforceCastRoiDisabled(applicationContext)
         ensureLocationPermission()
         setContent {
             val initialRemoteThemeMode = SettingsStore.getRemoteThemeMode(this@MainActivity)
@@ -228,14 +229,14 @@ class MainActivity : ComponentActivity() {
                     var castGrayscale by rememberSaveable {
                         mutableStateOf(SettingsStore.isCastGrayscale(context))
                     }
-                    var castRoiEnabled by rememberSaveable {
-                        mutableStateOf(SettingsStore.isCastRoiEnabled(context))
+                    var castRoiEnabled by remember {
+                        mutableStateOf(false)
                     }
-                    var castRoiBlockW by rememberSaveable {
-                        mutableStateOf(SettingsStore.getCastRoiBlockWidth(context))
+                    var castRoiBlockW by remember {
+                        mutableStateOf(16)
                     }
-                    var castRoiBlockH by rememberSaveable {
-                        mutableStateOf(SettingsStore.getCastRoiBlockHeight(context))
+                    var castRoiBlockH by remember {
+                        mutableStateOf(16)
                     }
                     var castPosterizeStep by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastPosterizeStep(context))
@@ -1355,17 +1356,17 @@ class MainActivity : ComponentActivity() {
                             SettingsStore.setCastTargetPort(context, normalizedPort)
                         },
                         castRoiEnabled = castRoiEnabled,
-                        onCastRoiEnabledChange = { enabled ->
-                            castRoiEnabled = enabled
-                            SettingsStore.setCastRoiEnabled(context, enabled)
+                        onCastRoiEnabledChange = {
+                            castRoiEnabled = false
+                            SettingsStore.setCastRoiEnabled(context, false)
                         },
                         castRoiBlockW = castRoiBlockW,
                         castRoiBlockH = castRoiBlockH,
-                        onCastRoiBlockChange = { w, h ->
-                            castRoiBlockW = w
-                            castRoiBlockH = h
-                            SettingsStore.setCastRoiBlockWidth(context, w)
-                            SettingsStore.setCastRoiBlockHeight(context, h)
+                        onCastRoiBlockChange = { _, _ ->
+                            castRoiBlockW = 16
+                            castRoiBlockH = 16
+                            SettingsStore.setCastRoiBlockWidth(context, 16)
+                            SettingsStore.setCastRoiBlockHeight(context, 16)
                         },
                         castPosterizeStep = castPosterizeStep,
                         onCastPosterizeStepChange = { value ->
@@ -2052,10 +2053,10 @@ class MainActivity : ComponentActivity() {
             transport = transport,
             captureMode = CaptureMode.SECONDARY_NAV_DISPLAY,
             grayscaleMode = grayscale,
-            // ROI 坐标和块大小都基于 800x480；降分辨率时不能混用，否则 ESP 端无法正确贴块。
-            roiEnabled = roiEnabled && steppedResolution == 100,
-            roiBlockWidth = roiBlockW,
-            roiBlockHeight = roiBlockH,
+            // ROI 功能已在 APP 端封印：旧配置和误触发都只能走完整帧 JPEG。
+            roiEnabled = false,
+            roiBlockWidth = 16,
+            roiBlockHeight = 16,
             preprocessPosterizeStep = posterizeStep.coerceIn(0, 32),
             preprocessContrastPercent = contrastPercent.coerceIn(0, 220),
             preprocessSaturationPercent = saturationPercent.coerceIn(0, 180),
@@ -2661,6 +2662,7 @@ private fun SettingsScreen(
     val showCastResolutionSettings = false
     val showCastPreprocessSettings = false
     val showCastGrayscaleSettings = false
+    val showCastRoiSettings = false
 
     if (showPreprocessSettings && showCastPreprocessSettings) {
         Column(
@@ -2999,81 +3001,84 @@ private fun SettingsScreen(
             )
             Spacer(modifier = Modifier.height(12.dp))
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(text = stringResource(R.string.cast_roi_label))
-            Spacer(modifier = Modifier.weight(1f))
-            Switch(checked = castRoiEnabled, onCheckedChange = onCastRoiEnabledChange)
+        if (showCastRoiSettings) {
+            // 封印入口：ROI 差分模式不再提供用户操作，旧配置也会被运行层强制关闭。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = stringResource(R.string.cast_roi_label))
+                Spacer(modifier = Modifier.weight(1f))
+                Switch(checked = castRoiEnabled, onCheckedChange = onCastRoiEnabledChange)
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(
+                    if (castTransport == TransportMode.KCP) {
+                        R.string.cast_roi_desc
+                    } else {
+                        R.string.cast_roi_udp_disabled_desc
+                    }
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.cast_roi_block_label, castRoiBlockW, castRoiBlockH),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeButton(
+                    label = "16x16",
+                    selected = castRoiBlockW == 16 && castRoiBlockH == 16,
+                    onClick = { onCastRoiBlockChange(16, 16) },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeButton(
+                    label = "32x16",
+                    selected = castRoiBlockW == 32 && castRoiBlockH == 16,
+                    onClick = { onCastRoiBlockChange(32, 16) },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeButton(
+                    label = "48x32",
+                    selected = castRoiBlockW == 48 && castRoiBlockH == 32,
+                    onClick = { onCastRoiBlockChange(48, 32) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeButton(
+                    label = "64x32",
+                    selected = castRoiBlockW == 64 && castRoiBlockH == 32,
+                    onClick = { onCastRoiBlockChange(64, 32) },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeButton(
+                    label = "64x64",
+                    selected = castRoiBlockW == 64 && castRoiBlockH == 64,
+                    onClick = { onCastRoiBlockChange(64, 64) },
+                    modifier = Modifier.weight(1f)
+                )
+                ModeButton(
+                    label = "96x64",
+                    selected = castRoiBlockW == 96 && castRoiBlockH == 64,
+                    onClick = { onCastRoiBlockChange(96, 64) },
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+            }
+            Spacer(modifier = Modifier.height(6.dp))
         }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(
-                if (castTransport == TransportMode.KCP) {
-                    R.string.cast_roi_desc
-                } else {
-                    R.string.cast_roi_udp_disabled_desc
-                }
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.cast_roi_block_label, castRoiBlockW, castRoiBlockH),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ModeButton(
-                label = "16x16",
-                selected = castRoiBlockW == 16 && castRoiBlockH == 16,
-                onClick = { onCastRoiBlockChange(16, 16) },
-                modifier = Modifier.weight(1f)
-            )
-            ModeButton(
-                label = "32x16",
-                selected = castRoiBlockW == 32 && castRoiBlockH == 16,
-                onClick = { onCastRoiBlockChange(32, 16) },
-                modifier = Modifier.weight(1f)
-            )
-            ModeButton(
-                label = "48x32",
-                selected = castRoiBlockW == 48 && castRoiBlockH == 32,
-                onClick = { onCastRoiBlockChange(48, 32) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            ModeButton(
-                label = "64x32",
-                selected = castRoiBlockW == 64 && castRoiBlockH == 32,
-                onClick = { onCastRoiBlockChange(64, 32) },
-                modifier = Modifier.weight(1f)
-            )
-            ModeButton(
-                label = "64x64",
-                selected = castRoiBlockW == 64 && castRoiBlockH == 64,
-                onClick = { onCastRoiBlockChange(64, 64) },
-                modifier = Modifier.weight(1f)
-            )
-            ModeButton(
-                label = "96x64",
-                selected = castRoiBlockW == 96 && castRoiBlockH == 64,
-                onClick = { onCastRoiBlockChange(96, 64) },
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.weight(1f))
-        }
-        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = castStatus,
             style = MaterialTheme.typography.bodySmall,

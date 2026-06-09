@@ -1353,11 +1353,8 @@ class ScreenCaptureService : Service() {
         val encodeWidth = intent.getIntExtra(EXTRA_ENCODE_WIDTH, ScreencastProtocol.TARGET_WIDTH)
         val encodeHeight = intent.getIntExtra(EXTRA_ENCODE_HEIGHT, ScreencastProtocol.TARGET_HEIGHT)
         val grayscale = intent.getBooleanExtra(EXTRA_GRAYSCALE, false)
-        // ROI 的坐标体系固定在 800x480。降分辨率编码会由 ESP32S3 整帧拉伸，
-        // 所以这里强制关闭 ROI，避免差分块贴到错误位置。
-        val roiEnabled = intent.getBooleanExtra(EXTRA_ROI_ENABLED, false) &&
-            encodeWidth == ScreencastProtocol.TARGET_WIDTH &&
-            encodeHeight == ScreencastProtocol.TARGET_HEIGHT
+        // ROI 功能已在 APP 端封印；即使旧版本或外部 Intent 传入 true，也固定走完整帧。
+        val roiEnabled = false
         val roiBlockW = intent.getIntExtra(EXTRA_ROI_BLOCK_W, 16)
         val roiBlockH = intent.getIntExtra(EXTRA_ROI_BLOCK_H, 16)
         val posterizeStep = intent.getIntExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, 0)
@@ -1513,7 +1510,7 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_ENCODE_HEIGHT, config.height)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
-                putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
+                putExtra(EXTRA_ROI_ENABLED, false)
                 putExtra(EXTRA_ROI_BLOCK_W, config.roiBlockWidth)
                 putExtra(EXTRA_ROI_BLOCK_H, config.roiBlockHeight)
                 putExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, config.preprocessPosterizeStep)
@@ -1546,7 +1543,7 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_ENCODE_HEIGHT, config.height)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
-                putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
+                putExtra(EXTRA_ROI_ENABLED, false)
                 putExtra(EXTRA_ROI_BLOCK_W, config.roiBlockWidth)
                 putExtra(EXTRA_ROI_BLOCK_H, config.roiBlockHeight)
                 putExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, config.preprocessPosterizeStep)
@@ -1578,7 +1575,7 @@ class ScreenCaptureService : Service() {
                 putExtra(EXTRA_ENCODE_HEIGHT, config.height)
                 putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
                 putExtra(EXTRA_TRANSPORT, config.transport.name)
-                putExtra(EXTRA_ROI_ENABLED, config.roiEnabled)
+                putExtra(EXTRA_ROI_ENABLED, false)
                 putExtra(EXTRA_ROI_BLOCK_W, config.roiBlockWidth)
                 putExtra(EXTRA_ROI_BLOCK_H, config.roiBlockHeight)
                 putExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, config.preprocessPosterizeStep)

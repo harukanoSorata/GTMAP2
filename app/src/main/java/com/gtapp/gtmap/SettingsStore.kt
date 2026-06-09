@@ -15,6 +15,8 @@ object SettingsStore {
     // 实测画面明显发糊，所以当前默认保持 100%，只保留开关/数值以便后续重新评估。
     private const val DEFAULT_CAST_RESOLUTION_PERCENT = 100
     private const val LOW_RES_CAST_EXPERIMENT_ENABLED = false
+    private const val CAST_ROI_FEATURE_ENABLED = false
+    private const val DEFAULT_CAST_ROI_BLOCK_SIZE = 16
     private const val KEY_DARK_MODE_ENABLED = "dark_mode_enabled"
     private const val KEY_REMOTE_THEME_MODE = "remote_theme_mode"
     private const val KEY_SHOW_GPS_INFO = "show_gps_info"
@@ -217,38 +219,55 @@ object SettingsStore {
     }
 
     fun isCastRoiEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return CAST_ROI_FEATURE_ENABLED && context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_CAST_ROI_ENABLED, false)
     }
 
     fun setCastRoiEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putBoolean(KEY_CAST_ROI_ENABLED, enabled)
+            .putBoolean(KEY_CAST_ROI_ENABLED, enabled && CAST_ROI_FEATURE_ENABLED)
             .apply()
     }
 
     fun getCastRoiBlockWidth(context: Context): Int {
+        if (!CAST_ROI_FEATURE_ENABLED) {
+            return DEFAULT_CAST_ROI_BLOCK_SIZE
+        }
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_ROI_BLOCK_W, 16)
+            .getInt(KEY_CAST_ROI_BLOCK_W, DEFAULT_CAST_ROI_BLOCK_SIZE)
     }
 
     fun setCastRoiBlockWidth(context: Context, value: Int) {
+        val storedValue = if (CAST_ROI_FEATURE_ENABLED) value else DEFAULT_CAST_ROI_BLOCK_SIZE
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_ROI_BLOCK_W, value)
+            .putInt(KEY_CAST_ROI_BLOCK_W, storedValue)
             .apply()
     }
 
     fun getCastRoiBlockHeight(context: Context): Int {
+        if (!CAST_ROI_FEATURE_ENABLED) {
+            return DEFAULT_CAST_ROI_BLOCK_SIZE
+        }
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_CAST_ROI_BLOCK_H, 16)
+            .getInt(KEY_CAST_ROI_BLOCK_H, DEFAULT_CAST_ROI_BLOCK_SIZE)
     }
 
     fun setCastRoiBlockHeight(context: Context, value: Int) {
+        val storedValue = if (CAST_ROI_FEATURE_ENABLED) value else DEFAULT_CAST_ROI_BLOCK_SIZE
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_ROI_BLOCK_H, value)
+            .putInt(KEY_CAST_ROI_BLOCK_H, storedValue)
+            .apply()
+    }
+
+    fun enforceCastRoiDisabled(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CAST_ROI_ENABLED, false)
+            .putInt(KEY_CAST_ROI_BLOCK_W, DEFAULT_CAST_ROI_BLOCK_SIZE)
+            .putInt(KEY_CAST_ROI_BLOCK_H, DEFAULT_CAST_ROI_BLOCK_SIZE)
             .apply()
     }
 
