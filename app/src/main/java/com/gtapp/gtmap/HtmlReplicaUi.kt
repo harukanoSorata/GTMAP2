@@ -204,6 +204,7 @@ private const val SHOW_CAST_GRAYSCALE_SETTINGS = false
 private const val SHOW_CAST_RESOLUTION_SETTINGS = false
 private const val SHOW_CAST_ROI_SETTINGS = false
 private const val SHOW_CAST_PREPROCESS_SETTINGS = false
+private const val SHOW_EXPERIMENTAL_OPTIONS_CARD = false
 
 // 临时隐藏“避开限行”占位设置，待功能实装后再恢复入口。
 private const val SHOW_AVOID_RESTRICTION_SETTINGS = false
@@ -2731,10 +2732,12 @@ private fun AdvancedOptionsScreenReplica(
                     iconTint = HtmlReplicaColors.Primary,
                     title = "JPEG 画面压缩质量",
                     subtitle = "调整图像压缩率，平衡画质与传输延迟",
-                    valueLabel = "$castJpegQuality%",
-                    value = castJpegQuality.toFloat(),
-                    valueRange = 0f..100f,
-                    onValueChange = { onCastJpegQualityChange(it.roundToInt()) }
+                    valueLabel = "${SettingsStore.normalizeCastJpegQuality(castJpegQuality)}%",
+                    value = SettingsStore.normalizeCastJpegQuality(castJpegQuality).toFloat(),
+                    valueRange = 0f..SettingsStore.MAX_CAST_JPEG_QUALITY.toFloat(),
+                    onValueChange = {
+                        onCastJpegQualityChange(SettingsStore.normalizeCastJpegQuality(it.roundToInt()))
+                    }
                 )
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 14.dp),
@@ -2850,7 +2853,10 @@ private fun AdvancedOptionsScreenReplica(
                 }
             }
 
-            ExperimentalOptionsCard(darkMode = darkMode)
+            if (SHOW_EXPERIMENTAL_OPTIONS_CARD) {
+                // 封印入口：高级选项下未实装功能暂不展示，避免用户误以为可用。
+                ExperimentalOptionsCard(darkMode = darkMode)
+            }
         }
     }
 }

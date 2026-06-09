@@ -8,6 +8,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object SettingsStore {
+    const val MAX_CAST_JPEG_QUALITY = 50
+
     private const val PREFS_NAME = "gtmap_settings"
     private val DEFAULT_CAST_TRANSPORT = TransportMode.UDP
     private const val DEFAULT_CAST_PREPROCESS_VALUE = 0
@@ -167,14 +169,18 @@ object SettingsStore {
     fun getCastJpegQuality(context: Context): Int {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getInt(KEY_CAST_JPEG_QUALITY, 30)
-            .coerceIn(0, 100)
+            .let(::normalizeCastJpegQuality)
     }
 
     fun setCastJpegQuality(context: Context, quality: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CAST_JPEG_QUALITY, quality.coerceIn(0, 100))
+            .putInt(KEY_CAST_JPEG_QUALITY, normalizeCastJpegQuality(quality))
             .apply()
+    }
+
+    fun normalizeCastJpegQuality(quality: Int): Int {
+        return quality.coerceIn(0, MAX_CAST_JPEG_QUALITY)
     }
 
     fun getCastResolutionPercent(context: Context): Int {

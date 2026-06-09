@@ -221,7 +221,7 @@ class MainActivity : ComponentActivity() {
                         mutableStateOf(SettingsStore.getCastTransport(context))
                     }
                     var castJpegQuality by rememberSaveable {
-                        mutableStateOf(SettingsStore.getCastJpegQuality(context).coerceIn(0, 100))
+                        mutableStateOf(SettingsStore.getCastJpegQuality(context))
                     }
                     var castResolutionPercent by rememberSaveable {
                         mutableStateOf(SettingsStore.getCastResolutionPercent(context))
@@ -1330,8 +1330,9 @@ class MainActivity : ComponentActivity() {
                         sessionStats = sessionStats,
                         castJpegQuality = castJpegQuality,
                         onCastJpegQualityChange = { quality ->
-                            castJpegQuality = quality
-                            SettingsStore.setCastJpegQuality(context, quality)
+                            val normalized = SettingsStore.normalizeCastJpegQuality(quality)
+                            castJpegQuality = normalized
+                            SettingsStore.setCastJpegQuality(context, normalized)
                         },
                         castResolutionPercent = castResolutionPercent,
                         onCastResolutionPercentChange = { percent ->
@@ -2031,7 +2032,7 @@ class MainActivity : ComponentActivity() {
     ): ScreencastConfig? {
         val port = SettingsStore.normalizeCastTargetPort(parsePort(portText) ?: return null, transport)
         if (!isValidIpv4(ip)) return null
-        val steppedQuality = quality.coerceIn(0, 100)
+        val steppedQuality = SettingsStore.normalizeCastJpegQuality(quality)
         val steppedResolution = SettingsStore.normalizeCastResolutionPercent(resolutionPercent)
         // 低分辨率投屏暂时搁置：默认值是 100%，这里仍保留 50%~100% 的编码尺寸计算，
         // 方便以后继续测试；ESP32S3 会把非 800x480 的全屏 JPEG 拉伸回面板分辨率。
@@ -2924,17 +2925,20 @@ private fun SettingsScreen(
             Spacer(modifier = Modifier.height(16.dp))
         }
         Text(
-            text = stringResource(R.string.cast_quality_label, castJpegQuality),
+            text = stringResource(
+                R.string.cast_quality_label,
+                SettingsStore.normalizeCastJpegQuality(castJpegQuality)
+            ),
             style = MaterialTheme.typography.bodyMedium
         )
         Slider(
-            value = castJpegQuality.toFloat(),
+            value = SettingsStore.normalizeCastJpegQuality(castJpegQuality).toFloat(),
             onValueChange = { value ->
-                val stepped = value.roundToInt().coerceIn(0, 100)
+                val stepped = SettingsStore.normalizeCastJpegQuality(value.roundToInt())
                 onCastJpegQualityChange(stepped)
             },
-            valueRange = 0f..100f,
-            steps = 99,
+            valueRange = 0f..SettingsStore.MAX_CAST_JPEG_QUALITY.toFloat(),
+            steps = SettingsStore.MAX_CAST_JPEG_QUALITY - 1,
             modifier = Modifier.fillMaxWidth()
         )
         if (showCastResolutionSettings) {

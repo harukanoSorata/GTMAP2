@@ -555,7 +555,7 @@ class ScreenCaptureService : Service() {
             null
         }
         val t2 = SystemClock.elapsedRealtime()
-        val qualityNow = cfg.jpegQuality.coerceIn(0, 100)
+        val qualityNow = cfg.jpegQuality.coerceIn(0, MAX_APP_JPEG_QUALITY)
         var encodeMsAcc = 0L
         var sendMsAcc = 0L
         var roiDiffMsAcc = 0L
@@ -1345,7 +1345,7 @@ class ScreenCaptureService : Service() {
         }
         val port = intent.getIntExtra(EXTRA_TARGET_PORT, defaultPort)
         val fps = intent.getIntExtra(EXTRA_FPS, 30)
-        val quality = intent.getIntExtra(EXTRA_QUALITY, 70)
+        val quality = intent.getIntExtra(EXTRA_QUALITY, MAX_APP_JPEG_QUALITY).coerceIn(0, MAX_APP_JPEG_QUALITY)
         val captureModeName = intent.getStringExtra(EXTRA_CAPTURE_MODE)
             ?: CaptureMode.SECONDARY_NAV_DISPLAY.name
         val renderWidth = intent.getIntExtra(EXTRA_RENDER_WIDTH, ScreencastProtocol.TARGET_WIDTH)
@@ -1493,6 +1493,7 @@ class ScreenCaptureService : Service() {
         private const val EXTRA_PREPROCESS_SATURATION_PERCENT = "extra_preprocess_saturation_percent"
         private const val EXTRA_PREPROCESS_SHARPEN_PERCENT = "extra_preprocess_sharpen_percent"
         private const val WAKE_LOCK_TIMEOUT_MS = 12 * 60 * 60 * 1000L
+        private const val MAX_APP_JPEG_QUALITY = 50
 
         fun start(context: Context, token: ScreenCaptureToken, config: ScreencastConfig) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
