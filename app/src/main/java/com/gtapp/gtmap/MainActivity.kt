@@ -130,6 +130,7 @@ private enum class PairingReadinessAction {
     None,
     RequestRuntimePermissions,
     RequestEnableBluetooth,
+    OpenBluetoothSettings,
     OpenLocationSettings,
     OpenWirelessSettings,
     OpenAppPermissionSettings
@@ -142,6 +143,15 @@ private data class PairingReadinessCheck(
     val message: String = "",
     val confirmLabel: String = "知道了",
     val missingPermissions: List<String> = emptyList()
+)
+
+private data class PairingFailureAdvice(
+    val title: String,
+    val message: String,
+    val action: PairingReadinessAction = PairingReadinessAction.None,
+    val confirmLabel: String = "知道了",
+    val dismissLabel: String? = null,
+    val permissionType: ManagedPermissionType? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -280,6 +290,7 @@ class MainActivity : ComponentActivity() {
                     var applyingRemoteTheme by remember { mutableStateOf(false) }
                     var darkModeEffectInitialized by remember { mutableStateOf(false) }
                     var handledRemoteOtaPromptId by rememberSaveable { mutableStateOf(0L) }
+                    var handledPairingFailurePromptKey by rememberSaveable { mutableStateOf("") }
                     var pendingPairingPayload by remember { mutableStateOf<PairingQrPayload?>(null) }
                     val projectionManager = remember {
                         context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -748,24 +759,47 @@ class MainActivity : ComponentActivity() {
                         continuePendingPairingIfReady()
                     }
 
-                    LaunchedEffect(pairingState.status, pairingState.errorDetail) {
+                    LaunchedEffect(
+                        pairingState.status,
+                        pairingState.errorDetail,
+                        pairingState.phaseDetail
+                    ) {
                         if (pairingState.status != PairingStatus.Error) {
+                            handledPairingFailurePromptKey = ""
                             return@LaunchedEffect
                         }
-                        if (!activity.shouldDiagnosePairingReadinessFailure(pairingState.errorDetail)) {
+                        val failurePromptKey = listOf(
+                            pairingState.status.name,
+                            pairingState.errorDetail.orEmpty(),
+                            pairingState.phaseDetail.orEmpty()
+                        ).joinToString("|")
+                        if (failurePromptKey == handledPairingFailurePromptKey) {
                             return@LaunchedEffect
                         }
-                        val readiness = activity.buildPairingReadinessCheck()
-                        if (!readiness.ready) {
-                            if (pendingPairingPayload == null) {
-                                pendingPairingPayload = payloadFromPairingState()
+                        if (activity.shouldDiagnosePairingReadinessFailure(pairingState.errorDetail)) {
+                            val readiness = activity.buildPairingReadinessCheck()
+                            if (!readiness.ready) {
+                                handledPairingFailurePromptKey = failurePromptKey
+                                if (pendingPairingPayload == null) {
+                                    pendingPairingPayload = payloadFromPairingState()
+                                }
+                                activity.showPairingReadinessPrompt(
+                                    check = readiness,
+                                    onRequestPermissions = requestPairingPermissions,
+                                    onRequestBluetooth = requestBluetoothEnable
+                                )
+                                return@LaunchedEffect
                             }
-                            activity.showPairingReadinessPrompt(
-                                check = readiness,
-                                onRequestPermissions = requestPairingPermissions,
-                                onRequestBluetooth = requestBluetoothEnable
-                            )
                         }
+                        val advice = activity.buildPairingFailureAdvice(
+                            errorDetail = pairingState.errorDetail,
+                            phaseDetail = pairingState.phaseDetail
+                        ) ?: return@LaunchedEffect
+                        handledPairingFailurePromptKey = failurePromptKey
+                        activity.showPairingFailurePrompt(
+                            advice = advice,
+                            onRequestBluetooth = requestBluetoothEnable
+                        )
                     }
 
                     LaunchedEffect(pairingState.discoveryGeneration) {
@@ -1532,6 +1566,9 @@ class MainActivity : ComponentActivity() {
                         PairingReadinessAction.RequestEnableBluetooth -> {
                             onRequestBluetooth?.invoke() ?: openBluetoothSettings()
                         }
+                        PairingReadinessAction.OpenBluetoothSettings -> {
+                            openBluetoothSettings()
+                        }
                         PairingReadinessAction.OpenLocationSettings -> {
                             openLocationSettings()
                         }
@@ -1547,6 +1584,164 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun showPairingFailurePrompt(
+        advice: PairingFailureAdvice,
+        onRequestBluetooth: (() -> Unit)?
+    ) {
+        showPrompt(
+            AppPromptState(
+                title = advice.title,
+                message = advice.message,
+                tone = AppPromptTone.Warning,
+                confirmLabel = advice.confirmLabel,
+                dismissLabel = advice.dismissLabel,
+                onConfirm = {
+                    when (advice.action) {
+                        PairingReadinessAction.None -> Unit
+                        PairingReadinessAction.RequestRuntimePermissions -> Unit
+                        PairingReadinessAction.RequestEnableBluetooth -> {
+                            onRequestBluetooth?.invoke() ?: openBluetoothSettings()
+                        }
+                        PairingReadinessAction.OpenBluetoothSettings -> {
+                            openBluetoothSettings()
+                        }
+                        PairingReadinessAction.OpenLocationSettings -> {
+                            openLocationSettings()
+                        }
+                        PairingReadinessAction.OpenWirelessSettings -> {
+                            openWirelessSettings()
+                        }
+                        PairingReadinessAction.OpenAppPermissionSettings -> {
+                            openPermissionSettings(
+                                advice.permissionType ?: ManagedPermissionType.BluetoothConnect
+                            )
+                        }
+                    }
+                }
+            )
+        )
+    }
+
+    private fun buildPairingFailureAdvice(
+        errorDetail: String?,
+        phaseDetail: String?
+    ): PairingFailureAdvice? {
+        val rawDetail = errorDetail.orEmpty().trim()
+        if (rawDetail.isBlank()) {
+            return null
+        }
+        val normalized = "$rawDetail\n${phaseDetail.orEmpty()}".lowercase()
+        val detailLine = localizedPairingFailureDetail(rawDetail)
+        val domesticPhoneHint =
+            "如果是荣耀、华为、OPPO、vivo、iQOO、中兴、小米或澎湃系统机型，系统可能会拦截本地热点。请开启飞行模式，再手动打开蓝牙，回到本应用重新连接。"
+
+        return when {
+            containsAny(normalized, "权限", "permission", "securityexception", "nearby", "附近设备") ->
+                PairingFailureAdvice(
+                    title = "设备连接权限异常",
+                    message = "手机系统没有放行设备连接所需权限，配网流程已停止。请打开本应用权限，允许蓝牙连接、附近设备和定位权限后重试。$detailLine",
+                    action = PairingReadinessAction.OpenAppPermissionSettings,
+                    confirmLabel = "打开权限设置",
+                    dismissLabel = "稍后",
+                    permissionType = ManagedPermissionType.BluetoothConnect
+                )
+
+            containsAny(normalized, "蓝牙未开启", "bluetooth is turned off", "需要开启蓝牙") ->
+                PairingFailureAdvice(
+                    title = "需要开启蓝牙",
+                    message = "仪表配网需要手机蓝牙保持开启。请开启蓝牙后回到本应用重试。$detailLine",
+                    action = PairingReadinessAction.RequestEnableBluetooth,
+                    confirmLabel = "开启蓝牙",
+                    dismissLabel = "稍后"
+                )
+
+            containsAny(normalized, "蓝牙不可用", "bluetooth unavailable") ->
+                PairingFailureAdvice(
+                    title = "蓝牙不可用",
+                    message = "当前手机没有可用的蓝牙连接能力，无法向仪表发送配网信息。请重启蓝牙或重启手机后再试。$detailLine",
+                    action = PairingReadinessAction.OpenBluetoothSettings,
+                    confirmLabel = "打开蓝牙设置",
+                    dismissLabel = "稍后"
+                )
+
+            containsAny(
+                normalized,
+                "发现包",
+                "gtdisc",
+                "心跳",
+                "局域网",
+                "探测",
+                "没有接入手机热点",
+                "wi-fi 没有接入",
+                "wifi 没有接入",
+                "wi-fi 连接失败",
+                "wifi 连接失败",
+                "无线网络没有接入",
+                "无线网络未接入",
+                "无线网络连接失败"
+            ) ->
+                PairingFailureAdvice(
+                    title = "仪表没有接入手机热点",
+                    message = "手机已经把配网信息发给仪表，但没有收到仪表回连成功的信号。请确认手机热点没有被系统关闭，并让仪表靠近手机后重试。$domesticPhoneHint$detailLine",
+                    action = PairingReadinessAction.OpenWirelessSettings,
+                    confirmLabel = "打开无线设置",
+                    dismissLabel = "稍后"
+                )
+
+            containsAny(
+                normalized,
+                "热点",
+                "hotspot",
+                "local-only",
+                "local only",
+                "tethering",
+                "channel",
+                "ssid",
+                "softap",
+                "5ghz",
+                "2.4ghz",
+                "无线网络服务"
+            ) ->
+                PairingFailureAdvice(
+                    title = "手机热点创建失败",
+                    message = "本应用没有成功创建给仪表使用的本地热点。请先关闭手机无线网络、系统个人热点和网络共享，再回到本应用重试。$domesticPhoneHint$detailLine",
+                    action = PairingReadinessAction.OpenWirelessSettings,
+                    confirmLabel = "打开无线设置",
+                    dismissLabel = "稍后"
+                )
+
+            containsAny(normalized, "蓝牙", "低功耗蓝牙", "bluetooth", "gatt", "characteristic", "状态码 133") ->
+                PairingFailureAdvice(
+                    title = "蓝牙连接失败",
+                    message = "手机蓝牙没有稳定连接到仪表。请让手机靠近仪表，关闭再打开蓝牙后重试；如果仍然失败，可以开启飞行模式，再手动打开蓝牙重新连接。$detailLine",
+                    action = PairingReadinessAction.OpenBluetoothSettings,
+                    confirmLabel = "打开蓝牙设置",
+                    dismissLabel = "稍后"
+                )
+
+            else ->
+                PairingFailureAdvice(
+                    title = "设备连接失败",
+                    message = "本次连接没有完成。请确认仪表已开机、靠近手机，并关闭手机无线网络/系统热点后重试；如果仍失败，可以开启飞行模式，再手动打开蓝牙重新连接。$detailLine",
+                    action = PairingReadinessAction.OpenWirelessSettings,
+                    confirmLabel = "打开无线设置",
+                    dismissLabel = "稍后"
+                )
+        }
+    }
+
+    private fun localizedPairingFailureDetail(detail: String): String {
+        val trimmed = detail.trim()
+        if (trimmed.isBlank() || trimmed.none { it in '\u4e00'..'\u9fff' }) {
+            return ""
+        }
+        return "\n\n当前失败信息：$trimmed"
+    }
+
+    private fun containsAny(text: String, vararg keywords: String): Boolean {
+        return keywords.any { keyword -> text.contains(keyword) }
+    }
+
     private fun shouldDiagnosePairingReadinessFailure(errorDetail: String?): Boolean {
         val detail = errorDetail.orEmpty().lowercase()
         if (detail.isBlank()) {
@@ -1557,6 +1752,13 @@ class MainActivity : ComponentActivity() {
             "permission",
             "securityexception",
             "hotspot",
+            "热点",
+            "蓝牙",
+            "权限",
+            "附近设备",
+            "无线网络",
+            "系统热点",
+            "本地热点",
             "local-only",
             "gatt",
             "133"

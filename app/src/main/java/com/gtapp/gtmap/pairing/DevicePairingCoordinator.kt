@@ -713,7 +713,7 @@ object DevicePairingCoordinator {
         )
         val wifiManager = appContext.getSystemService(WifiManager::class.java)
         if (wifiManager == null) {
-            emitError(payload, "WifiManager unavailable")
+            emitError(payload, "手机无线网络服务不可用，无法创建本地热点")
             return
         }
         activeWifiHotspotCompatibilityError(appContext)?.let { detail ->
@@ -728,11 +728,11 @@ object DevicePairingCoordinator {
         val bluetoothManager = appContext.getSystemService(BluetoothManager::class.java)
         val bluetoothAdapter = bluetoothManager?.adapter
         if (bluetoothAdapter == null) {
-            emitError(payload, "Bluetooth unavailable")
+            emitError(payload, "手机蓝牙不可用，无法通过低功耗蓝牙下发配网信息")
             return
         }
         if (!bluetoothAdapter.isEnabled) {
-            emitError(payload, "Bluetooth is turned off")
+            emitError(payload, "手机蓝牙未开启，请先开启蓝牙后重试")
             return
         }
 
@@ -806,7 +806,7 @@ object DevicePairingCoordinator {
                         val hotspotSsid = config.ssid.orEmpty()
                         val hotspotPassword = config.passphrase.orEmpty()
                         if (hotspotSsid.isBlank()) {
-                            emitError(payload, "Hotspot SSID unavailable")
+                            emitError(payload, "手机本地热点已启动，但系统没有返回热点名称")
                             return
                         }
 
@@ -857,7 +857,7 @@ object DevicePairingCoordinator {
                         } else if (ownsCurrentReservation && current.status != PairingStatus.DeviceReady) {
                             _state.value = current.copy(
                                 status = PairingStatus.Error,
-                                errorDetail = "Local-only hotspot stopped",
+                                errorDetail = "手机本地热点被系统提前关闭",
                                 phaseDetail = "手机本地热点已停止",
                             )
                         }
@@ -877,7 +877,8 @@ object DevicePairingCoordinator {
                 }
             startLocalOnlyHotspotCompat(wifiManager, hotspotCallback)
         } catch (t: Throwable) {
-            emitError(payload, t.message ?: t.javaClass.simpleName)
+            Log.w(TAG, "LocalOnlyHotspot start exception", t)
+            emitError(payload, "手机本地热点启动异常，请关闭无线网络/系统热点后重试")
         }
     }
 
@@ -946,7 +947,7 @@ object DevicePairingCoordinator {
     ) {
         val device = runCatching { adapter.getRemoteDevice(payload.bleMac) }.getOrNull()
         if (device == null) {
-            emitError(payload, "Unable to resolve BLE device")
+            emitError(payload, "无法识别仪表蓝牙地址，请重新扫描仪表二维码")
             return
         }
 
@@ -967,7 +968,7 @@ object DevicePairingCoordinator {
                         closeGatt(gatt)
                         return
                     }
-                    handleProvisioningFailure(payload, "Bluetooth connect failed ($status)", gatt)
+                    handleProvisioningFailure(payload, "蓝牙连接仪表失败（状态码 $status）", gatt)
                     return
                 }
                 if (newState == BluetoothGatt.STATE_CONNECTED) {
@@ -979,7 +980,7 @@ object DevicePairingCoordinator {
                         phaseDetail = "BLE 已连接，正在发现配网服务",
                     )
                     if (!gatt.discoverServices()) {
-                        handleProvisioningFailure(payload, "Bluetooth service discovery failed", gatt)
+                        handleProvisioningFailure(payload, "蓝牙服务发现启动失败", gatt)
                     }
                     return
                 }
@@ -989,21 +990,21 @@ object DevicePairingCoordinator {
                         closeGatt(gatt)
                         return
                     }
-                    handleProvisioningFailure(payload, "Bluetooth disconnected before provisioning completed", gatt)
+                    handleProvisioningFailure(payload, "蓝牙在配网完成前断开", gatt)
                 }
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
                 Log.d(TAG, "BLE services discovered status=$status")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    handleProvisioningFailure(payload, "Bluetooth services unavailable ($status)", gatt)
+                    handleProvisioningFailure(payload, "仪表蓝牙服务不可用（状态码 $status）", gatt)
                     return
                 }
                 val service = gatt.getService(serviceUuid)
                 provisionCharacteristic = service?.getCharacteristic(provisionUuid)
                 if (provisionCharacteristic == null) {
                     Log.w(TAG, "Provisioning characteristic not found")
-                    handleProvisioningFailure(payload, "Provisioning characteristic not found", gatt)
+                    handleProvisioningFailure(payload, "未找到仪表配网通道", gatt)
                     return
                 }
                 Log.i(TAG, "Provisioning characteristic found; writing chunks")
@@ -1056,7 +1057,7 @@ object DevicePairingCoordinator {
                         return
                     }
                     Log.w(TAG, "BLE write failed status=$status")
-                    handleProvisioningFailure(payload, "Bluetooth write failed ($status)", gatt)
+                    handleProvisioningFailure(payload, "蓝牙写入配网数据失败（状态码 $status）", gatt)
                     return
                 }
                 writeNextChunk(gatt)
@@ -1064,7 +1065,7 @@ object DevicePairingCoordinator {
 
             private fun writeNextChunk(gatt: BluetoothGatt) {
                 val characteristic = provisionCharacteristic ?: run {
-                    handleProvisioningFailure(payload, "Provisioning characteristic missing", gatt)
+                    handleProvisioningFailure(payload, "仪表配网通道已丢失", gatt)
                     return
                 }
                 if (nextChunkIndex >= chunkSequence.size) {
@@ -1095,7 +1096,7 @@ object DevicePairingCoordinator {
 
                 if (result != BluetoothStatusCodes.SUCCESS) {
                     Log.w(TAG, "BLE write request rejected result=$result index=$nextChunkIndex")
-                    handleProvisioningFailure(payload, "Bluetooth write request rejected ($result)", gatt)
+                    handleProvisioningFailure(payload, "手机系统拒绝发送蓝牙配网数据（状态码 $result）", gatt)
                     return
                 }
                 val sentIndex = nextChunkIndex + 1
@@ -1105,7 +1106,7 @@ object DevicePairingCoordinator {
                     Log.i(TAG, "BLE provisioning END written; waiting for ESP32 Wi-Fi handover")
                     _state.value = _state.value.copy(
                         status = PairingStatus.BluetoothHandover,
-                        phaseDetail = "配网信息已写入，等待 ESP32 关闭 BLE 并拉起 Wi-Fi",
+                        phaseDetail = "配网信息已写入，等待 ESP32 关闭蓝牙并连接无线网络",
                         errorDetail = null,
                     )
                 } else {
@@ -1121,7 +1122,7 @@ object DevicePairingCoordinator {
 
         val gatt = connectGattCompat(appContext, device, callback)
         if (gatt == null) {
-            emitError(payload, "Unable to open Bluetooth GATT")
+            emitError(payload, "无法打开蓝牙连接通道")
             return
         }
         bluetoothGatt = gatt
@@ -1259,8 +1260,8 @@ object DevicePairingCoordinator {
                 val deviceDetail = parsed?.toHandoverFailureText(fallbackDetail)
                 if (parsed?.isBleFallbackAfterHandover() == true) {
                     _state.value = _state.value.copy(
-                        phaseDetail = "ESP32 已回到 BLE，但没有发出 Wi-Fi 发现包",
-                        deviceStatusText = "ESP32 已回到 BLE，Wi-Fi 未接入",
+                        phaseDetail = "ESP32 已回到蓝牙，但没有发出无线网络发现包",
+                        deviceStatusText = "ESP32 已回到蓝牙，无线网络未接入",
                     )
                 }
                 finish(deviceDetail ?: fallbackDetail)
@@ -1319,8 +1320,8 @@ object DevicePairingCoordinator {
             "BLE_CONNECTED" -> "设备 BLE 已连接"
             "RECEIVING" -> "设备正在接收配网数据"
             "RECEIVED" -> "设备已收到配网信息"
-            "BLE_STOPPING" -> "设备正在关闭 BLE，准备连接 Wi-Fi"
-            "LAST_WIFI_ERROR", "WIFI_FAILED" -> "设备 Wi-Fi 连接失败，已回退 BLE"
+            "BLE_STOPPING" -> "设备正在关闭蓝牙，准备连接无线网络"
+            "LAST_WIFI_ERROR", "WIFI_FAILED" -> "设备无线网络连接失败，已回退蓝牙"
             else -> detail.ifBlank { "设备状态：$state" }
         }
     }
@@ -1330,7 +1331,7 @@ object DevicePairingCoordinator {
         val readableDetail = detail.takeIf { it.isNotBlank() }
         return when {
             state == "LAST_WIFI_ERROR" || state == "WIFI_FAILED" -> buildString {
-                append("ESP32 Wi-Fi 连接失败")
+                append("ESP32 无线网络连接失败")
                 if (readableError != null) {
                     append("：")
                     append(readableError)
@@ -1351,7 +1352,7 @@ object DevicePairingCoordinator {
         if (!isBleFallbackAfterHandover()) {
             return toUserFacingText()
         }
-        return "$fallbackDetail；ESP32 已回到 BLE，但 Wi-Fi 没有接入手机热点。请确认手机热点为 2.4GHz，必要时先关闭手机 Wi-Fi 后重试"
+        return "$fallbackDetail；ESP32 已回到蓝牙，但无线网络没有接入手机热点。请确认手机热点为 2.4GHz，必要时先关闭手机无线网络后重试"
     }
 
     private fun DeviceProvisioningStatus.isBleFallbackAfterHandover(): Boolean {
@@ -1435,7 +1436,7 @@ object DevicePairingCoordinator {
         hotspotBandRetryCount = 0
         emitError(
             payload,
-            "手机创建了 5GHz/非 2.4GHz 本地热点，ESP32 只支持 2.4GHz。请关闭手机 Wi-Fi/系统热点后重试，或在系统热点设置中固定 2.4GHz",
+            "手机创建了 5GHz/非 2.4GHz 本地热点，ESP32 只支持 2.4GHz。请关闭手机无线网络/系统热点后重试，或在系统热点设置中固定 2.4GHz",
         )
     }
 
@@ -1496,10 +1497,10 @@ object DevicePairingCoordinator {
 
         val frequency = currentWifiFrequencyMhz(context, capabilities)
         if (frequency >= WIFI_5GHZ_MIN_FREQUENCY_MHZ) {
-            return "当前手机正连接 ${frequency}MHz 的 5GHz Wi-Fi，部分机型会把 APP 本地热点强制切到 5GHz，ESP32 无法扫描。请先关闭手机 Wi-Fi 后再配网"
+            return "当前手机正连接 ${frequency}MHz 的 5GHz 无线网络，部分机型会把本地热点强制切到 5GHz，ESP32 无法扫描。请先关闭手机无线网络后再配网"
         }
         if (frequency <= 0 && isXiaomiLikeDevice()) {
-            return "当前小米/红米手机正在连接 Wi-Fi，系统可能把 APP 本地热点切到 5GHz。请先关闭手机 Wi-Fi 后再配网"
+            return "当前小米/红米手机正在连接无线网络，系统可能把本地热点切到 5GHz。请先关闭手机无线网络后再配网"
         }
         return null
     }
@@ -1658,7 +1659,7 @@ object DevicePairingCoordinator {
                 Log.w(TAG, "Discovery listener failed: ${error.message ?: error.javaClass.simpleName}")
                 _state.value = _state.value.copy(
                     status = PairingStatus.Error,
-                    errorDetail = error.message ?: error.javaClass.simpleName,
+                    errorDetail = "无法监听 ESP32 发现包，请检查附近设备/本地网络权限后重试",
                     phaseDetail = "无法监听 ESP32 发现包",
                 )
                 return@launch
@@ -1901,10 +1902,14 @@ object DevicePairingCoordinator {
 
     private fun hotspotFailureReason(reason: Int): String {
         return when (reason) {
-            WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED -> "Hotspot disallowed by system"
-            WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE -> "Incompatible Wi-Fi mode"
-            WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL -> "No hotspot channel available"
-            else -> "Hotspot start failed ($reason)"
+            WifiManager.LocalOnlyHotspotCallback.ERROR_TETHERING_DISALLOWED ->
+                "系统不允许创建手机本地热点。请关闭系统个人热点/网络共享，确认定位和附近设备权限已允许后重试"
+            WifiManager.LocalOnlyHotspotCallback.ERROR_INCOMPATIBLE_MODE ->
+                "当前无线网络模式与本地热点冲突。请关闭手机无线网络和系统个人热点；荣耀、华为、OPPO、vivo、iQOO、中兴、小米机型可尝试开启飞行模式后手动打开蓝牙再重试"
+            WifiManager.LocalOnlyHotspotCallback.ERROR_NO_CHANNEL ->
+                "手机系统没有可用的 2.4GHz 热点信道。请关闭手机无线网络/系统热点后重试，必要时开启飞行模式后手动打开蓝牙"
+            else ->
+                "手机本地热点启动失败（错误码 $reason）。请关闭手机无线网络/系统热点后重试，必要时开启飞行模式后手动打开蓝牙"
         }
     }
 
