@@ -44,6 +44,7 @@ import java.net.NetworkInterface
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class PairingStatus {
@@ -78,6 +79,20 @@ data class RemoteThemeStatus(
     val lastUpdatedAtMillis: Long = 0L,
 )
 
+data class RemoteMapZoomStatus(
+    val zoomX10: Int = 160,
+    val seq: Long = 0L,
+    val owner: String = "esp32",
+    val lastUpdatedAtMillis: Long = 0L,
+)
+
+data class RemoteMapZoomCommand(
+    val deltaX10: Int = 0,
+    val seq: Long = 0L,
+    val source: String = "esp32",
+    val lastUpdatedAtMillis: Long = 0L,
+)
+
 data class PairingUiState(
     val status: PairingStatus = PairingStatus.Idle,
     val deviceId: String = "",
@@ -95,6 +110,8 @@ data class PairingUiState(
     val lastSeenAtMillis: Long = 0L,
     val rememberedDevices: List<RememberedPairingDevice> = emptyList(),
     val remoteThemeStatus: RemoteThemeStatus = RemoteThemeStatus(),
+    val remoteMapZoomStatus: RemoteMapZoomStatus = RemoteMapZoomStatus(),
+    val remoteMapZoomCommand: RemoteMapZoomCommand = RemoteMapZoomCommand(),
     val deviceFirmwareVersion: String? = null,
     val deviceFirmwareBuild: Int? = null,
     val deviceDisplayMode: String? = null,
@@ -117,6 +134,8 @@ object DevicePairingCoordinator {
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
     private const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
+    private const val MAP_ZOOM_X10_MIN = 141
+    private const val MAP_ZOOM_X10_MAX = 205
     private const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
     private const val BLE_CHUNK_DATA_BYTES = 14
     private const val BLE_SCAN_WINDOW_MS = 6000L
@@ -289,14 +308,18 @@ object DevicePairingCoordinator {
         )
     }
 
-    fun sendThemeMode(mode: RemoteThemeMode, effectiveNight: Boolean): Boolean {
+    fun sendThemeMode(
+        mode: RemoteThemeMode,
+        effectiveNight: Boolean,
+        fallbackTargetIp: String? = null,
+    ): Boolean {
         setLocalThemeMode(mode, effectiveNight)
         val snapshot = _state.value
-        val targetIp = snapshot.discoveredIp ?: run {
+        val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
             Log.w(TAG, "sendThemeMode ignored: no discovered IP, theme=${mode.wireValue}")
             return false
         }
-        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: run {
+        val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: run {
             Log.w(TAG, "sendThemeMode ignored: no device ID, theme=${mode.wireValue}")
             return false
         }
@@ -316,13 +339,40 @@ object DevicePairingCoordinator {
         return true
     }
 
-    fun requestRemoteThemeStatus(): Boolean {
+    fun notifyLocalMapZoomChanged(zoom: Float, owner: String, fallbackTargetIp: String? = null): Boolean {
+        val zoomX10 = (zoom * 10f).roundToInt().coerceIn(MAP_ZOOM_X10_MIN, MAP_ZOOM_X10_MAX)
         val snapshot = _state.value
-        val targetIp = snapshot.discoveredIp ?: run {
+        val current = snapshot.remoteMapZoomStatus
+        val nextSeq = current.seq + 1L
+        _state.value = snapshot.copy(
+            remoteMapZoomStatus = RemoteMapZoomStatus(
+                zoomX10 = zoomX10,
+                seq = nextSeq,
+                owner = owner,
+                lastUpdatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+
+        val updated = _state.value
+        val targetIp = resolveControlTargetIp(updated, fallbackTargetIp) ?: return false
+        val deviceId = resolveControlDeviceId(updated, targetIp) ?: return false
+        val theme = updated.remoteThemeStatus
+        val effective = if (theme.effectiveNight) "night" else "day"
+        val payload =
+            "GTSTAT;1;device_id=$deviceId;theme=${theme.theme.wireValue};effective=$effective;owner=${theme.owner};seq=${theme.seq};map_zoom_x10=$zoomX10;map_seq=$nextSeq;map_owner=$owner"
+        scope.launch {
+            sendControlPayload(targetIp, payload)
+        }
+        return true
+    }
+
+    fun requestRemoteThemeStatus(fallbackTargetIp: String? = null): Boolean {
+        val snapshot = _state.value
+        val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
             Log.w(TAG, "requestRemoteThemeStatus ignored: no discovered IP")
             return false
         }
-        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: run {
+        val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: run {
             Log.w(TAG, "requestRemoteThemeStatus ignored: no device ID")
             return false
         }
@@ -332,6 +382,37 @@ object DevicePairingCoordinator {
                 targetIp = targetIp,
                 payload = "GTCMD;1;device_id=$deviceId;cmd=status_get;src=phone;seq=$seq"
             )
+        }
+        return true
+    }
+
+    fun probeKnownCastTarget(context: Context, targetIp: String, streamPort: Int): Boolean {
+        val ip = targetIp.takeIf(::isValidIpv4) ?: return false
+        val snapshot = _state.value
+        val remembered = resolveRememberedDevice(snapshot, ip) ?: run {
+            Log.d(TAG, "probeKnownCastTarget ignored: no remembered device for ip=$ip")
+            return false
+        }
+        val port = streamPort.takeIf { it in 1..65535 } ?: remembered.port
+        val payload = PairingQrPayload(
+            deviceId = remembered.deviceId,
+            wifiMac = remembered.wifiMac,
+            bleMac = remembered.bleMac,
+            version = 2,
+        )
+        scope.launch {
+            val address = runCatching { InetAddress.getByName(ip) }.getOrNull() ?: return@launch
+            val device = probeLanTarget(
+                target = LanProbeTarget(address, port, broadcast = false),
+                expectedDeviceId = remembered.deviceId,
+            ) ?: return@launch
+            markDeviceReadyFromLanProbe(
+                appContext = context.applicationContext,
+                payload = payload,
+                device = device,
+                phaseDetail = "投屏目标控制口确认在线",
+            )
+            requestRemoteThemeStatus(ip)
         }
         return true
     }
@@ -417,6 +498,7 @@ object DevicePairingCoordinator {
         when (fields["cmd"]?.lowercase(Locale.US)) {
             "status_get" -> sendLocalThemeStatus(sourceIp)
             "theme" -> handleRemoteThemeCommand(fields)
+            "map_zoom_delta" -> handleRemoteMapZoomDeltaCommand(fields)
         }
     }
 
@@ -439,6 +521,27 @@ object DevicePairingCoordinator {
         )
     }
 
+    private fun handleRemoteMapZoomDeltaCommand(fields: Map<String, String>) {
+        val deltaX10 = fields["delta_x10"]?.toIntOrNull()?.coerceIn(-10, 10) ?: return
+        if (deltaX10 == 0) {
+            return
+        }
+        val seq = fields["map_cmd_seq"]?.toLongOrNull() ?: (System.currentTimeMillis())
+        val source = fields["src"] ?: "esp32"
+        val current = _state.value.remoteMapZoomCommand
+        if (source == current.source && seq <= current.seq) {
+            return
+        }
+        _state.value = _state.value.copy(
+            remoteMapZoomCommand = RemoteMapZoomCommand(
+                deltaX10 = deltaX10,
+                seq = seq,
+                source = source,
+                lastUpdatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+    }
+
     private fun handleRemoteThemeStatus(body: String) {
         val fields = parseControlFields(body)
         if (!validateControlDevice(fields)) {
@@ -453,6 +556,7 @@ object DevicePairingCoordinator {
         }
         val seq = fields["seq"]?.toLongOrNull() ?: _state.value.remoteThemeStatus.seq
         val now = System.currentTimeMillis()
+        updateRemoteMapZoomStatus(fields, now)
         val current = _state.value.remoteThemeStatus
         if (current.owner == "phone" &&
             now - current.lastUpdatedAtMillis < THEME_LOCAL_COMMAND_GUARD_MS &&
@@ -485,6 +589,49 @@ object DevicePairingCoordinator {
 
     private fun updateThemeStatus(status: RemoteThemeStatus) {
         _state.value = _state.value.copy(remoteThemeStatus = status)
+    }
+
+    private fun updateRemoteMapZoomStatus(fields: Map<String, String>, now: Long) {
+        val zoomX10 = fields["map_zoom_x10"]
+            ?.toIntOrNull()
+            ?.coerceIn(MAP_ZOOM_X10_MIN, MAP_ZOOM_X10_MAX)
+            ?: return
+        val seq = fields["map_seq"]?.toLongOrNull()
+        val current = _state.value.remoteMapZoomStatus
+        if (seq != null) {
+            if (seq <= current.seq) {
+                return
+            }
+        } else if (current.seq > 0L) {
+            return
+        }
+
+        _state.value = _state.value.copy(
+            remoteMapZoomStatus = RemoteMapZoomStatus(
+                zoomX10 = zoomX10,
+                seq = seq ?: current.seq,
+                owner = fields["map_owner"] ?: "esp32",
+                lastUpdatedAtMillis = now,
+            )
+        )
+    }
+
+    private fun resolveControlTargetIp(snapshot: PairingUiState, fallbackTargetIp: String?): String? {
+        return snapshot.discoveredIp
+            ?.takeIf(::isValidIpv4)
+            ?: fallbackTargetIp
+                ?.trim()
+                ?.takeIf(::isValidIpv4)
+    }
+
+    private fun resolveControlDeviceId(snapshot: PairingUiState, targetIp: String): String? {
+        return snapshot.deviceId.takeIf { it.isNotBlank() }
+            ?: resolveRememberedDevice(snapshot, targetIp)?.deviceId
+    }
+
+    private fun resolveRememberedDevice(snapshot: PairingUiState, targetIp: String): RememberedPairingDevice? {
+        return snapshot.rememberedDevices.firstOrNull { it.ip == targetIp }
+            ?: snapshot.rememberedDevices.firstOrNull()
     }
 
     private fun updateDeviceFirmwareInfo(fields: Map<String, String>) {
@@ -746,6 +893,9 @@ object DevicePairingCoordinator {
         }
         _state.value = current.copy(
             status = PairingStatus.DeviceReady,
+            deviceId = payload.deviceId,
+            wifiMac = payload.wifiMac,
+            bleMac = payload.bleMac,
             discoveredIp = device.ip,
             discoveredPort = device.port,
             discoveryGeneration = nextGeneration,
@@ -823,6 +973,8 @@ object DevicePairingCoordinator {
         val reusableHotspotSsid = _state.value.hotspotSsid
         val reusableHotspotPassword = _state.value.hotspotPassword
         val currentThemeStatus = _state.value.remoteThemeStatus
+        val currentMapZoomStatus = _state.value.remoteMapZoomStatus
+        val currentMapZoomCommand = _state.value.remoteMapZoomCommand
         expectedDeviceId = payload.deviceId
         expectedSessionToken = randomSessionToken()
         _state.value = PairingUiState(
@@ -834,6 +986,8 @@ object DevicePairingCoordinator {
             connectionRetryCount = currentConnectionRetryCount(),
             rememberedDevices = remembered,
             remoteThemeStatus = currentThemeStatus,
+            remoteMapZoomStatus = currentMapZoomStatus,
+            remoteMapZoomCommand = currentMapZoomCommand,
         )
 
         if (!forceNewHotspot &&
@@ -990,6 +1144,8 @@ object DevicePairingCoordinator {
             _state.value = PairingUiState(
                 rememberedDevices = _state.value.rememberedDevices,
                 remoteThemeStatus = _state.value.remoteThemeStatus,
+                remoteMapZoomStatus = _state.value.remoteMapZoomStatus,
+                remoteMapZoomCommand = _state.value.remoteMapZoomCommand,
             )
         }
     }
@@ -2423,6 +2579,8 @@ object DevicePairingCoordinator {
             connectionRetryCount = current.connectionRetryCount,
             rememberedDevices = current.rememberedDevices,
             remoteThemeStatus = current.remoteThemeStatus,
+            remoteMapZoomStatus = current.remoteMapZoomStatus,
+            remoteMapZoomCommand = current.remoteMapZoomCommand,
         )
         scheduleAutoProvisioningRetry(payload, detail)
     }

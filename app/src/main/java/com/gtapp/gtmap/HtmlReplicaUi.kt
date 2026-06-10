@@ -44,6 +44,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AltRoute
@@ -125,8 +126,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gtapp.gtmap.ota.OtaUpdateStage
@@ -138,6 +144,11 @@ import com.gtapp.gtmap.pairing.RemoteThemeMode
 import com.gtapp.gtmap.screencast.ScreencastStats
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
+import com.gtapp.gtmap.update.AppUpdateStage
+import com.gtapp.gtmap.update.AppUpdateUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
@@ -423,6 +434,8 @@ fun GtHtmlReplicaApp(
     onCastSaturationPercentChange: (Int) -> Unit,
     castSharpenPercent: Int,
     onCastSharpenPercentChange: (Int) -> Unit,
+    appUpdateState: AppUpdateUiState,
+    onInstallAppUpdate: () -> Unit,
     appPromptState: AppPromptState?,
     onDismissAppPrompt: () -> Unit,
     onShowPrompt: (AppPromptState) -> Unit
@@ -431,6 +444,7 @@ fun GtHtmlReplicaApp(
     var selectedTab by rememberSaveable { mutableStateOf(HtmlReplicaTab.Home) }
     var searchPanelOpen by rememberSaveable { mutableStateOf(false) }
     var showUserProfile by rememberSaveable { mutableStateOf(false) }
+    var localAccountState by remember { mutableStateOf(SettingsStore.getLocalAccountState(context)) }
     var activeSavedPlaceCategory by remember { mutableStateOf<SavedPlaceCategory?>(null) }
     var showPermissionManager by rememberSaveable { mutableStateOf(false) }
     var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
@@ -446,7 +460,6 @@ fun GtHtmlReplicaApp(
     var devSimEnabled by rememberSaveable { mutableStateOf(false) }
     var routeLoadingVisible by remember { mutableStateOf(false) }
     var routeLoadingStartAt by remember { mutableStateOf(0L) }
-    var loginSubmitting by rememberSaveable { mutableStateOf(false) }
     val navigationEnabled = pairingState.status == PairingStatus.DeviceReady
 
     val hasLocalBackTarget =
@@ -468,7 +481,7 @@ fun GtHtmlReplicaApp(
         when {
             appPromptState != null -> onDismissAppPrompt()
             showAdvancedWarning -> showAdvancedWarning = false
-            showLoginModal && !loginSubmitting -> showLoginModal = false
+            showLoginModal -> showLoginModal = false
             showStreamStatus -> showStreamStatus = false
             showAdvancedPanel -> showAdvancedPanel = false
             showPermissionManager -> showPermissionManager = false
@@ -533,15 +546,6 @@ fun GtHtmlReplicaApp(
             delay(1000L)
             advancedCountdown -= 1
         }
-    }
-
-    LaunchedEffect(loginSubmitting) {
-        if (!loginSubmitting) {
-            return@LaunchedEffect
-        }
-        delay(800L)
-        loginSubmitting = false
-        showLoginModal = false
     }
 
     LaunchedEffect(showStreamStatus) {
@@ -649,7 +653,10 @@ fun GtHtmlReplicaApp(
                     onSelectDashboardMode = onSelectDashboardMode,
                     onSelectSettingsMode = onSelectSettingsMode,
                     onSelectOtaMode = onSelectOtaMode,
+                    accountState = localAccountState,
                     onOpenUserProfile = { showUserProfile = true },
+                    appUpdateState = appUpdateState,
+                    onInstallAppUpdate = onInstallAppUpdate,
                     showPairingDebugDetails = factoryDebugModeEnabled,
                     advancedUnlocked = advancedOptionsUnlocked,
                     onOpenAdvancedOptions = { showAdvancedPanel = true }
@@ -708,7 +715,11 @@ fun GtHtmlReplicaApp(
             UserProfileScreenReplica(
                 darkMode = darkMode,
                 onBack = { showUserProfile = false },
-                onLogout = { showLoginModal = true },
+                accountState = localAccountState,
+                onOpenLogin = { showLoginModal = true },
+                onLogout = {
+                    localAccountState = SettingsStore.logoutLocalAccount(context)
+                },
                 onOpenPermissionManager = { showPermissionManager = true },
                 onOpenLegalDocument = { activeLegalDocument = it },
                 onRegionClicked = {
@@ -860,21 +871,36 @@ fun GtHtmlReplicaApp(
         if (showLoginModal) {
             CenterModal(
                 darkMode = darkMode,
-                onDismiss = {
-                    if (!loginSubmitting) {
-                        showLoginModal = false
-                    }
-                }
+                onDismiss = { showLoginModal = false }
             ) {
                 LoginModalReplica(
                     darkMode = darkMode,
-                    submitting = loginSubmitting,
-                    onClose = {
-                        if (!loginSubmitting) {
+                    initialPhone = localAccountState.phone,
+                    onClose = { showLoginModal = false },
+                    onLogin = { phone, password ->
+                        val result = SettingsStore.loginLocalAccount(context, phone, password)
+                        localAccountState = result.account
+                        if (result.success) {
                             showLoginModal = false
+                            null
+                        } else {
+                            result.message
                         }
                     },
-                    onSubmit = { loginSubmitting = true }
+                    onRegister = { phone, password, confirmPassword ->
+                        if (password != confirmPassword) {
+                            "两次输入的密码不一致"
+                        } else {
+                            val result = SettingsStore.registerLocalAccount(context, phone, password)
+                            localAccountState = result.account
+                            if (result.success) {
+                                showLoginModal = false
+                                null
+                            } else {
+                                result.message
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -2163,7 +2189,10 @@ private fun SettingsScreenReplica(
     onSelectDashboardMode: () -> Unit,
     onSelectSettingsMode: () -> Unit,
     onSelectOtaMode: () -> Unit,
+    accountState: LocalAccountState,
     onOpenUserProfile: () -> Unit,
+    appUpdateState: AppUpdateUiState,
+    onInstallAppUpdate: () -> Unit,
     showPairingDebugDetails: Boolean,
     advancedUnlocked: Boolean,
     onOpenAdvancedOptions: () -> Unit
@@ -2186,12 +2215,21 @@ private fun SettingsScreenReplica(
             modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 24.dp)
         )
 
+        if (appUpdateState.cardVisible) {
+            AppUpdateCardReplica(
+                darkMode = darkMode,
+                state = appUpdateState,
+                onClick = onInstallAppUpdate,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+        }
+
         SettingsEntryCard(
             darkMode = darkMode,
             leading = Icons.Default.Person,
             leadingTint = HtmlReplicaColors.Primary,
-            title = "GT_Rider_8891",
-            subtitle = "查看账号与安全设置",
+            title = settingsAccountTitle(accountState),
+            subtitle = settingsAccountSubtitle(accountState),
             onClick = onOpenUserProfile
         )
 
@@ -2201,8 +2239,10 @@ private fun SettingsScreenReplica(
                 leading = Icons.Default.Tune,
                 leadingTint = Color(0xFFF97316),
                 title = "高级选项",
-                subtitle = "已解锁，直接进入推流与诊断控制",
-                onClick = onOpenAdvancedOptions
+                subtitle = "已解锁，推流与诊断控制",
+                onClick = onOpenAdvancedOptions,
+                modifier = Modifier.padding(top = 18.dp),
+                compact = true
             )
         }
 
@@ -2428,6 +2468,8 @@ private fun SettingsScreenReplica(
 private fun UserProfileScreenReplica(
     darkMode: Boolean,
     onBack: () -> Unit,
+    accountState: LocalAccountState,
+    onOpenLogin: () -> Unit,
     onLogout: () -> Unit,
     onOpenPermissionManager: () -> Unit,
     onOpenLegalDocument: (LegalDocumentType) -> Unit,
@@ -2447,30 +2489,67 @@ private fun UserProfileScreenReplica(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Button(
-                onClick = onLogout,
-                shape = RoundedCornerShape(28.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFFEF4444),
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(imageVector = Icons.Default.ExitToApp, contentDescription = null)
-                Text(
-                    text = "退出登录",
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 8.dp)
+            if (accountState.loggedIn) {
+                SimpleInfoCard(
+                    darkMode = darkMode,
+                    rows = listOf(
+                        "当前手机号" to accountState.phone,
+                        "上次登录时间" to formatLocalAccountLoginTime(accountState.lastLoginAtMillis)
+                    )
                 )
+                Button(
+                    onClick = onLogout,
+                    shape = RoundedCornerShape(28.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFEF4444),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(imageVector = Icons.Default.ExitToApp, contentDescription = null)
+                    Text(
+                        text = "退出登录",
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            } else {
+                HtmlCard(
+                    darkMode = darkMode,
+                    modifier = Modifier.clickable { onOpenLogin() }
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LeadingBadge(
+                            darkMode = darkMode,
+                            icon = Icons.Default.Person,
+                            tint = HtmlReplicaColors.Primary
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp)
+                        ) {
+                            Text(
+                                text = "登录/注册账号",
+                                color = if (darkMode) Color.White else Color(0xFF111827),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "使用手机号和密码创建本地账号",
+                                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color(0xFF9CA3AF)
+                        )
+                    }
+                }
             }
-
-            SimpleInfoCard(
-                darkMode = darkMode,
-                rows = listOf(
-                    "当前手机号" to "138****8891",
-                    "上次登录时间" to "2023-10-25 14:30"
-                )
-            )
 
             ArrowListCard(
                 darkMode = darkMode,
@@ -2485,6 +2564,103 @@ private fun UserProfileScreenReplica(
                 onOpenLegalDocument = onOpenLegalDocument,
                 onRegionClicked = onRegionClicked
             )
+        }
+    }
+}
+
+private fun settingsAccountTitle(accountState: LocalAccountState): String {
+    return if (accountState.loggedIn && accountState.phone.isNotBlank()) {
+        "GT_Rider_${accountState.phone.takeLast(4)}"
+    } else {
+        "未登录"
+    }
+}
+
+private fun settingsAccountSubtitle(accountState: LocalAccountState): String {
+    return if (accountState.loggedIn && accountState.phone.isNotBlank()) {
+        "${maskLocalAccountPhone(accountState.phone)} · 查看账号与安全设置"
+    } else {
+        "登录或注册账号"
+    }
+}
+
+private fun maskLocalAccountPhone(phone: String): String {
+    return if (phone.length == 11) {
+        "${phone.take(3)}****${phone.takeLast(4)}"
+    } else {
+        phone.ifBlank { "未设置" }
+    }
+}
+
+private fun formatLocalAccountLoginTime(timestamp: Long): String {
+    if (timestamp <= 0L) {
+        return "未记录"
+    }
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(timestamp))
+}
+
+@Composable
+private fun AppUpdateCardReplica(
+    darkMode: Boolean,
+    state: AppUpdateUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val title = when (state.stage) {
+        AppUpdateStage.Downloading -> "正在下载 APP 更新包 ${state.progressPercent}%"
+        AppUpdateStage.Downloaded -> state.statusText.ifBlank { "已下载，点击安装" }
+        AppUpdateStage.Error -> "APP 更新暂时失败"
+        else -> "本应用程序APP有更新！"
+    }
+    val subtitle = when (state.stage) {
+        AppUpdateStage.Error -> state.errorDetail ?: "请稍后重试"
+        else -> "当前版本 ${state.currentVersion}，发现版本 ${state.remoteVersion ?: "未知"}"
+    }
+    HtmlCard(
+        darkMode = darkMode,
+        modifier = modifier.clickable(enabled = state.stage != AppUpdateStage.Downloading) { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            LeadingBadge(
+                darkMode = darkMode,
+                icon = Icons.Default.Warning,
+                tint = Color(0xFFF97316)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+                Text(
+                    text = subtitle,
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            if (state.stage == AppUpdateStage.Downloading) {
+                CircularProgressIndicator(
+                    progress = { state.progressPercent / 100f },
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 3.dp,
+                    color = Color(0xFFF97316)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Color(0xFF9CA3AF)
+                )
+            }
         }
     }
 }
@@ -3478,10 +3654,26 @@ private fun RouteLoadingOverlay(darkMode: Boolean) {
 @Composable
 private fun LoginModalReplica(
     darkMode: Boolean,
-    submitting: Boolean,
+    initialPhone: String,
     onClose: () -> Unit,
-    onSubmit: () -> Unit
+    onLogin: (String, String) -> String?,
+    onRegister: (String, String, String) -> String?
 ) {
+    var registerMode by rememberSaveable { mutableStateOf(initialPhone.isBlank()) }
+    var phone by rememberSaveable { mutableStateOf(initialPhone) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        val error = if (registerMode) {
+            onRegister(phone, password, confirmPassword)
+        } else {
+            onLogin(phone, password)
+        }
+        errorText = error
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -3508,55 +3700,104 @@ private fun LoginModalReplica(
                 )
             }
             Text(
-                text = "手机验证码登录",
+                text = if (registerMode) "注册账号" else "账号登录",
                 color = if (darkMode) Color.White else Color(0xFF111827),
                 fontWeight = FontWeight.Bold,
                 fontSize = 22.sp,
                 modifier = Modifier.padding(top = 14.dp)
             )
             Text(
-                text = "未注册的手机号验证后将自动创建账号",
+                text = "本阶段账号仅保存在本机，用于功能演示",
                 color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
                 fontSize = 12.sp,
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
 
-        ModalInputReplica(
-            darkMode = darkMode,
-            value = "138****8891",
-            leading = "+86",
-            modifier = Modifier.padding(top = 20.dp)
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(top = 20.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            ModalInputReplica(
+            LoginModeButtonReplica(
                 darkMode = darkMode,
-                value = "输入验证码",
+                label = "登录",
+                selected = !registerMode,
+                onClick = {
+                    registerMode = false
+                    errorText = null
+                },
                 modifier = Modifier.weight(1f)
             )
-            Button(
-                onClick = {},
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6),
-                    contentColor = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151)
-                ),
-                modifier = Modifier.height(52.dp)
-            ) {
-                Text("获取", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            }
+            LoginModeButtonReplica(
+                darkMode = darkMode,
+                label = "注册",
+                selected = registerMode,
+                onClick = {
+                    registerMode = true
+                    errorText = null
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        LocalAccountInputReplica(
+            darkMode = darkMode,
+            value = phone,
+            onValueChange = { value ->
+                phone = value.filter { it.isDigit() }.take(11)
+                errorText = null
+            },
+            placeholder = "请输入手机号",
+            leading = "+86",
+            keyboardType = KeyboardType.Phone,
+            modifier = Modifier.padding(top = 16.dp)
+        )
+        LocalAccountInputReplica(
+            darkMode = darkMode,
+            value = password,
+            onValueChange = {
+                password = it
+                errorText = null
+            },
+            placeholder = "请输入密码",
+            password = true,
+            keyboardType = KeyboardType.Password,
+            modifier = Modifier.padding(top = 12.dp)
+        )
+        if (registerMode) {
+            LocalAccountInputReplica(
+                darkMode = darkMode,
+                value = confirmPassword,
+                onValueChange = {
+                    confirmPassword = it
+                    errorText = null
+                },
+                placeholder = "请再次输入密码",
+                password = true,
+                keyboardType = KeyboardType.Password,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+
+        if (!errorText.isNullOrBlank()) {
+            Text(
+                text = errorText.orEmpty(),
+                color = Color(0xFFEF4444),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 10.dp)
+            )
         }
 
         Button(
-            onClick = onSubmit,
+            onClick = { submit() },
             shape = RoundedCornerShape(18.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (submitting) Color(0xFF10B981) else HtmlReplicaColors.Primary,
+                containerColor = HtmlReplicaColors.Primary,
                 contentColor = Color.White
             ),
             modifier = Modifier
@@ -3564,7 +3805,7 @@ private fun LoginModalReplica(
                 .padding(top = 18.dp)
         ) {
             Text(
-                text = if (submitting) "登录成功" else "验证并登录",
+                text = if (registerMode) "注册并登录" else "登录",
                 fontWeight = FontWeight.Bold
             )
         }
@@ -3580,6 +3821,113 @@ private fun LoginModalReplica(
                 .padding(vertical = 8.dp)
         )
     }
+}
+
+@Composable
+private fun LoginModeButtonReplica(
+    darkMode: Boolean,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(
+                when {
+                    selected -> if (darkMode) Color(0xFF1F2937) else Color.White
+                    else -> Color.Transparent
+                }
+            )
+            .clickable { onClick() }
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = when {
+                selected -> HtmlReplicaColors.Primary
+                darkMode -> HtmlReplicaColors.SubtitleDark
+                else -> HtmlReplicaColors.SubtitleLight
+            },
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun LocalAccountInputReplica(
+    darkMode: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leading: String? = null,
+    password: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        ),
+        cursorBrush = SolidColor(if (darkMode) Color(0xFFE5E7EB) else Color(0xFF111827)),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = ImeAction.Next
+        ),
+        modifier = modifier,
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF9FAFB))
+                    .border(
+                        width = 1.dp,
+                        color = if (darkMode) Color(0xFF374151) else Color(0xFFF3F4F6),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (leading != null) {
+                    Text(
+                        text = leading,
+                        color = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+                        fontWeight = FontWeight.Medium
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(if (darkMode) Color(0xFF4B5563) else Color(0xFFD1D5DB))
+                    )
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (value.isBlank()) {
+                        Text(
+                            text = placeholder,
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 14.sp
+                        )
+                    }
+                    innerTextField()
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -3959,6 +4307,8 @@ private fun FullScreenPanel(
 private fun HtmlCard(
     darkMode: Boolean,
     modifier: Modifier = Modifier,
+    contentPadding: Dp = 20.dp,
+    cornerRadius: Dp = 28.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Column(
@@ -3966,16 +4316,16 @@ private fun HtmlCard(
             .fillMaxWidth()
             .shadow(
                 elevation = if (darkMode) 0.dp else 2.dp,
-                shape = RoundedCornerShape(28.dp)
+                shape = RoundedCornerShape(cornerRadius)
             )
-            .clip(RoundedCornerShape(28.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
             .border(
                 width = 1.dp,
                 color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6),
-                shape = RoundedCornerShape(28.dp)
+                shape = RoundedCornerShape(cornerRadius)
             )
-            .padding(20.dp),
+            .padding(contentPadding),
         verticalArrangement = Arrangement.Top,
         content = content
     )
@@ -4011,11 +4361,15 @@ private fun SettingsEntryCard(
     leadingTint: Color,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     HtmlCard(
         darkMode = darkMode,
-        modifier = Modifier.clickable { onClick() }
+        modifier = modifier.clickable { onClick() },
+        contentPadding = if (compact) 14.dp else 20.dp,
+        cornerRadius = if (compact) 22.dp else 28.dp
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -4025,25 +4379,25 @@ private fun SettingsEntryCard(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(if (darkMode) leadingTint.copy(alpha = 0.18f) else leadingTint.copy(alpha = 0.12f))
-                    .padding(12.dp)
+                    .padding(if (compact) 9.dp else 12.dp)
             ) {
                 Icon(
                     imageVector = leading,
                     contentDescription = null,
                     tint = leadingTint,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(if (compact) 20.dp else 24.dp)
                 )
             }
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 16.dp)
+                    .padding(start = if (compact) 12.dp else 16.dp)
             ) {
                 Text(
                     text = title,
                     color = if (darkMode) Color.White else Color(0xFF111827),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
+                    fontSize = if (compact) 16.sp else 18.sp
                 )
                 Text(
                     text = subtitle,

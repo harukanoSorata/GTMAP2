@@ -111,6 +111,7 @@ import com.gtapp.gtmap.screencast.ScreenCaptureToken
 import com.gtapp.gtmap.screencast.ScreencastSession
 import com.gtapp.gtmap.screencast.TransportMode
 import com.gtapp.gtmap.ui.theme.GTMAPTheme
+import com.gtapp.gtmap.update.AppUpdateCoordinator
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
@@ -306,6 +307,7 @@ class MainActivity : ComponentActivity() {
                     val pairingState by DevicePairingCoordinator.state.collectAsState()
                     val otaUpdateState by OtaUpdateCoordinator.state.collectAsState()
                     val remoteOtaState by RemoteOtaUpdateCoordinator.state.collectAsState()
+                    val appUpdateState by AppUpdateCoordinator.state.collectAsState()
                     val mainScope = rememberCoroutineScope()
                     var applyingRemoteTheme by remember { mutableStateOf(false) }
                     var darkModeEffectInitialized by remember { mutableStateOf(false) }
@@ -730,7 +732,11 @@ class MainActivity : ComponentActivity() {
                             }
                             remoteThemeMode = targetTheme
                             SettingsStore.setRemoteThemeMode(context, targetTheme, darkModeEnabled)
-                            DevicePairingCoordinator.sendThemeMode(targetTheme, darkModeEnabled)
+                            DevicePairingCoordinator.sendThemeMode(
+                                targetTheme,
+                                darkModeEnabled,
+                                secondaryDisplayTargetIp
+                            )
                         }
                         mapView.map.mapType = locationMapType
                         RideNaviSession.updateDisplayState(
@@ -754,6 +760,65 @@ class MainActivity : ComponentActivity() {
                                 RideNaviDisplayState(mapType = naviMapType)
                             )
                         }
+                    }
+
+                    LaunchedEffect(pairingState.remoteMapZoomStatus) {
+                        val status = pairingState.remoteMapZoomStatus
+                        if (status.lastUpdatedAtMillis == 0L) {
+                            return@LaunchedEffect
+                        }
+                        RideNaviSession.setZoom(status.zoomX10 / 10f)
+                    }
+
+                    LaunchedEffect(pairingState.remoteMapZoomCommand) {
+                        val command = pairingState.remoteMapZoomCommand
+                        if (command.lastUpdatedAtMillis == 0L) {
+                            return@LaunchedEffect
+                        }
+                        val currentZoom = RideNaviSession.displayState.value.zoom
+                            ?: RideNaviSession.DEFAULT_NAVI_ZOOM
+                        val nextZoom = currentZoom + command.deltaX10 / 10f
+                        RideNaviSession.setZoom(nextZoom)
+                        val appliedZoom = RideNaviSession.displayState.value.zoom ?: nextZoom
+                        DevicePairingCoordinator.notifyLocalMapZoomChanged(
+                            zoom = appliedZoom,
+                            owner = "esp32",
+                            fallbackTargetIp = secondaryDisplayTargetIp
+                        )
+                    }
+
+                    LaunchedEffect(
+                        secondaryDisplayTargetIp,
+                        secondaryDisplayTargetPort,
+                        castTransport,
+                        castEnabled,
+                        secondaryCastRequested,
+                        sessionRunning,
+                        pairingState.status
+                    ) {
+                        val targetIp = secondaryDisplayTargetIp.trim()
+                        val targetPort = SettingsStore.normalizeCastTargetPort(
+                            parsePort(secondaryDisplayTargetPort) ?: ScreencastProtocol.UDP_DATA_PORT,
+                            castTransport
+                        )
+                        if (!isValidIpv4(targetIp) ||
+                            !(castEnabled || secondaryCastRequested || sessionRunning) ||
+                            pairingState.status == PairingStatus.DeviceReady
+                        ) {
+                            return@LaunchedEffect
+                        }
+                        while (true) {
+                            DevicePairingCoordinator.probeKnownCastTarget(
+                                context = context,
+                                targetIp = targetIp,
+                                streamPort = targetPort
+                            )
+                            delay(1500L)
+                        }
+                    }
+
+                    LaunchedEffect(Unit) {
+                        AppUpdateCoordinator.checkForUpdate(context)
                     }
 
                     LaunchedEffect(Unit) {
@@ -853,7 +918,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         }
-                        DevicePairingCoordinator.requestRemoteThemeStatus()
+                        DevicePairingCoordinator.requestRemoteThemeStatus(secondaryDisplayTargetIp)
                         delay(600L)
                         val firmwareState = DevicePairingCoordinator.state.value
                         RemoteOtaUpdateCoordinator.checkForUpdate(
@@ -1285,6 +1350,12 @@ class MainActivity : ComponentActivity() {
                         },
                         onZoomChange = { zoom ->
                             RideNaviSession.setZoom(zoom)
+                            val appliedZoom = RideNaviSession.displayState.value.zoom ?: zoom
+                            DevicePairingCoordinator.notifyLocalMapZoomChanged(
+                                zoom = appliedZoom,
+                                owner = "phone",
+                                fallbackTargetIp = secondaryDisplayTargetIp
+                            )
                         },
                         lastLocation = lastLocation,
                         showGpsInfo = showGpsInfo,
@@ -1350,7 +1421,11 @@ class MainActivity : ComponentActivity() {
                                 RemoteThemeMode.Auto -> darkModeEnabled
                             }
                             SettingsStore.setRemoteThemeMode(context, mode, effectiveNight)
-                            DevicePairingCoordinator.sendThemeMode(mode, effectiveNight)
+                            DevicePairingCoordinator.sendThemeMode(
+                                mode,
+                                effectiveNight,
+                                secondaryDisplayTargetIp
+                            )
                             if (darkModeEnabled != effectiveNight) {
                                 applyingRemoteTheme = true
                                 darkModeEnabled = effectiveNight
@@ -1450,6 +1525,10 @@ class MainActivity : ComponentActivity() {
                         onCastSharpenPercentChange = { value ->
                             castSharpenPercent = value
                             SettingsStore.setCastSharpenPercent(context, value)
+                        },
+                        appUpdateState = appUpdateState,
+                        onInstallAppUpdate = {
+                            AppUpdateCoordinator.downloadOrInstall(context)
                         },
                         appPromptState = promptState.value,
                         onDismissAppPrompt = { dismissPrompt() },

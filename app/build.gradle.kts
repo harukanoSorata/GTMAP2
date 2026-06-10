@@ -1,3 +1,7 @@
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Properties
 
 plugins {
@@ -18,6 +22,17 @@ val amapApiKey: String = (project.findProperty("AMAP_API_KEY") as String?)
     ?: ""
 
 val resolvedAmapApiKey = if (amapApiKey.isBlank()) "MISSING_AMAP_API_KEY" else amapApiKey
+val appBuildVersionFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
+val appBuildVersionOverride = (project.findProperty("APP_BUILD_VERSION_OVERRIDE") as String?)
+    ?.takeIf { it.matches(Regex("\\d{12}")) }
+val appBuildTime = appBuildVersionOverride
+    ?.let { LocalDateTime.parse(it, appBuildVersionFormatter) }
+    ?: LocalDateTime.now(ZoneId.of("Asia/Shanghai"))
+val appBuildVersion = appBuildTime.format(appBuildVersionFormatter)
+val appBuildCode = Duration
+    .between(LocalDateTime.of(2020, 1, 1, 0, 0), appBuildTime)
+    .toMinutes()
+    .toInt()
 
 android {
     namespace = "com.gtapp.gtmap"
@@ -27,9 +42,10 @@ android {
         applicationId = "com.gtapp.gtmap"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appBuildCode
+        versionName = appBuildVersion
 
+        buildConfigField("String", "APP_BUILD_VERSION", "\"$appBuildVersion\"")
         resValue("string", "amap_api_key", resolvedAmapApiKey)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -51,6 +67,7 @@ android {
         jvmTarget = "11"
     }
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 
