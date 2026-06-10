@@ -5377,6 +5377,11 @@ private fun pairingDetailRows(pairingState: PairingUiState): List<Pair<String, S
         pairingState.deviceStatusText?.takeIf { it.isNotBlank() }?.let {
             add("设备状态" to it)
         }
+        add("ESP32固件版本" to valueOrPending(pairingState.deviceFirmwareVersion))
+        add("ESP32构建号" to (pairingState.deviceFirmwareBuild?.toString() ?: "未获取"))
+        add("ESP32显示模式" to valueOrPending(deviceDisplayModeText(pairingState.deviceDisplayMode)))
+        add("ESP32屏幕亮度" to (pairingState.deviceBrightness?.toString() ?: "未获取"))
+        add("ESP32主题状态" to deviceThemeStatusText(pairingState))
         pairingState.errorDetail?.takeIf { it.isNotBlank() }?.let {
             add("错误原因" to it)
         }
@@ -5387,6 +5392,35 @@ private fun pairingDetailRows(pairingState: PairingUiState): List<Pair<String, S
         add("Wi-Fi 地址" to valueOrPending(pairingState.wifiMac))
         val endpoint = pairingState.discoveredIp?.let { "$it:${pairingState.discoveredPort}" }
         add("设备地址" to valueOrPending(endpoint))
+    }
+}
+
+private fun deviceDisplayModeText(value: String?): String? {
+    val mode = value?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    return when (mode.lowercase()) {
+        "dashboard", "cluster" -> "仪表模式"
+        "stream", "cast", "screencast" -> "投屏模式"
+        "ota" -> "OTA模式"
+        "settings", "setting" -> "设置模式"
+        else -> mode
+    }
+}
+
+private fun deviceThemeStatusText(pairingState: PairingUiState): String {
+    val status = pairingState.remoteThemeStatus
+    if (status.lastUpdatedAtMillis == 0L) {
+        return "未获取"
+    }
+    val themeText = when (status.theme) {
+        RemoteThemeMode.Day -> "白天"
+        RemoteThemeMode.Night -> "黑夜"
+        RemoteThemeMode.Auto -> "自动"
+    }
+    val effectiveText = if (status.effectiveNight) "黑夜" else "白天"
+    return if (status.theme == RemoteThemeMode.Auto) {
+        "$themeText（当前$effectiveText）"
+    } else {
+        themeText
     }
 }
 

@@ -383,9 +383,31 @@ object RemoteOtaUpdateCoordinator {
             return manifest.build > currentBuild
         }
         if (!manifest.version.isNullOrBlank() && localVersion != null) {
-            return manifest.version != localVersion
+            return isVersionNewer(manifest.version, localVersion)
         }
         return true
+    }
+
+    private fun isVersionNewer(remoteVersion: String?, localVersion: String): Boolean {
+        val remoteParts = parseVersionParts(remoteVersion) ?: return false
+        val localParts = parseVersionParts(localVersion) ?: return false
+        val maxSize = maxOf(remoteParts.size, localParts.size)
+        for (index in 0 until maxSize) {
+            val remote = remoteParts.getOrNull(index) ?: 0
+            val local = localParts.getOrNull(index) ?: 0
+            if (remote != local) {
+                return remote > local
+            }
+        }
+        return false
+    }
+
+    private fun parseVersionParts(version: String?): List<Int>? {
+        val parts = Regex("\\d+")
+            .findAll(version?.trim().orEmpty())
+            .mapNotNull { it.value.toIntOrNull() }
+            .toList()
+        return parts.takeIf { it.isNotEmpty() }
     }
 
     private fun downloadFile(url: String, target: File, expectedSize: Long?) {

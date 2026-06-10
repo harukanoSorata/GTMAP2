@@ -853,10 +853,14 @@ class MainActivity : ComponentActivity() {
                                 )
                             )
                         }
-                    }
-
-                    LaunchedEffect(Unit) {
-                        RemoteOtaUpdateCoordinator.checkForUpdate(context)
+                        DevicePairingCoordinator.requestRemoteThemeStatus()
+                        delay(600L)
+                        val firmwareState = DevicePairingCoordinator.state.value
+                        RemoteOtaUpdateCoordinator.checkForUpdate(
+                            context = context,
+                            currentBuild = firmwareState.deviceFirmwareBuild,
+                            currentVersion = firmwareState.deviceFirmwareVersion
+                        )
                     }
 
                     LaunchedEffect(remoteOtaState.promptId, remoteOtaState.promptType) {

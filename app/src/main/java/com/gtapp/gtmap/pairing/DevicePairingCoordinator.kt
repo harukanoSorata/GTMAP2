@@ -95,6 +95,10 @@ data class PairingUiState(
     val lastSeenAtMillis: Long = 0L,
     val rememberedDevices: List<RememberedPairingDevice> = emptyList(),
     val remoteThemeStatus: RemoteThemeStatus = RemoteThemeStatus(),
+    val deviceFirmwareVersion: String? = null,
+    val deviceFirmwareBuild: Int? = null,
+    val deviceDisplayMode: String? = null,
+    val deviceBrightness: Int? = null,
 )
 
 object DevicePairingCoordinator {
@@ -440,6 +444,7 @@ object DevicePairingCoordinator {
         if (!validateControlDevice(fields)) {
             return
         }
+        updateDeviceFirmwareInfo(fields)
         val mode = parseRemoteThemeMode(fields["theme"]) ?: return
         val effectiveNight = when (fields["effective"]?.lowercase(Locale.US)) {
             "night", "dark" -> true
@@ -480,6 +485,25 @@ object DevicePairingCoordinator {
 
     private fun updateThemeStatus(status: RemoteThemeStatus) {
         _state.value = _state.value.copy(remoteThemeStatus = status)
+    }
+
+    private fun updateDeviceFirmwareInfo(fields: Map<String, String>) {
+        _state.value = _state.value.copy(
+            deviceFirmwareVersion = parseDeviceFirmwareVersion(fields),
+            deviceFirmwareBuild = parseDeviceFirmwareBuild(fields),
+            deviceDisplayMode = fields["mode"]?.trim()?.takeIf { it.isNotBlank() },
+            deviceBrightness = fields["brightness"]?.toIntOrNull(),
+        )
+    }
+
+    private fun parseDeviceFirmwareVersion(fields: Map<String, String>): String? {
+        return (fields["fw_version"] ?: fields["version"])
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun parseDeviceFirmwareBuild(fields: Map<String, String>): Int? {
+        return fields["fw_build"]?.toIntOrNull() ?: fields["build"]?.toIntOrNull()
     }
 
     private fun parseRemoteThemeMode(value: String?): RemoteThemeMode? {
@@ -631,7 +655,14 @@ object DevicePairingCoordinator {
         }
         val ip = fallbackIp.takeIf(::isValidIpv4) ?: return null
         val port = streamPort.takeIf { it in 1..65535 } ?: ScreencastProtocol.UDP_DATA_PORT
-        return DiscoveredDevice(ip = ip, port = port)
+        return DiscoveredDevice(
+            ip = ip,
+            port = port,
+            firmwareVersion = parseDeviceFirmwareVersion(fields),
+            firmwareBuild = parseDeviceFirmwareBuild(fields),
+            displayMode = fields["mode"]?.trim()?.takeIf { it.isNotBlank() },
+            brightness = fields["brightness"]?.toIntOrNull(),
+        )
     }
 
     private fun getLanProbeBroadcastAddresses(seedIps: Set<String>): List<InetAddress> {
@@ -724,6 +755,10 @@ object DevicePairingCoordinator {
             connectionRetryCount = 0,
             lastSeenAtMillis = now,
             rememberedDevices = remembered,
+            deviceFirmwareVersion = device.firmwareVersion,
+            deviceFirmwareBuild = device.firmwareBuild,
+            deviceDisplayMode = device.displayMode,
+            deviceBrightness = device.brightness,
         )
     }
 
@@ -2491,6 +2526,10 @@ object DevicePairingCoordinator {
     private data class DiscoveredDevice(
         val ip: String,
         val port: Int,
+        val firmwareVersion: String? = null,
+        val firmwareBuild: Int? = null,
+        val displayMode: String? = null,
+        val brightness: Int? = null,
     )
 
     private data class LanProbeTarget(
