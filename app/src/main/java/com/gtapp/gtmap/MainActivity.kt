@@ -126,6 +126,8 @@ private enum class MainTab {
     Settings
 }
 
+private const val ENABLE_PAIRING_FAILURE_ERROR_PROMPTS = false
+
 private enum class PairingReadinessAction {
     None,
     RequestRuntimePermissions,
@@ -774,6 +776,10 @@ class MainActivity : ComponentActivity() {
                             pairingState.phaseDetail.orEmpty()
                         ).joinToString("|")
                         if (failurePromptKey == handledPairingFailurePromptKey) {
+                            return@LaunchedEffect
+                        }
+                        if (!ENABLE_PAIRING_FAILURE_ERROR_PROMPTS) {
+                            handledPairingFailurePromptKey = failurePromptKey
                             return@LaunchedEffect
                         }
                         if (activity.shouldDiagnosePairingReadinessFailure(pairingState.errorDetail)) {
