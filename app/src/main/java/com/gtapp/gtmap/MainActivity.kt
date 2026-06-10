@@ -129,6 +129,7 @@ private enum class MainTab {
 }
 
 private const val ENABLE_PAIRING_FAILURE_ERROR_PROMPTS = false
+private const val ENABLE_PAIRING_CONNECTED_PROMPTS = false
 
 private enum class PairingReadinessAction {
     None,
@@ -841,7 +842,7 @@ class MainActivity : ComponentActivity() {
                         SettingsStore.setCastEnabled(context, true)
                         secondaryCastRequested = true
                         castEnabled = true
-                        if (promptState.value == null) {
+                        if (ENABLE_PAIRING_CONNECTED_PROMPTS && promptState.value == null) {
                             showPrompt(
                                 AppPromptState(
                                     title = "设备已连接",

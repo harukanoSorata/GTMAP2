@@ -682,7 +682,6 @@ object DevicePairingCoordinator {
         val current = _state.value
         val shouldAdvanceGeneration =
             current.discoveryGeneration <= 0L ||
-                current.status != PairingStatus.DeviceReady ||
                 current.discoveredIp != device.ip ||
                 current.discoveredPort != device.port
         val nextGeneration = if (shouldAdvanceGeneration) {
