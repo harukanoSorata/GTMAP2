@@ -108,7 +108,7 @@ object DevicePairingCoordinator {
     private const val LAN_PROBE_TIMEOUT_MS = 300
     private const val LAN_PROBE_RESPONSE_BYTES = 512
     private const val LAN_ONLINE_PROBE_INTERVAL_MS = 600L
-    private const val LAN_ONLINE_MISSING_UNSTABLE_MS = 7000L
+    private const val LAN_ONLINE_MISSING_UNSTABLE_MS = 3000L
     private const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
@@ -694,7 +694,7 @@ object DevicePairingCoordinator {
         clearAutoProvisioning()
         bleProvisionRetryCount = 0
         bleProvisioningInFlight = false
-        stopTargetBleScanLoop()
+        stopActiveBleScan()
         val shouldStoreRememberedDevice =
             shouldAdvanceGeneration ||
                 current.lastSeenAtMillis <= 0L ||
@@ -2245,7 +2245,7 @@ object DevicePairingCoordinator {
                     clearAutoProvisioning()
                     bleProvisionRetryCount = 0
                     bleProvisioningInFlight = false
-                    stopTargetBleScanLoop()
+                    stopActiveBleScan()
                     Log.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
                     val remembered = PairingDeviceStore.upsert(
                         appContext,
@@ -2292,7 +2292,7 @@ object DevicePairingCoordinator {
                         linkUnstableMarked = false
                         bleProvisionRetryCount = 0
                         bleProvisioningInFlight = false
-                        stopTargetBleScanLoop()
+                        stopActiveBleScan()
                         _state.value = _state.value.copy(
                             status = PairingStatus.DeviceReady,
                             discoveredIp = device.ip,
