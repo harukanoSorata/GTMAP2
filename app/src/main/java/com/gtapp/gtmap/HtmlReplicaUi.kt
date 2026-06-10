@@ -87,6 +87,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -132,6 +133,7 @@ import com.gtapp.gtmap.ota.OtaUpdateStage
 import com.gtapp.gtmap.ota.OtaUpdateUiState
 import com.gtapp.gtmap.pairing.PairingStatus
 import com.gtapp.gtmap.pairing.PairingUiState
+import com.gtapp.gtmap.pairing.RememberedPairingDevice
 import com.gtapp.gtmap.pairing.RemoteThemeMode
 import com.gtapp.gtmap.screencast.ScreencastStats
 import com.gtapp.gtmap.screencast.ScreencastProtocol
@@ -4607,25 +4609,23 @@ private fun RememberedPairingDevicesReplica(
                 pairingState.rememberedDevices.forEach { device ->
                     // 已配对设备只展示短设备号，隐藏 GTSTREAM 前缀和连接参数。
                     val shortDeviceId = device.deviceId.substringAfterLast('_', device.deviceId)
-                    // 当前已连接的记忆设备使用强调样式，方便用户确认正在工作的设备。
-                    val isConnectedRememberedDevice =
-                        pairingState.status == PairingStatus.DeviceReady &&
-                            (
-                                pairingState.deviceId == device.deviceId ||
-                                    (pairingState.deviceId.isBlank() && pairingState.discoveredIp == device.ip)
-                            )
+                    val connection = rememberedReplicaConnectionDisplay(device, pairingState)
+                    val activeDevice = connection.tone != ReplicaRememberedDeviceConnectionTone.Idle
                     val cardColor = when {
-                        isConnectedRememberedDevice && darkMode -> Color(0xFF1D4ED8).copy(alpha = 0.18f)
-                        isConnectedRememberedDevice -> Color(0xFFE0ECFF)
+                        connection.tone == ReplicaRememberedDeviceConnectionTone.Connected && darkMode ->
+                            Color(0xFF1D4ED8).copy(alpha = 0.18f)
+                        connection.tone == ReplicaRememberedDeviceConnectionTone.Connected -> Color(0xFFE0ECFF)
+                        activeDevice && darkMode -> Color(0xFF111827)
+                        activeDevice -> Color(0xFFF8FAFC)
                         darkMode -> HtmlReplicaColors.PanelDark
                         else -> HtmlReplicaColors.PanelLight
                     }
                     val titleColor = when {
-                        isConnectedRememberedDevice -> Color(0xFF1D4ED8)
+                        activeDevice -> replicaRememberedDeviceStatusColor(connection.tone, darkMode)
                         darkMode -> Color.White
                         else -> Color(0xFF111827)
                     }
-                    val titleFontSize = if (isConnectedRememberedDevice) 16.sp else 13.sp
+                    val titleFontSize = if (activeDevice) 16.sp else 13.sp
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4635,25 +4635,36 @@ private fun RememberedPairingDevicesReplica(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (isConnectedRememberedDevice) {
-                                // 当前在线设备在设备号前补一个绿色标签，便于用户快速确认连接目标。
+                            if (activeDevice) {
+                                val statusColor = replicaRememberedDeviceStatusColor(connection.tone, darkMode)
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(if (darkMode) Color(0xFF052E16) else Color(0xFFECFDF3))
+                                        .background(statusColor.copy(alpha = if (darkMode) 0.16f else 0.10f))
                                         .border(
                                             width = 1.dp,
-                                            color = Color(0xFF22C55E),
+                                            color = statusColor.copy(alpha = 0.55f),
                                             shape = RoundedCornerShape(8.dp)
                                         )
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
-                                    Text(
-                                        text = "已连接",
-                                        color = if (darkMode) Color(0xFF86EFAC) else Color(0xFF15803D),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (connection.tone == ReplicaRememberedDeviceConnectionTone.Connecting) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier
+                                                    .padding(end = 5.dp)
+                                                    .size(10.dp),
+                                                strokeWidth = 1.5.dp,
+                                                color = statusColor,
+                                            )
+                                        }
+                                        Text(
+                                            text = connection.title,
+                                            color = statusColor,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
@@ -4662,6 +4673,26 @@ private fun RememberedPairingDevicesReplica(
                                 color = titleColor,
                                 fontSize = titleFontSize,
                                 fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (connection.retryCount > 0) {
+                            Text(
+                                text = "重试 ${connection.retryCount} 次",
+                                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                                fontSize = 12.sp
+                            )
+                        }
+                        connection.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                            Text(
+                                text = detail,
+                                color = if (connection.tone == ReplicaRememberedDeviceConnectionTone.Failed) {
+                                    replicaRememberedDeviceStatusColor(connection.tone, darkMode)
+                                } else if (darkMode) {
+                                    HtmlReplicaColors.SubtitleDark
+                                } else {
+                                    HtmlReplicaColors.SubtitleLight
+                                },
+                                fontSize = 12.sp
                             )
                         }
                         if (showDebugDetails) {
@@ -4690,6 +4721,101 @@ private fun RememberedPairingDevicesReplica(
             }
         }
     }
+}
+
+private enum class ReplicaRememberedDeviceConnectionTone {
+    Idle,
+    Connecting,
+    Connected,
+    Unstable,
+    Failed
+}
+
+private data class ReplicaRememberedDeviceConnectionDisplay(
+    val title: String,
+    val detail: String? = null,
+    val retryCount: Int = 0,
+    val tone: ReplicaRememberedDeviceConnectionTone = ReplicaRememberedDeviceConnectionTone.Idle,
+)
+
+private fun rememberedReplicaConnectionDisplay(
+    device: RememberedPairingDevice,
+    pairingState: PairingUiState,
+): ReplicaRememberedDeviceConnectionDisplay {
+    val isCurrentDevice = pairingState.deviceId == device.deviceId ||
+        (pairingState.deviceId.isBlank() && pairingState.discoveredIp == device.ip)
+    if (!isCurrentDevice) {
+        return ReplicaRememberedDeviceConnectionDisplay(title = "未连接")
+    }
+    val retryCount = pairingState.connectionRetryCount.coerceAtLeast(0)
+    return when (pairingState.status) {
+        PairingStatus.DeviceReady -> ReplicaRememberedDeviceConnectionDisplay(
+            title = "已连接",
+            detail = pairingState.discoveredIp?.let { "设备地址 $it:${pairingState.discoveredPort}" },
+            retryCount = 0,
+            tone = ReplicaRememberedDeviceConnectionTone.Connected,
+        )
+        PairingStatus.Error -> ReplicaRememberedDeviceConnectionDisplay(
+            title = "连接失败",
+            detail = shortReplicaPairingFailureReason(pairingState.errorDetail),
+            retryCount = retryCount,
+            tone = ReplicaRememberedDeviceConnectionTone.Failed,
+        )
+        PairingStatus.LinkUnstable -> ReplicaRememberedDeviceConnectionDisplay(
+            title = "连接不稳定",
+            detail = pairingState.phaseDetail ?: pairingState.deviceStatusText,
+            retryCount = retryCount,
+            tone = ReplicaRememberedDeviceConnectionTone.Unstable,
+        )
+        PairingStatus.Idle -> ReplicaRememberedDeviceConnectionDisplay(title = "未连接")
+        else -> ReplicaRememberedDeviceConnectionDisplay(
+            title = "连接中",
+            detail = pairingState.phaseDetail,
+            retryCount = retryCount,
+            tone = ReplicaRememberedDeviceConnectionTone.Connecting,
+        )
+    }
+}
+
+private fun replicaRememberedDeviceStatusColor(
+    tone: ReplicaRememberedDeviceConnectionTone,
+    darkMode: Boolean,
+): Color {
+    return when (tone) {
+        ReplicaRememberedDeviceConnectionTone.Connected ->
+            if (darkMode) Color(0xFF86EFAC) else Color(0xFF15803D)
+        ReplicaRememberedDeviceConnectionTone.Connecting ->
+            if (darkMode) Color(0xFF93C5FD) else Color(0xFF2563EB)
+        ReplicaRememberedDeviceConnectionTone.Unstable ->
+            if (darkMode) Color(0xFFFCD34D) else Color(0xFFD97706)
+        ReplicaRememberedDeviceConnectionTone.Failed ->
+            if (darkMode) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+        ReplicaRememberedDeviceConnectionTone.Idle ->
+            if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
+    }
+}
+
+private fun shortReplicaPairingFailureReason(errorDetail: String?): String {
+    val detail = errorDetail.orEmpty().trim()
+    if (detail.isBlank()) {
+        return "原因未知"
+    }
+    val normalized = detail.lowercase()
+    return when {
+        containsAnyReplica(normalized, "蓝牙未开启") -> "蓝牙未开启"
+        containsAnyReplica(normalized, "蓝牙不可用") -> "蓝牙不可用"
+        containsAnyReplica(normalized, "权限", "permission", "nearby", "securityexception") -> "权限未允许"
+        containsAnyReplica(normalized, "系统热点") -> "系统热点占用"
+        containsAnyReplica(normalized, "5ghz", "2.4ghz", "信道", "channel") -> "热点频段不兼容"
+        containsAnyReplica(normalized, "热点", "hotspot", "softap", "local-only", "local only") -> "热点创建失败"
+        containsAnyReplica(normalized, "发现包", "心跳", "gtdisc", "没有接入", "未接入") -> "未收到设备回连"
+        containsAnyReplica(normalized, "蓝牙", "bluetooth", "gatt") -> "蓝牙连接失败"
+        else -> detail.lineSequence().firstOrNull().orEmpty().take(36)
+    }
+}
+
+private fun containsAnyReplica(text: String, vararg keywords: String): Boolean {
+    return keywords.any { keyword -> text.contains(keyword) }
 }
 
 @Composable

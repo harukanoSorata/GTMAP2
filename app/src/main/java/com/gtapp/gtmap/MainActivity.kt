@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +42,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
@@ -154,6 +156,21 @@ private data class PairingFailureAdvice(
     val confirmLabel: String = "知道了",
     val dismissLabel: String? = null,
     val permissionType: ManagedPermissionType? = null
+)
+
+private enum class RememberedDeviceConnectionTone {
+    Idle,
+    Connecting,
+    Connected,
+    Unstable,
+    Failed
+}
+
+private data class RememberedDeviceConnectionDisplay(
+    val title: String,
+    val detail: String? = null,
+    val retryCount: Int = 0,
+    val tone: RememberedDeviceConnectionTone = RememberedDeviceConnectionTone.Idle,
 )
 
 class MainActivity : ComponentActivity() {
@@ -1481,6 +1498,11 @@ class MainActivity : ComponentActivity() {
         ) {
             permissions += Manifest.permission.BLUETOOTH_CONNECT
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !hasPermission(Manifest.permission.BLUETOOTH_SCAN)
+        ) {
+            permissions += Manifest.permission.BLUETOOTH_SCAN
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !hasFineLocationPermission()) {
             permissions += Manifest.permission.ACCESS_FINE_LOCATION
         }
@@ -1784,6 +1806,7 @@ class MainActivity : ComponentActivity() {
         val names = missingPermissions.map { permission ->
             when (permission) {
                 Manifest.permission.BLUETOOTH_CONNECT -> "蓝牙连接"
+                Manifest.permission.BLUETOOTH_SCAN -> "蓝牙扫描"
                 Manifest.permission.NEARBY_WIFI_DEVICES -> "附近设备"
                 Manifest.permission.ACCESS_FINE_LOCATION -> "精确定位"
                 else -> "必要"
@@ -1796,6 +1819,8 @@ class MainActivity : ComponentActivity() {
         return when {
             missingPermissions.contains(Manifest.permission.NEARBY_WIFI_DEVICES) ->
                 ManagedPermissionType.NearbyDevices
+            missingPermissions.contains(Manifest.permission.BLUETOOTH_SCAN) ->
+                ManagedPermissionType.BluetoothConnect
             missingPermissions.contains(Manifest.permission.BLUETOOTH_CONNECT) ->
                 ManagedPermissionType.BluetoothConnect
             missingPermissions.contains(Manifest.permission.ACCESS_FINE_LOCATION) ->
@@ -1878,12 +1903,15 @@ class MainActivity : ComponentActivity() {
             granted = hasPermission(Manifest.permission.CAMERA)
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val bluetoothPairingGranted =
+                hasPermission(Manifest.permission.BLUETOOTH_CONNECT) &&
+                    hasPermission(Manifest.permission.BLUETOOTH_SCAN)
             items += ManagedPermissionUiItem(
                 type = ManagedPermissionType.BluetoothConnect,
                 title = "蓝牙连接",
-                summary = "用于向设备发送配网信息并维持蓝牙配对链路。",
-                status = if (hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) "已开启" else "未开启",
-                granted = hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                summary = "用于扫描仪表蓝牙并发送配网信息。",
+                status = if (bluetoothPairingGranted) "已开启" else "未开启",
+                granted = bluetoothPairingGranted
             )
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -2107,7 +2135,10 @@ class MainActivity : ComponentActivity() {
             ManagedPermissionType.Camera -> listOf(Manifest.permission.CAMERA)
             ManagedPermissionType.BluetoothConnect -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    listOf(Manifest.permission.BLUETOOTH_CONNECT)
+                    listOf(
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN,
+                    )
                 } else {
                     emptyList()
                 }
@@ -3066,7 +3097,7 @@ private fun SettingsScreen(
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
-        RememberedPairingDevicesSection(pairingState.rememberedDevices)
+        RememberedPairingDevicesSection(pairingState)
         Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = stringResource(R.string.cast_title),
@@ -3323,7 +3354,8 @@ private fun SettingsScreen(
 }
 
 @Composable
-private fun RememberedPairingDevicesSection(devices: List<RememberedPairingDevice>) {
+private fun RememberedPairingDevicesSection(pairingState: PairingUiState) {
+    val devices = pairingState.rememberedDevices
     Text(
         text = stringResource(R.string.pairing_remembered_title),
         style = MaterialTheme.typography.titleSmall
@@ -3338,6 +3370,14 @@ private fun RememberedPairingDevicesSection(devices: List<RememberedPairingDevic
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             devices.forEach { device ->
+                val connection = rememberedDeviceConnectionDisplay(device, pairingState)
+                val statusColor = when (connection.tone) {
+                    RememberedDeviceConnectionTone.Connected -> Color(0xFF16A34A)
+                    RememberedDeviceConnectionTone.Connecting -> MaterialTheme.colorScheme.primary
+                    RememberedDeviceConnectionTone.Unstable -> Color(0xFFD97706)
+                    RememberedDeviceConnectionTone.Failed -> MaterialTheme.colorScheme.error
+                    RememberedDeviceConnectionTone.Idle -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp)
@@ -3347,11 +3387,32 @@ private fun RememberedPairingDevicesSection(devices: List<RememberedPairingDevic
                             .fillMaxWidth()
                             .padding(12.dp)
                     ) {
-                        Text(
-                            text = device.deviceId,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = device.deviceId,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (connection.tone == RememberedDeviceConnectionTone.Connecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = statusColor
+                                )
+                            }
+                            Text(
+                                text = connection.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = statusColor,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(
@@ -3380,6 +3441,24 @@ private fun RememberedPairingDevicesSection(devices: List<RememberedPairingDevic
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        if (connection.retryCount > 0) {
+                            Text(
+                                text = "重试 ${connection.retryCount} 次",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        connection.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                            Text(
+                                text = detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (connection.tone == RememberedDeviceConnectionTone.Failed) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -3391,6 +3470,68 @@ private fun RememberedPairingDevicesSection(devices: List<RememberedPairingDevic
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+private fun rememberedDeviceConnectionDisplay(
+    device: RememberedPairingDevice,
+    pairingState: PairingUiState,
+): RememberedDeviceConnectionDisplay {
+    val isCurrentDevice = pairingState.deviceId == device.deviceId ||
+        (pairingState.deviceId.isBlank() && pairingState.discoveredIp == device.ip)
+    if (!isCurrentDevice) {
+        return RememberedDeviceConnectionDisplay(title = "未连接")
+    }
+    val retryCount = pairingState.connectionRetryCount.coerceAtLeast(0)
+    return when (pairingState.status) {
+        PairingStatus.DeviceReady -> RememberedDeviceConnectionDisplay(
+            title = "已连接",
+            detail = pairingState.discoveredIp?.let { "设备地址 $it:${pairingState.discoveredPort}" },
+            retryCount = 0,
+            tone = RememberedDeviceConnectionTone.Connected,
+        )
+        PairingStatus.Error -> RememberedDeviceConnectionDisplay(
+            title = "连接失败",
+            detail = shortPairingFailureReason(pairingState.errorDetail),
+            retryCount = retryCount,
+            tone = RememberedDeviceConnectionTone.Failed,
+        )
+        PairingStatus.LinkUnstable -> RememberedDeviceConnectionDisplay(
+            title = "连接不稳定",
+            detail = pairingState.phaseDetail ?: pairingState.deviceStatusText,
+            retryCount = retryCount,
+            tone = RememberedDeviceConnectionTone.Unstable,
+        )
+        PairingStatus.Idle -> RememberedDeviceConnectionDisplay(title = "未连接")
+        else -> RememberedDeviceConnectionDisplay(
+            title = "连接中",
+            detail = pairingState.phaseDetail,
+            retryCount = retryCount,
+            tone = RememberedDeviceConnectionTone.Connecting,
+        )
+    }
+}
+
+private fun shortPairingFailureReason(errorDetail: String?): String {
+    val detail = errorDetail.orEmpty().trim()
+    if (detail.isBlank()) {
+        return "原因未知"
+    }
+    val normalized = detail.lowercase()
+    return when {
+        containsAnyText(normalized, "蓝牙未开启") -> "蓝牙未开启"
+        containsAnyText(normalized, "蓝牙不可用") -> "蓝牙不可用"
+        containsAnyText(normalized, "权限", "permission", "nearby", "securityexception") -> "权限未允许"
+        containsAnyText(normalized, "系统热点") -> "系统热点占用"
+        containsAnyText(normalized, "5ghz", "2.4ghz", "信道", "channel") -> "热点频段不兼容"
+        containsAnyText(normalized, "热点", "hotspot", "softap", "local-only", "local only") -> "热点创建失败"
+        containsAnyText(normalized, "发现包", "心跳", "gtdisc", "没有接入", "未接入") -> "未收到设备回连"
+        containsAnyText(normalized, "蓝牙", "bluetooth", "gatt") -> "蓝牙连接失败"
+        else -> detail.lineSequence().firstOrNull().orEmpty().take(36)
+    }
+}
+
+private fun containsAnyText(text: String, vararg keywords: String): Boolean {
+    return keywords.any { keyword -> text.contains(keyword) }
 }
 
 @Composable

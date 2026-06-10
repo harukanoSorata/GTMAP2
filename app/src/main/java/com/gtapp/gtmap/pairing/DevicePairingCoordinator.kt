@@ -8,6 +8,10 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -18,6 +22,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
 import android.util.Log
 import android.util.SparseIntArray
 import com.gtapp.gtmap.screencast.ScreencastProtocol
@@ -86,6 +91,7 @@ data class PairingUiState(
     val errorDetail: String? = null,
     val phaseDetail: String? = null,
     val deviceStatusText: String? = null,
+    val connectionRetryCount: Int = 0,
     val lastSeenAtMillis: Long = 0L,
     val rememberedDevices: List<RememberedPairingDevice> = emptyList(),
     val remoteThemeStatus: RemoteThemeStatus = RemoteThemeStatus(),
@@ -99,14 +105,19 @@ object DevicePairingCoordinator {
     private const val DISCOVERY_WAIT_TIMEOUT_MS = 7000L
     private const val LINK_UNSTABLE_TIMEOUT_MS = 3500L
     private const val LINK_LOST_TIMEOUT_MS = 7000L
-    private const val LAN_PROBE_TIMEOUT_MS = 450
+    private const val LAN_PROBE_TIMEOUT_MS = 300
     private const val LAN_PROBE_RESPONSE_BYTES = 512
+    private const val LAN_ONLINE_PROBE_INTERVAL_MS = 600L
+    private const val LAN_ONLINE_MISSING_UNSTABLE_MS = 7000L
     private const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
     private const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
     private const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
     private const val BLE_CHUNK_DATA_BYTES = 14
+    private const val BLE_SCAN_WINDOW_MS = 6000L
+    private const val BLE_SCAN_PAUSE_MS = 1000L
+    private const val BLE_PROVISION_COOLDOWN_MS = 2000L
     private const val HOTSPOT_24G_MAX_RETRIES = 3
     private const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
     private const val HOTSPOT_START_MAX_RETRIES = 1
@@ -132,6 +143,8 @@ object DevicePairingCoordinator {
     private var bluetoothGatt: BluetoothGatt? = null
 
     private var discoveryJob: Job? = null
+    private var lanProbeJob: Job? = null
+    private var bleScanJob: Job? = null
     private var controlListenerJob: Job? = null
     private var discoveryGenerationCounter = 0L
     private var themeSeqCounter = 0L
@@ -146,7 +159,16 @@ object DevicePairingCoordinator {
     private var autoProvisioningRetryJob: Job? = null
     private var hotspotBandRetryCount = 0
     private var hotspotStartRetryCount = 0
+    private var bleProvisionRetryCount = 0
+    private var bleProvisioningInFlight = false
+    private var lastBleProvisionAttemptAtMillis = 0L
     private var lastHotspotReservationClosedAtMillis = 0L
+
+    @Volatile
+    private var activeBleScanCallback: ScanCallback? = null
+
+    @Volatile
+    private var activeBleScanAdapter: BluetoothAdapter? = null
 
     private val serviceUuid: UUID = UUID.fromString("9d0a0001-7b4f-4ce6-9f7d-1d71b2b1a001")
     private val provisionUuid: UUID = UUID.fromString("9d0a0002-7b4f-4ce6-9f7d-1d71b2b1a001")
@@ -206,11 +228,13 @@ object DevicePairingCoordinator {
             discoveredPort = device.port,
             phaseDetail = reason,
             errorDetail = null,
+            connectionRetryCount = currentConnectionRetryCount(),
             rememberedDevices = remembered,
         )
         Log.i(TAG, "Remembered auto provisioning start deviceId=${device.deviceId}: $reason")
         hotspotBandRetryCount = 0
         hotspotStartRetryCount = 0
+        bleProvisionRetryCount = 0
         startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         return true
     }
@@ -311,6 +335,7 @@ object DevicePairingCoordinator {
     fun start(context: Context, payload: PairingQrPayload) {
         hotspotBandRetryCount = 0
         hotspotStartRetryCount = 0
+        bleProvisionRetryCount = 0
         startInternal(context, payload, autoRecovery = false, forceNewHotspot = true)
     }
 
@@ -667,17 +692,28 @@ object DevicePairingCoordinator {
             current.discoveryGeneration
         }
         clearAutoProvisioning()
-        val remembered = PairingDeviceStore.upsert(
-            appContext,
-            RememberedPairingDevice(
-                deviceId = payload.deviceId,
-                wifiMac = payload.wifiMac,
-                bleMac = payload.bleMac,
-                ip = device.ip,
-                port = device.port,
-                lastSeenAtMillis = now,
+        bleProvisionRetryCount = 0
+        bleProvisioningInFlight = false
+        stopTargetBleScanLoop()
+        val shouldStoreRememberedDevice =
+            shouldAdvanceGeneration ||
+                current.lastSeenAtMillis <= 0L ||
+                now - current.lastSeenAtMillis >= 30000L
+        val remembered = if (shouldStoreRememberedDevice) {
+            PairingDeviceStore.upsert(
+                appContext,
+                RememberedPairingDevice(
+                    deviceId = payload.deviceId,
+                    wifiMac = payload.wifiMac,
+                    bleMac = payload.bleMac,
+                    ip = device.ip,
+                    port = device.port,
+                    lastSeenAtMillis = now,
+                )
             )
-        )
+        } else {
+            current.rememberedDevices
+        }
         _state.value = current.copy(
             status = PairingStatus.DeviceReady,
             discoveredIp = device.ip,
@@ -686,6 +722,7 @@ object DevicePairingCoordinator {
             errorDetail = null,
             phaseDetail = phaseDetail,
             deviceStatusText = "局域网状态查询正常",
+            connectionRetryCount = 0,
             lastSeenAtMillis = now,
             rememberedDevices = remembered,
         )
@@ -703,7 +740,7 @@ object DevicePairingCoordinator {
             stop(clearState = false)
         } else {
             stopGatt()
-            stopDiscoveryListener()
+            stopConnectionObservers()
         }
         ensureControlListenerStarted()
 
@@ -760,6 +797,7 @@ object DevicePairingCoordinator {
             wifiMac = payload.wifiMac,
             bleMac = payload.bleMac,
             phaseDetail = "准备创建手机本地热点",
+            connectionRetryCount = currentConnectionRetryCount(),
             rememberedDevices = remembered,
             remoteThemeStatus = currentThemeStatus,
         )
@@ -776,23 +814,16 @@ object DevicePairingCoordinator {
                 phaseDetail = "复用当前 APP 热点，准备连接设备 BLE",
                 errorDetail = null,
                 deviceStatusText = null,
+                connectionRetryCount = currentConnectionRetryCount(),
             )
-            startDiscoveryListener(
+            startConnectionSupervisor(
                 appContext = appContext,
                 adapter = bluetoothAdapter,
                 payload = payload,
+                hotspotSsid = reusableHotspotSsid,
+                hotspotPassword = reusableHotspotPassword,
                 sessionToken = expectedSessionToken.orEmpty(),
             )
-            scope.launch {
-                provisionDeviceOverBle(
-                    appContext = appContext,
-                    adapter = bluetoothAdapter,
-                    payload = payload,
-                    hotspotSsid = reusableHotspotSsid,
-                    hotspotPassword = reusableHotspotPassword,
-                    sessionToken = expectedSessionToken.orEmpty(),
-                )
-            }
             return
         }
 
@@ -836,23 +867,16 @@ object DevicePairingCoordinator {
                             errorDetail = null,
                             phaseDetail = "热点已创建，准备连接设备 BLE",
                             deviceStatusText = null,
+                            connectionRetryCount = currentConnectionRetryCount(),
                         )
-                        startDiscoveryListener(
+                        startConnectionSupervisor(
                             appContext = appContext,
                             adapter = bluetoothAdapter,
                             payload = payload,
+                            hotspotSsid = hotspotSsid,
+                            hotspotPassword = hotspotPassword,
                             sessionToken = expectedSessionToken.orEmpty(),
                         )
-                        scope.launch {
-                            provisionDeviceOverBle(
-                                appContext = appContext,
-                                adapter = bluetoothAdapter,
-                                payload = payload,
-                                hotspotSsid = hotspotSsid,
-                                hotspotPassword = hotspotPassword,
-                                sessionToken = expectedSessionToken.orEmpty(),
-                            )
-                        }
                     }
 
                     override fun onStopped() {
@@ -860,7 +884,7 @@ object DevicePairingCoordinator {
                             this@DevicePairingCoordinator.reservation === ownedReservation
                         if (ownsCurrentReservation) {
                             stopGatt()
-                            stopDiscoveryListener()
+                            stopConnectionObservers()
                         }
                         val current = _state.value
                         Log.w(
@@ -874,6 +898,7 @@ object DevicePairingCoordinator {
                                 status = PairingStatus.Error,
                                 errorDetail = "手机本地热点被系统提前关闭",
                                 phaseDetail = "手机本地热点已停止",
+                                connectionRetryCount = currentConnectionRetryCount(),
                             )
                         }
                         if (ownsCurrentReservation) {
@@ -884,7 +909,7 @@ object DevicePairingCoordinator {
 
                     override fun onFailed(reason: Int) {
                         stopGatt()
-                        stopDiscoveryListener()
+                        stopConnectionObservers()
                         this@DevicePairingCoordinator.reservation = null
                         Log.w(TAG, "LocalOnlyHotspot failed reason=$reason")
                         if (scheduleHotspotStartRetry(
@@ -914,7 +939,7 @@ object DevicePairingCoordinator {
 
     fun stop(clearState: Boolean = true) {
         stopGatt()
-        stopDiscoveryListener()
+        stopConnectionObservers()
         val currentReservation = reservation
         if (currentReservation != null) {
             suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
@@ -923,6 +948,8 @@ object DevicePairingCoordinator {
         runCatching { currentReservation?.close() }
         reservation = null
         hotspotStartRetryCount = 0
+        bleProvisionRetryCount = 0
+        bleProvisioningInFlight = false
         expectedDeviceId = null
         expectedSessionToken = null
         if (clearState) {
@@ -942,6 +969,15 @@ object DevicePairingCoordinator {
         autoProvisioningRetryJob = null
     }
 
+    private fun currentConnectionRetryCount(): Int {
+        val autoRetryCount = if (autoProvisioningActive) {
+            (autoProvisioningAttempt - 1).coerceAtLeast(0)
+        } else {
+            0
+        }
+        return maxOf(autoRetryCount, hotspotStartRetryCount, hotspotBandRetryCount, bleProvisionRetryCount)
+    }
+
     private fun scheduleAutoProvisioningRetry(payload: PairingQrPayload, detail: String) {
         if (!autoProvisioningActive || autoProvisioningPayload?.deviceId != payload.deviceId) {
             return
@@ -959,6 +995,9 @@ object DevicePairingCoordinator {
             TAG,
             "Schedule auto provisioning retry ${autoProvisioningAttempt + 1}/$AUTO_REPROVISION_MAX_ATTEMPTS after $detail"
         )
+        _state.value = _state.value.copy(
+            connectionRetryCount = maxOf(_state.value.connectionRetryCount, autoProvisioningAttempt),
+        )
         autoProvisioningRetryJob = scope.launch {
             delay(AUTO_REPROVISION_RETRY_DELAY_MS)
             if (!autoProvisioningActive || autoProvisioningPayload?.deviceId != payload.deviceId) {
@@ -971,7 +1010,7 @@ object DevicePairingCoordinator {
         }
     }
 
-    private suspend fun provisionDeviceOverBle(
+    private fun startConnectionSupervisor(
         appContext: Context,
         adapter: BluetoothAdapter,
         payload: PairingQrPayload,
@@ -979,9 +1018,276 @@ object DevicePairingCoordinator {
         hotspotPassword: String,
         sessionToken: String,
     ) {
-        val device = runCatching { adapter.getRemoteDevice(payload.bleMac) }.getOrNull()
+        stopConnectionObservers()
+        bleProvisioningInFlight = false
+        lastBleProvisionAttemptAtMillis = 0L
+        _state.value = _state.value.copy(
+            status = PairingStatus.WaitingForDevice,
+            phaseDetail = "正在检测局域网设备，并扫描仪表蓝牙",
+            errorDetail = null,
+            deviceStatusText = "局域网在线优先，GTDISC 心跳作为辅助",
+            connectionRetryCount = currentConnectionRetryCount(),
+        )
+        startDiscoveryListener(
+            appContext = appContext,
+            adapter = adapter,
+            payload = payload,
+            sessionToken = sessionToken,
+        )
+        startLanOnlineProbeLoop(
+            appContext = appContext,
+            payload = payload,
+        )
+        startTargetBleScanLoop(
+            appContext = appContext,
+            adapter = adapter,
+            payload = payload,
+            hotspotSsid = hotspotSsid,
+            hotspotPassword = hotspotPassword,
+            sessionToken = sessionToken,
+        )
+    }
+
+    private fun startLanOnlineProbeLoop(
+        appContext: Context,
+        payload: PairingQrPayload,
+    ) {
+        lanProbeJob?.cancel()
+        lanProbeJob = scope.launch {
+            while (isActive && expectedDeviceId == payload.deviceId) {
+                val probedDevice = confirmOnlineByLanProbe(appContext, payload)
+                val now = System.currentTimeMillis()
+                if (probedDevice != null) {
+                    markDeviceReadyFromLanProbe(
+                        appContext = appContext,
+                        payload = payload,
+                        device = probedDevice,
+                        phaseDetail = "局域网探测确认设备在线",
+                    )
+                } else {
+                    val current = _state.value
+                    if (current.status == PairingStatus.DeviceReady &&
+                        current.lastSeenAtMillis > 0L &&
+                        now - current.lastSeenAtMillis >= LAN_ONLINE_MISSING_UNSTABLE_MS
+                    ) {
+                        _state.value = current.copy(
+                            status = PairingStatus.LinkUnstable,
+                            phaseDetail = "局域网探测暂未响应，继续检测设备在线",
+                            deviceStatusText = "未收到局域网状态响应",
+                            connectionRetryCount = currentConnectionRetryCount(),
+                        )
+                    }
+                }
+                delay(LAN_ONLINE_PROBE_INTERVAL_MS)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startTargetBleScanLoop(
+        appContext: Context,
+        adapter: BluetoothAdapter,
+        payload: PairingQrPayload,
+        hotspotSsid: String,
+        hotspotPassword: String,
+        sessionToken: String,
+    ) {
+        stopTargetBleScanLoop()
+        bleScanJob = scope.launch {
+            while (isActive && expectedDeviceId == payload.deviceId) {
+                if (_state.value.status == PairingStatus.DeviceReady) {
+                    stopActiveBleScan()
+                    delay(BLE_SCAN_PAUSE_MS)
+                    continue
+                }
+                if (bleProvisioningInFlight) {
+                    delay(300L)
+                    continue
+                }
+
+                val scanner = runCatching { adapter.bluetoothLeScanner }.getOrNull()
+                if (scanner == null) {
+                    _state.value = _state.value.copy(
+                        phaseDetail = "蓝牙扫描暂不可用，继续检测局域网设备",
+                        connectionRetryCount = currentConnectionRetryCount(),
+                    )
+                    delay(BLE_SCAN_PAUSE_MS)
+                    continue
+                }
+
+                val scanCallback = object : ScanCallback() {
+                    override fun onScanResult(callbackType: Int, result: ScanResult) {
+                        handleTargetBleScanResult(
+                            appContext = appContext,
+                            adapter = adapter,
+                            payload = payload,
+                            hotspotSsid = hotspotSsid,
+                            hotspotPassword = hotspotPassword,
+                            sessionToken = sessionToken,
+                            result = result,
+                        )
+                    }
+
+                    override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                        results.forEach { result ->
+                            handleTargetBleScanResult(
+                                appContext = appContext,
+                                adapter = adapter,
+                                payload = payload,
+                                hotspotSsid = hotspotSsid,
+                                hotspotPassword = hotspotPassword,
+                                sessionToken = sessionToken,
+                                result = result,
+                            )
+                        }
+                    }
+
+                    override fun onScanFailed(errorCode: Int) {
+                        Log.w(TAG, "BLE scan failed errorCode=$errorCode")
+                        activeBleScanCallback = null
+                        activeBleScanAdapter = null
+                        _state.value = _state.value.copy(
+                            phaseDetail = "蓝牙扫描失败（$errorCode），继续检测局域网设备",
+                            connectionRetryCount = currentConnectionRetryCount(),
+                        )
+                    }
+                }
+
+                activeBleScanAdapter = adapter
+                activeBleScanCallback = scanCallback
+                val started = runCatching {
+                    scanner.startScan(
+                        buildTargetBleScanFilters(payload),
+                        buildTargetBleScanSettings(),
+                        scanCallback,
+                    )
+                }.onFailure { error ->
+                    Log.w(TAG, "BLE scan start failed", error)
+                    activeBleScanCallback = null
+                    activeBleScanAdapter = null
+                    _state.value = _state.value.copy(
+                        phaseDetail = "蓝牙扫描启动失败，继续检测局域网设备",
+                        connectionRetryCount = currentConnectionRetryCount(),
+                    )
+                }.isSuccess
+
+                if (started) {
+                    _state.value = _state.value.copy(
+                        phaseDetail = "正在检测局域网设备，并扫描仪表蓝牙",
+                        connectionRetryCount = currentConnectionRetryCount(),
+                    )
+                    delay(BLE_SCAN_WINDOW_MS)
+                    stopActiveBleScan()
+                }
+                delay(BLE_SCAN_PAUSE_MS)
+            }
+            stopActiveBleScan()
+        }
+    }
+
+    private fun handleTargetBleScanResult(
+        appContext: Context,
+        adapter: BluetoothAdapter,
+        payload: PairingQrPayload,
+        hotspotSsid: String,
+        hotspotPassword: String,
+        sessionToken: String,
+        result: ScanResult,
+    ) {
+        if (!isTargetBleScanResult(payload, result) ||
+            _state.value.status == PairingStatus.DeviceReady ||
+            bleProvisioningInFlight
+        ) {
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBleProvisionAttemptAtMillis < BLE_PROVISION_COOLDOWN_MS) {
+            return
+        }
+        lastBleProvisionAttemptAtMillis = now
+        bleProvisioningInFlight = true
+        stopActiveBleScan()
+        val address = runCatching { result.device.address }.getOrNull().orEmpty()
+        Log.i(TAG, "Target BLE scan hit address=$address; start provisioning")
+        _state.value = _state.value.copy(
+            status = PairingStatus.ConnectingBluetooth,
+            phaseDetail = "已发现仪表蓝牙，正在连接并发送热点信息",
+            errorDetail = null,
+            deviceStatusText = "BLE 广播已发现",
+            connectionRetryCount = currentConnectionRetryCount(),
+        )
+        scope.launch {
+            provisionDeviceOverBle(
+                appContext = appContext,
+                adapter = adapter,
+                payload = payload,
+                hotspotSsid = hotspotSsid,
+                hotspotPassword = hotspotPassword,
+                sessionToken = sessionToken,
+                scannedDevice = result.device,
+            )
+        }
+    }
+
+    private fun isTargetBleScanResult(payload: PairingQrPayload, result: ScanResult): Boolean {
+        val expectedAddress = payload.bleMac.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+        val actualAddress = runCatching { result.device.address }.getOrNull()
+        if (expectedAddress != null) {
+            return actualAddress.equals(expectedAddress, ignoreCase = true)
+        }
+        return result.scanRecord?.serviceUuids?.any { it.uuid == serviceUuid } == true
+    }
+
+    private fun buildTargetBleScanFilters(payload: PairingQrPayload): List<ScanFilter> {
+        val expectedAddress = payload.bleMac.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
+        return if (expectedAddress != null) {
+            listOf(ScanFilter.Builder().setDeviceAddress(expectedAddress).build())
+        } else {
+            listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(serviceUuid)).build())
+        }
+    }
+
+    private fun buildTargetBleScanSettings(): ScanSettings {
+        return ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setReportDelay(0L)
+            .build()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun stopActiveBleScan() {
+        val callback = activeBleScanCallback ?: return
+        val adapter = activeBleScanAdapter
+        activeBleScanCallback = null
+        activeBleScanAdapter = null
+        runCatching { adapter?.bluetoothLeScanner?.stopScan(callback) }
+    }
+
+    private fun stopTargetBleScanLoop() {
+        bleScanJob?.cancel()
+        bleScanJob = null
+        stopActiveBleScan()
+    }
+
+    private fun stopConnectionObservers() {
+        stopDiscoveryListener()
+        lanProbeJob?.cancel()
+        lanProbeJob = null
+        stopTargetBleScanLoop()
+    }
+
+    private suspend fun provisionDeviceOverBle(
+        appContext: Context,
+        adapter: BluetoothAdapter,
+        payload: PairingQrPayload,
+        hotspotSsid: String,
+        hotspotPassword: String,
+        sessionToken: String,
+        scannedDevice: BluetoothDevice? = null,
+    ) {
+        val device = scannedDevice ?: runCatching { adapter.getRemoteDevice(payload.bleMac) }.getOrNull()
         if (device == null) {
-            emitError(payload, "无法识别仪表蓝牙地址，请重新扫描仪表二维码")
+            markBleProvisioningAttemptFailed(payload, "无法识别仪表蓝牙地址，请重新扫描仪表二维码")
             return
         }
 
@@ -1012,6 +1318,7 @@ object DevicePairingCoordinator {
                         status = PairingStatus.DiscoveringBluetoothService,
                         errorDetail = null,
                         phaseDetail = "BLE 已连接，正在发现配网服务",
+                        connectionRetryCount = currentConnectionRetryCount(),
                     )
                     if (!gatt.discoverServices()) {
                         handleProvisioningFailure(payload, "蓝牙服务发现启动失败", gatt)
@@ -1104,6 +1411,7 @@ object DevicePairingCoordinator {
                 }
                 if (nextChunkIndex >= chunkSequence.size) {
                     completed = true
+                    bleProvisioningInFlight = false
                     markBleHandoverWaiting()
                     stopGatt()
                     return
@@ -1142,6 +1450,7 @@ object DevicePairingCoordinator {
                         status = PairingStatus.BluetoothHandover,
                         phaseDetail = "配网信息已写入，等待 ESP32 关闭蓝牙并连接无线网络",
                         errorDetail = null,
+                        connectionRetryCount = currentConnectionRetryCount(),
                     )
                 } else {
                     Log.d(TAG, "BLE provisioning chunk written $sentIndex/${chunkSequence.size}")
@@ -1149,6 +1458,7 @@ object DevicePairingCoordinator {
                         status = PairingStatus.ProvisioningDevice,
                         phaseDetail = "正在写入配网数据 $sentIndex/${chunkSequence.size}",
                         errorDetail = null,
+                        connectionRetryCount = currentConnectionRetryCount(),
                     )
                 }
             }
@@ -1163,6 +1473,7 @@ object DevicePairingCoordinator {
     }
 
     private fun markBleHandoverWaiting() {
+        bleProvisioningInFlight = false
         if (_state.value.status == PairingStatus.DeviceReady) {
             Log.d(TAG, "Handover wait ignored because device is already ready")
             return
@@ -1172,6 +1483,7 @@ object DevicePairingCoordinator {
             status = PairingStatus.WaitingForDevice,
             phaseDetail = "ESP32 已接收配网信息，正在连接手机热点并等待发现包",
             errorDetail = null,
+            connectionRetryCount = currentConnectionRetryCount(),
         )
     }
 
@@ -1296,6 +1608,7 @@ object DevicePairingCoordinator {
                     _state.value = _state.value.copy(
                         phaseDetail = "ESP32 已回到蓝牙，但没有发出无线网络发现包",
                         deviceStatusText = "ESP32 已回到蓝牙，无线网络未接入",
+                        connectionRetryCount = currentConnectionRetryCount(),
                     )
                 }
                 finish(deviceDetail ?: fallbackDetail)
@@ -1457,6 +1770,7 @@ object DevicePairingCoordinator {
             errorDetail = null,
             phaseDetail = "手机本地热点启动失败，等待系统释放后重试 ($nextRetry/$HOTSPOT_START_MAX_RETRIES)",
             deviceStatusText = null,
+            connectionRetryCount = currentConnectionRetryCount(),
         )
         Log.w(
             TAG,
@@ -1600,7 +1914,7 @@ object DevicePairingCoordinator {
     ) {
         Log.w(TAG, "Rejecting non-2.4GHz LocalOnlyHotspot: $reason")
         stopGatt()
-        stopDiscoveryListener()
+        stopConnectionObservers()
         suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
         lastHotspotReservationClosedAtMillis = System.currentTimeMillis()
         runCatching { reservation.close() }
@@ -1619,6 +1933,7 @@ object DevicePairingCoordinator {
                 errorDetail = null,
                 phaseDetail = "手机创建了非 2.4GHz 热点，正在重建热点 ($nextRetry/$HOTSPOT_24G_MAX_RETRIES)",
                 deviceStatusText = null,
+                connectionRetryCount = currentConnectionRetryCount(),
             )
             callbackHandler.postDelayed(
                 {
@@ -1910,62 +2225,6 @@ object DevicePairingCoordinator {
                 }.getOrNull()
                 val now = System.currentTimeMillis()
                 if (received == null) {
-                    if (!acceptedOnce && now - startedAt >= DISCOVERY_WAIT_TIMEOUT_MS) {
-                        val probedDevice = confirmOnlineByLanProbe(appContext, payload)
-                        if (probedDevice != null) {
-                            acceptedOnce = true
-                            linkUnstableMarked = false
-                            lastSeenAtMillis = System.currentTimeMillis()
-                            lastRememberedStoreUpdateAtMillis = lastSeenAtMillis
-                            markDeviceReadyFromLanProbe(
-                                appContext = appContext,
-                                payload = payload,
-                                device = probedDevice,
-                                phaseDetail = "未收到 GTDISC，局域网探测确认设备在线",
-                            )
-                            continue
-                        }
-                        Log.w(TAG, "Discovery timed out after ${DISCOVERY_WAIT_TIMEOUT_MS}ms")
-                        triggerAutoReprovision(
-                            appContext = appContext,
-                            payload = payload,
-                            detail = "超过 ${DISCOVERY_WAIT_TIMEOUT_MS / 1000} 秒未收到设备发现包，自动重新推送配网",
-                        )
-                        return@launch
-                    }
-                    if (acceptedOnce) {
-                        val missingForMillis = now - lastSeenAtMillis
-                        if (missingForMillis >= LINK_LOST_TIMEOUT_MS) {
-                            val probedDevice = confirmOnlineByLanProbe(appContext, payload)
-                            if (probedDevice != null) {
-                                linkUnstableMarked = false
-                                lastSeenAtMillis = System.currentTimeMillis()
-                                lastRememberedStoreUpdateAtMillis = lastSeenAtMillis
-                                markDeviceReadyFromLanProbe(
-                                    appContext = appContext,
-                                    payload = payload,
-                                    device = probedDevice,
-                                    phaseDetail = "GTDISC 心跳中断，局域网探测确认设备在线",
-                                )
-                                continue
-                            }
-                            Log.w(TAG, "GTDISC heartbeat lost for ${missingForMillis}ms; auto reprovisioning")
-                            triggerAutoReprovision(
-                                appContext = appContext,
-                                payload = payload,
-                                detail = "超过 ${missingForMillis / 1000} 秒未收到设备心跳，自动重新推送配网",
-                            )
-                            return@launch
-                        }
-                        if (missingForMillis >= LINK_UNSTABLE_TIMEOUT_MS && !linkUnstableMarked) {
-                            linkUnstableMarked = true
-                            _state.value = _state.value.copy(
-                                status = PairingStatus.LinkUnstable,
-                                phaseDetail = "设备心跳中断 ${missingForMillis / 1000} 秒，等待恢复",
-                                deviceStatusText = "未收到 GTDISC 心跳",
-                            )
-                        }
-                    }
                     continue
                 }
 
@@ -1984,6 +2243,9 @@ object DevicePairingCoordinator {
                     lastRememberedStoreUpdateAtMillis = now
                     discoveryGenerationCounter += 1
                     clearAutoProvisioning()
+                    bleProvisionRetryCount = 0
+                    bleProvisioningInFlight = false
+                    stopTargetBleScanLoop()
                     Log.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
                     val remembered = PairingDeviceStore.upsert(
                         appContext,
@@ -2004,6 +2266,7 @@ object DevicePairingCoordinator {
                         errorDetail = null,
                         phaseDetail = "设备已接入热点，配网完成",
                         deviceStatusText = "GTDISC 心跳正常",
+                        connectionRetryCount = 0,
                         lastSeenAtMillis = now,
                         rememberedDevices = remembered,
                     )
@@ -2027,6 +2290,9 @@ object DevicePairingCoordinator {
                     }
                     if (_state.value.status != PairingStatus.DeviceReady || linkUnstableMarked) {
                         linkUnstableMarked = false
+                        bleProvisionRetryCount = 0
+                        bleProvisioningInFlight = false
+                        stopTargetBleScanLoop()
                         _state.value = _state.value.copy(
                             status = PairingStatus.DeviceReady,
                             discoveredIp = device.ip,
@@ -2034,6 +2300,7 @@ object DevicePairingCoordinator {
                             errorDetail = null,
                             phaseDetail = "设备心跳恢复",
                             deviceStatusText = "GTDISC 心跳正常",
+                            connectionRetryCount = 0,
                             lastSeenAtMillis = now,
                             rememberedDevices = remembered,
                         )
@@ -2043,6 +2310,7 @@ object DevicePairingCoordinator {
                             discoveredPort = device.port,
                             errorDetail = null,
                             deviceStatusText = "GTDISC 心跳正常",
+                            connectionRetryCount = 0,
                             lastSeenAtMillis = now,
                             rememberedDevices = remembered,
                         )
@@ -2062,6 +2330,7 @@ object DevicePairingCoordinator {
             _state.value = _state.value.copy(
                 status = PairingStatus.LinkUnstable,
                 phaseDetail = "$detail，等待冷却后重试",
+                connectionRetryCount = currentConnectionRetryCount(),
             )
             return
         }
@@ -2070,12 +2339,14 @@ object DevicePairingCoordinator {
             status = PairingStatus.AutoReconnecting,
             phaseDetail = detail,
             errorDetail = null,
+            connectionRetryCount = currentConnectionRetryCount(),
         )
         scope.launch {
-            stopDiscoveryListener()
+            stopConnectionObservers()
             delay(250)
             hotspotBandRetryCount = 0
             hotspotStartRetryCount = 0
+            bleProvisionRetryCount = 0
             startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
         }
     }
@@ -2115,6 +2386,7 @@ object DevicePairingCoordinator {
             errorDetail = detail,
             phaseDetail = current.phaseDetail,
             deviceStatusText = current.deviceStatusText,
+            connectionRetryCount = current.connectionRetryCount,
             rememberedDevices = current.rememberedDevices,
             remoteThemeStatus = current.remoteThemeStatus,
         )
@@ -2132,7 +2404,24 @@ object DevicePairingCoordinator {
             return
         }
         closeGatt(gatt)
-        emitError(payload, detail)
+        markBleProvisioningAttemptFailed(payload, detail)
+    }
+
+    private fun markBleProvisioningAttemptFailed(payload: PairingQrPayload, detail: String) {
+        bleProvisioningInFlight = false
+        bleProvisionRetryCount += 1
+        Log.w(TAG, "BLE provisioning attempt failed deviceId=${payload.deviceId}: $detail")
+        val current = _state.value
+        _state.value = current.copy(
+            status = PairingStatus.Error,
+            deviceId = payload.deviceId,
+            wifiMac = payload.wifiMac,
+            bleMac = payload.bleMac,
+            errorDetail = detail,
+            phaseDetail = "$detail，继续扫描仪表蓝牙并检测局域网设备",
+            deviceStatusText = "BLE 推送失败，等待下一次扫描命中",
+            connectionRetryCount = currentConnectionRetryCount(),
+        )
     }
 
     private fun hotspotFailureReason(reason: Int): String {
