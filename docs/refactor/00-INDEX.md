@@ -11,7 +11,7 @@
 
 1. **这个仓库不是“一个 Android 工程”**：Android App（唯一可构建部分）+ Go 服务端片段 + Vue 后台页面 + ESP32 固件参考 + 大量日志/构建产物混在同一目录。
 2. **Android 侧已经做过一轮“设备层/车辆层”模块化**（`device/*`、`vehicle/*` 包已存在），但 **UI 层仍是单体**：`HtmlReplicaUi.kt` 约 7.5k 行、`MainActivity.kt` 约 4.4k 行，仓库根 composable 直接创建 Repository/Coordinator，属于“前端与业务未分离”。
-3. **两个 P0 构建阻塞已修复**（2026-10-17，commit `3c23a5c`）：① 源码根已从 `app/src/src/main` 移回 `app/src/main`；② `CloudVehicleRepository.kt` 的重复 `hostIdentityUpdatedAt` 参数已删除。当前尚未在宿主机跑完整构建（用户确认暂不跑），下一步是清障后的编译验证。
+3. **两个 P0 构建阻塞已修复，构建闭环已恢复**：① 源码根已从 `app/src/src/main` 移回 `app/src/main`；② `CloudVehicleRepository.kt` 的重复参数已删除。2026-10-17 18:00 宿主机 `:app:compileDebugKotlin` **BUILD SUCCESSFUL**，`:app:testDebugUnitTest` **BUILD SUCCESSFUL**；当前仅有 deprecation warning，无编译错误。
 4. **APK 体积的主要矛盾不是 UI 框架，而是高德导航 SDK 的原生库 + 内置 assets + dex**：Debug APK 156.31 MB，其中 `jniLibs` 110.5 MB、dex 压缩后 22.4 MB、assets 压缩后 18.9 MB（AMap jar 内置 assets 未压缩 24.75 MB）。换 Flutter/RN 只会更大；正确方向是原生栈 + ABI 拆分 + R8 + 清资源。
 5. **工作区曾有大量未提交的重构代码**（HEAD 只有 60 个旧文件，工作区有 192 个源文件），已通过 `refactor/baseline` 分支 + `baseline-2026-10-17` tag 完整保存。
 
