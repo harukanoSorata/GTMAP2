@@ -67,12 +67,12 @@ internal object BikeLockCoordinator {
     internal var consecutiveHealthFailures = 0
     internal val _state = MutableStateFlow(BikeLockUiState())
     val state: StateFlow<BikeLockUiState> = _state.asStateFlow()
-    private val identityRetryDelaysMs = longArrayOf(1_500L, 3_000L, 6_000L, 12_000L, 20_000L)
+    internal val identityRetryDelaysMs = longArrayOf(1_500L, 3_000L, 6_000L, 12_000L, 20_000L)
     // Retry immediately. A GATT attempt includes connection, service discovery
     // and notification setup. The timeout is only an upper bound: nearby locks
     // complete immediately, while slow Android stacks are not aborted mid-setup.
     private const val RECONNECT_INTERVAL_MS = 300L
-    private const val RECONNECT_GATT_TIMEOUT_MS = 1_700L
+    internal const val RECONNECT_GATT_TIMEOUT_MS = 1_700L
     internal const val HEALTH_RESPONSE_TIMEOUT_MS = 800L
     internal const val HEALTH_DISCONNECT_TIMEOUT_MS = 4_000L
     internal const val VEHICLE_STATE_POLL_INTERVAL_MS = 2_000L
@@ -554,109 +554,6 @@ internal object BikeLockCoordinator {
                 handleConnectionLost("车锁通信已中断（错误代码：COMMAND_WRITE_FAILED）")
             }
         }
-    }
-
-    internal fun scheduleIdentityRefresh(address: String, persistLegacy: Boolean = legacyPersistenceEnabled) {
-        identityRefreshJob?.cancel()
-        identityRefreshJob = scope.launch {
-            identityRetryDelaysMs.forEach { delayMillis ->
-                delay(delayMillis)
-                val active = _state.value.activeDevice
-                if (!_state.value.isReady || active?.address?.equals(address, ignoreCase = true) != true) return@launch
-                if (active.hasConfirmedIdentity()) return@launch
-
-                _state.value = _state.value.copy(isRefreshingIdentity = true, error = null)
-                val refreshed = refreshActiveDeviceIdentityInternal(persistLegacy)
-                _state.value = _state.value.copy(isRefreshingIdentity = false)
-                if (refreshed) return@launch
-            }
-        }
-    }
-
-    internal suspend fun ensureBonded(device: BluetoothDevice): Boolean {
-        if (device.bondState == BluetoothDevice.BOND_BONDED) return true
-        return suspendCancellableCoroutine { continuation ->
-            val receiver = object : android.content.BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
-                    val changed = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                    if (changed?.address != device.address) return
-                    val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
-                    if (state == BluetoothDevice.BOND_BONDED || state == BluetoothDevice.BOND_NONE) {
-                        runCatching { context.unregisterReceiver(this) }
-                        if (continuation.isActive) continuation.resume(state == BluetoothDevice.BOND_BONDED)
-                    }
-                }
-            }
-            val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
-            runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-                } else {
-                    context.registerReceiver(receiver, filter)
-                }
-                if (!device.createBond()) {
-                    context.unregisterReceiver(receiver)
-                    continuation.resume(false)
-                }
-            }.onFailure {
-                runCatching { context.unregisterReceiver(receiver) }
-                continuation.resume(false)
-            }
-            continuation.invokeOnCancellation { runCatching { context.unregisterReceiver(receiver) } }
-        }
-    }
-
-    internal fun savedDevices(): List<BikeLockSavedDevice> {
-        return if (legacyPersistenceEnabled) store.load() else _state.value.savedDevices
-    }
-
-    internal fun savedDevicesByAddress(): Map<String, BikeLockSavedDevice> {
-        return savedDevices().associateBy { it.address.uppercase() }
-    }
-
-    private fun isSystemBonded(address: String): Boolean {
-        return runCatching {
-            context.getSystemService(android.bluetooth.BluetoothManager::class.java)
-                ?.adapter
-                ?.getRemoteDevice(address)
-                ?.bondState == BluetoothDevice.BOND_BONDED
-        }.getOrDefault(false)
-    }
-
-    private fun controlFrameForActiveVehicle(command: Int, payload: ByteArray): ByteArray {
-        val brand = _state.value.activeDevice?.vehicleBrand?.trim()?.uppercase()
-        return if (brand == "BN" || brand == "WS") {
-            BikeLockProtocol.shortControlFrame(command, payload)
-        } else {
-            BikeLockProtocol.controlFrame(command, payload)
-        }
-    }
-
-    private fun normalize(device: BikeLockDevice): BikeLockDevice {
-        val stored = savedDevicesByAddress()[device.address.uppercase()]
-        return if (stored == null) device else device.copy(name = stored.name, profile = stored.profile)
-    }
-
-    internal suspend fun connectGattFast(
-        device: BluetoothDevice,
-        reconnecting: Boolean = false
-    ): BikeLockGattClient.Session {
-        var lastError: Throwable? = null
-        val maxAttempts = if (reconnecting) 1 else 2
-        val timeoutMillis = if (reconnecting) RECONNECT_GATT_TIMEOUT_MS else 4_000L
-        repeat(maxAttempts) { attempt ->
-            try {
-                return client.connect(device, timeoutMillis)
-            } catch (error: Throwable) {
-                lastError = error
-                val code = (error as? BikeLockGattException)?.errorCode
-                val transient = code in setOf("GATT_133", "GATT_8", "GATT_19", "GATT_22")
-                if (!transient || attempt == maxAttempts - 1) throw error
-                delay(250L)
-            }
-        }
-        throw lastError ?: BikeLockGattException("GATT_CONNECT_FAILED", "无法建立车锁蓝牙连接")
     }
 
     internal fun handleConnectionLost(message: String) {
