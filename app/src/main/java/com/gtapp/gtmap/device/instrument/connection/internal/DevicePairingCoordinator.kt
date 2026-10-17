@@ -71,8 +71,8 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
     internal const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
-    private const val MAP_ZOOM_X10_MIN = 141
-    private const val MAP_ZOOM_X10_MAX = 205
+    internal const val MAP_ZOOM_X10_MIN = 141
+    internal const val MAP_ZOOM_X10_MAX = 205
     private const val TIME_SYNC_DEDUP_MS = 3000L
     private const val TIME_SYNC_REPEAT_COUNT = 3
     private const val TIME_SYNC_REPEAT_DELAY_MS = 80L
@@ -114,9 +114,9 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
     internal var discoveryGenerationCounter = 0L
     @Volatile
     internal var activeConnectionGeneration = 0L
-    private var themeSeqCounter = 0L
-    private var phoneMediaSeqCounter = 0L
-    private var phoneCallSeqCounter = 0L
+    internal var themeSeqCounter = 0L
+    internal var phoneMediaSeqCounter = 0L
+    internal var phoneCallSeqCounter = 0L
     private var timeSeqCounter = 0L
     private var lastTimeSyncTargetKey: String? = null
     private var lastTimeSyncAtMillis = 0L
@@ -258,228 +258,6 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
         return true
     }
 
-    fun sendDisplayMode(mode: RemoteDisplayMode): Boolean {
-        val snapshot = _state.value
-        val targetIp = snapshot.discoveredIp ?: run {
-            GtLog.w(TAG, "sendDisplayMode ignored: no discovered IP, mode=${mode.wireValue}")
-            return false
-        }
-        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: run {
-            GtLog.w(TAG, "sendDisplayMode ignored: no device ID, mode=${mode.wireValue}")
-            return false
-        }
-        GtLog.i(TAG, "sendDisplayMode mode=${mode.wireValue} target=$targetIp:$CONTROL_PORT")
-        scope.launch {
-            repeat(3) { attempt ->
-                runCatching {
-                    DatagramSocket().use { socket ->
-                        val payload = "GTCMD;1;device_id=$deviceId;cmd=mode;mode=${mode.wireValue}"
-                        val bytes = payload.toByteArray(Charsets.UTF_8)
-                        val packet = DatagramPacket(
-                            bytes,
-                            bytes.size,
-                            InetSocketAddress(targetIp, CONTROL_PORT)
-                        )
-                        socket.send(packet)
-                    }
-                }
-                if (attempt < 2) {
-                    delay(80)
-                }
-            }
-        }
-        return true
-    }
-
-    fun setLocalThemeMode(mode: RemoteThemeMode, effectiveNight: Boolean) {
-        themeSeqCounter += 1
-        updateThemeStatus(
-            RemoteThemeStatus(
-                theme = mode,
-                effectiveNight = effectiveNight,
-                owner = "phone",
-                seq = themeSeqCounter,
-                lastUpdatedAtMillis = System.currentTimeMillis(),
-            )
-        )
-    }
-
-    fun sendThemeMode(
-        mode: RemoteThemeMode,
-        effectiveNight: Boolean,
-        fallbackTargetIp: String? = null,
-    ): Boolean {
-        setLocalThemeMode(mode, effectiveNight)
-        val snapshot = _state.value
-        val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
-            GtLog.w(TAG, "sendThemeMode ignored: no discovered IP, theme=${mode.wireValue}")
-            return false
-        }
-        val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: run {
-            GtLog.w(TAG, "sendThemeMode ignored: no device ID, theme=${mode.wireValue}")
-            return false
-        }
-        val seq = _state.value.remoteThemeStatus.seq
-        GtLog.i(TAG, "sendThemeMode theme=${mode.wireValue} target=$targetIp:$CONTROL_PORT seq=$seq")
-        scope.launch {
-            repeat(3) { attempt ->
-                sendControlPayload(
-                    targetIp = targetIp,
-                    payload = "GTCMD;1;device_id=$deviceId;cmd=theme;theme=${mode.wireValue};src=phone;seq=$seq"
-                )
-                if (attempt < 2) {
-                    delay(80)
-                }
-            }
-        }
-        return true
-    }
-
-    fun notifyLocalMapZoomChanged(zoom: Float, owner: String, fallbackTargetIp: String? = null): Boolean {
-        val zoomX10 = (zoom * 10f).roundToInt().coerceIn(MAP_ZOOM_X10_MIN, MAP_ZOOM_X10_MAX)
-        val snapshot = _state.value
-        val current = snapshot.remoteMapZoomStatus
-        val nextSeq = current.seq + 1L
-        _state.value = snapshot.copy(
-            remoteMapZoomStatus = RemoteMapZoomStatus(
-                zoomX10 = zoomX10,
-                seq = nextSeq,
-                owner = owner,
-                lastUpdatedAtMillis = System.currentTimeMillis(),
-            )
-        )
-
-        val updated = _state.value
-        val targetIp = resolveControlTargetIp(updated, fallbackTargetIp) ?: return false
-        val deviceId = resolveControlDeviceId(updated, targetIp) ?: return false
-        val theme = updated.remoteThemeStatus
-        val effective = if (theme.effectiveNight) "night" else "day"
-        val payload =
-            "GTSTAT;1;device_id=$deviceId;theme=${theme.theme.wireValue};effective=$effective;owner=${theme.owner};seq=${theme.seq};map_zoom_x10=$zoomX10;map_seq=$nextSeq;map_owner=$owner"
-        scope.launch {
-            sendControlPayload(targetIp, payload)
-        }
-        return true
-    }
-
-    fun requestRemoteThemeStatus(fallbackTargetIp: String? = null): Boolean {
-        val snapshot = _state.value
-        val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
-            GtLog.w(TAG, "requestRemoteThemeStatus ignored: no discovered IP")
-            return false
-        }
-        val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: run {
-            GtLog.w(TAG, "requestRemoteThemeStatus ignored: no device ID")
-            return false
-        }
-        val seq = snapshot.remoteThemeStatus.seq
-        scope.launch {
-            sendControlPayload(
-                targetIp = targetIp,
-                payload = "GTCMD;1;device_id=$deviceId;cmd=status_get;src=phone;seq=$seq"
-            )
-        }
-        return true
-    }
-
-    fun notifyPhoneMediaStatus(
-        state: String,
-        title: String,
-        artist: String,
-        fallbackTargetIp: String? = null,
-    ): Boolean {
-        val snapshot = _state.value
-        val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: return false
-        val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: return false
-        val safeState = when (state.lowercase(Locale.US)) {
-            "playing" -> "playing"
-            "paused" -> "paused"
-            else -> "none"
-        }
-        val seq = ++phoneMediaSeqCounter
-        val payload =
-            "GTCMD;1;device_id=$deviceId;cmd=media;src=phone;state=$safeState;title=${encodeControlValue(title.take(36))};artist=${encodeControlValue(artist.take(24))};seq=$seq"
-        scope.launch {
-            repeat(3) { attempt ->
-                sendControlPayload(targetIp, payload)
-                if (attempt < 2) {
-                    delay(80)
-                }
-            }
-        }
-        return true
-    }
-
-    fun notifyPhoneCallStatus(
-        state: String,
-        name: String,
-        fallbackTargetIp: String? = null,
-    ): Boolean {
-        val snapshot = _state.value
-        val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: return false
-        val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: return false
-        val safeState = when (state.lowercase(Locale.US)) {
-            "incoming" -> "incoming"
-            "active" -> "active"
-            else -> "none"
-        }
-        val seq = ++phoneCallSeqCounter
-        val payload =
-            "GTCMD;1;device_id=$deviceId;cmd=call;src=phone;state=$safeState;name=${encodeControlValue(name.take(24))};seq=$seq"
-        scope.launch {
-            repeat(3) { attempt ->
-                sendControlPayload(targetIp, payload)
-                if (attempt < 2) {
-                    delay(80)
-                }
-            }
-        }
-        return true
-    }
-
-    fun probeKnownCastTarget(context: Context, targetIp: String, streamPort: Int): Boolean {
-        val ip = targetIp.takeIf(::isValidIpv4) ?: return false
-        val generation = activeConnectionGeneration
-        val snapshot = _state.value
-        val remembered = resolveRememberedDevice(snapshot, ip) ?: run {
-            GtLog.d(TAG, "probeKnownCastTarget ignored: no remembered device for ip=$ip")
-            return false
-        }
-        val port = streamPort.takeIf { it in 1..65535 } ?: remembered.port
-        val payload = InstrumentPairingCode(
-            deviceId = remembered.deviceId,
-            wifiMac = remembered.wifiMac,
-            bleMac = remembered.bleMac,
-            version = 2,
-        )
-        scope.launch {
-            val address = runCatching { InetAddress.getByName(ip) }.getOrNull() ?: return@launch
-            val device = probeLanTarget(
-                target = LanProbeTarget(address, port, broadcast = false),
-                expectedDeviceId = remembered.deviceId,
-            ) ?: return@launch
-            markDeviceReadyFromLanProbe(
-                appContext = context.applicationContext,
-                payload = payload,
-                device = device,
-                phaseDetail = "投屏目标控制口确认在线",
-                generation = generation,
-            )
-            // A direct known-IP probe is the fast path used by the vehicle
-            // container. Keep validating the exact target afterwards; a
-            // successful probe must not leave a historical DeviceReady state
-            // visible after the LAN disappears.
-            monitorKnownTargetHealth(
-                appContext = context.applicationContext,
-                payload = payload,
-                targetIp = device.ip,
-                streamPort = device.port,
-            )
-            requestRemoteThemeStatus(ip)
-        }
-        return true
-    }
-
     fun start(context: Context, payload: InstrumentPairingCode, persistLegacy: Boolean = false) {
         legacyPersistenceEnabled = persistLegacy
         hotspotBandRetryCount = 0
@@ -593,7 +371,7 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
         )
     }
 
-    private fun resolveControlTargetIp(snapshot: PairingUiState, fallbackTargetIp: String?): String? {
+    internal fun resolveControlTargetIp(snapshot: PairingUiState, fallbackTargetIp: String?): String? {
         return snapshot.discoveredIp
             ?.takeIf(::isValidIpv4)
             ?: fallbackTargetIp
@@ -601,12 +379,12 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
                 ?.takeIf(::isValidIpv4)
     }
 
-    private fun resolveControlDeviceId(snapshot: PairingUiState, targetIp: String): String? {
+    internal fun resolveControlDeviceId(snapshot: PairingUiState, targetIp: String): String? {
         return snapshot.deviceId.takeIf { it.isNotBlank() }
             ?: resolveRememberedDevice(snapshot, targetIp)?.deviceId
     }
 
-    private fun resolveRememberedDevice(snapshot: PairingUiState, targetIp: String): RememberedInstrumentDevice? {
+    internal fun resolveRememberedDevice(snapshot: PairingUiState, targetIp: String): RememberedInstrumentDevice? {
         return snapshot.rememberedDevices.firstOrNull { it.ip == targetIp }
             ?: snapshot.rememberedDevices.firstOrNull()
     }
@@ -684,7 +462,7 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
         return targets
     }
 
-    private fun markDeviceReadyFromLanProbe(
+    internal fun markDeviceReadyFromLanProbe(
         appContext: Context,
         payload: InstrumentPairingCode,
         device: DiscoveredDevice,
