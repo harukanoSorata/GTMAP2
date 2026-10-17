@@ -1,5 +1,8 @@
 package com.gtapp.gtmap.ota
 
+import com.gtapp.gtmap.core.net.httpGetText
+import com.gtapp.gtmap.core.net.readResponseBody
+
 import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -306,24 +309,8 @@ object RemoteOtaUpdateCoordinator {
         return ManifestSource(ALT_MANIFEST_URL, fallback.getOrThrow())
     }
 
-    private fun httpGet(url: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            useCaches = false
-        }
-        try {
-            val code = connection.responseCode
-            val body = readResponseBody(connection)
-            if (code !in 200..299) {
-                throw IOException("HTTP $code")
-            }
-            return body
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun httpGet(url: String): String =
+        httpGetText(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
 
     private fun parseManifest(body: String, manifestUrl: String): RemoteOtaManifest {
         val json = JSONObject(body)
@@ -553,14 +540,7 @@ object RemoteOtaUpdateCoordinator {
         }
     }
 
-    private fun readResponseBody(connection: HttpURLConnection): String {
-        val stream = if (connection.responseCode in 200..299) {
-            connection.inputStream
-        } else {
-            connection.errorStream
-        } ?: return ""
-        return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-    }
+    
 
     private fun requireSha256(label: String, value: String): String {
         val normalized = value.trim().lowercase(Locale.US)

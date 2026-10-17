@@ -1,5 +1,7 @@
 package com.gtapp.gtmap.update
 
+import com.gtapp.gtmap.core.net.httpGetText
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -473,29 +475,8 @@ object AppUpdateCoordinator {
         }
     }
 
-    private fun httpGet(url: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            useCaches = false
-            setRequestProperty("User-Agent", "GTMAP-AppUpdate")
-        }
-        try {
-            val code = connection.responseCode
-            val body = if (code in 200..299) {
-                connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } else {
-                connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-            }
-            if (code !in 200..299) {
-                throw IOException("HTTP $code")
-            }
-            return body
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun httpGet(url: String): String =
+        httpGetText(url, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, "GTMAP-AppUpdate")
 
     private fun currentVersionNumber(): Long {
         return BuildConfig.APP_BUILD_VERSION.toLongOrNull() ?: 0L
