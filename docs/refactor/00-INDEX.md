@@ -99,7 +99,7 @@ git reset --hard baseline-2026-10-17
 | 死代码 | 删除 18 个文件 + 35 个 UI 函数，约 **−4,006 行** |
 | 参考工程/服务端片段 | 已移入 `_attic/reference/`（不占 Android 构建） |
 
-> 截至 Batch 7（2026-10-17 晚）：**133 个 Kotlin 文件 / 33,320 非空行**；`SettingsStore` 543 → **117 行**，`HtmlReplicaUi` 7,819 → **5,815 行**；文件数上升是“按文件模块化”的预期结果。
+> 截至 Batch 9（2026-10-17 晚）：**137 个 Kotlin 文件 / 33,671 非空行**；`SettingsStore` 543 → **117 行**，`HtmlReplicaUi` 7,819 → **5,815 行**，`BikeLockBrandScreen` 1,681 → **217 行**（拆成 4 个文件）；文件数上升是“按文件模块化”的预期结果。
 
 ---
 
