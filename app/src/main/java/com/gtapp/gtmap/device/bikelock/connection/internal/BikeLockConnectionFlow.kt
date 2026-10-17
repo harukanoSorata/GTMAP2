@@ -1,0 +1,472 @@
+package com.gtapp.gtmap.device.bikelock.connection.internal
+import android.bluetooth.BluetoothDevice
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.SystemClock
+import com.gtapp.gtmap.core.GtLog
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import com.gtapp.gtmap.device.bikelock.connection.*
+
+private const val FLOW_TAG = "BikeLockTarget"
+
+internal fun BikeLockCoordinator.connect(
+    device: BikeLockDevice,
+    requireBond: Boolean,
+    useSystemConnectionAuthentication: Boolean = requireBond,
+    bluetoothDevice: BluetoothDevice? = null,
+    fromReconnect: Boolean = false,
+    fastConnect: Boolean = fromReconnect,
+    persistLegacy: Boolean = legacyPersistenceEnabled,
+    vehicleId: String? = null,
+) {
+    if (!initialized || device.profile == BikeLockProfile.UNSUPPORTED) {
+        _state.value = _state.value.copy(
+            status = BikeLockStatus.Failed,
+            error = "暂不支持该车锁型号（错误代码：UNSUPPORTED_PROFILE）"
+        )
+        return
+    }
+    if (!fromReconnect) {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        reconnectAttempt = 0
+    }
+    connectionGeneration += 1
+    val generation = connectionGeneration
+    val mode = if (fromReconnect) {
+        BikeLockConnectionModePolicy.modeAfterConfirmedDisconnect()
+    } else {
+        BikeLockConnectionModePolicy.initialMode(
+            systemTransportAvailable = useSystemConnectionAuthentication && systemTransportProvider.isAvailable(),
+            systemTransportConnected = useSystemConnectionAuthentication,
+        )
+    }
+    val leaseVehicleId = vehicleId ?: connectionLease?.vehicleId
+    connectionLease = BikeLockConnectionLease(leaseVehicleId, device.address, mode, generation)
+    systemDisconnectJob?.cancel()
+    systemDisconnectJob = null
+    GtLog.i("BikeLockTarget", "lease address=${device.address} mode=$mode generation=$generation fromReconnect=$fromReconnect")
+    connectionJob?.cancel()
+    connectionJob = scope.launch {
+        identityRefreshJob?.cancel()
+        identityRefreshJob = null
+        vehicleStateMonitorJob?.cancel()
+        vehicleStateMonitorJob = null
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        closeCurrentSession()
+        val intendedDevice = (if (persistLegacy) store.load() else _state.value.savedDevices).firstOrNull {
+            it.address.equals(device.address, ignoreCase = true)
+        }
+        _state.value = _state.value.copy(
+            status = BikeLockStatus.Connecting,
+            activeDevice = intendedDevice,
+            error = null,
+            isRefreshingIdentity = false,
+            poweredOn = null,
+            doorsLocked = null,
+            armed = null,
+            tailgateOpen = null,
+            isRefreshingVehicleState = true,
+            isReconnecting = fromReconnect,
+            reconnectAttempt = if (fromReconnect) reconnectAttempt else 0,
+            communicationLogs = emptyList(),
+            tailgateCooldownRemaining = 0,
+            connectionMode = mode,
+            connectionGeneration = generation
+        )
+        runCatching {
+            val target = bluetoothDevice ?: context.getSystemService(android.bluetooth.BluetoothManager::class.java)
+                ?.adapter?.getRemoteDevice(device.address)
+                ?: throw BikeLockGattException("DEVICE_NOT_FOUND", "系统无法读取这辆车的蓝牙设备")
+            if (requireBond && !ensureBonded(target)) {
+                throw BikeLockGattException("BOND_NOT_READY", "系统蓝牙配对尚未完成")
+            }
+            _state.value = _state.value.copy(status = BikeLockStatus.Discovering)
+            val connected = connectGattFast(target, reconnecting = fastConnect)
+            check(generation == connectionGeneration) { "连接任务已被新的车辆连接替换" }
+            session = connected
+            connected.onDisconnected = { code ->
+                scope.launch {
+                    if (generation == connectionGeneration) {
+                        handleConnectionLost(disconnectReason(code))
+                    }
+                }
+            }
+            connected.onNotification = { frame ->
+                scope.launch {
+                    if (generation == connectionGeneration && session === connected) {
+                        recordReceivedFrame(frame)
+                    }
+                }
+            }
+            _state.value = _state.value.copy(status = BikeLockStatus.Authenticating)
+            val frames = BikeLockProtocol.authenticationFrames(
+                profile = device.profile,
+                systemBonded = useSystemConnectionAuthentication
+            )
+            frames.forEachIndexed { index, frame ->
+                if (!connected.write(frame)) {
+                    throw BikeLockGattException("AUTH_WRITE_FAILED", "车锁认证数据发送失败")
+                }
+                if (index < frames.lastIndex) delay(180L)
+            }
+
+            val cached = savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
+            val template = BikeLockVehicleCatalog.resolve(
+                brand = cached?.vehicleBrand,
+                version = cached?.vehicleVersion,
+                hostsUpVersion = cached?.vehicleHostsUpVersion
+            )
+            val provisional = BikeLockSavedDevice(
+                address = device.address,
+                name = device.name,
+                profile = device.profile,
+                systemBonded = runCatching {
+                    target.bondState == BluetoothDevice.BOND_BONDED
+                }.getOrDefault(false),
+                vehicleModelCode = cached?.vehicleModelCode,
+                vehicleBrand = cached?.vehicleBrand,
+                vehicleVersion = cached?.vehicleVersion,
+                vehicleHostsUpVersion = cached?.vehicleHostsUpVersion,
+                vehiclePageKey = cached?.vehiclePageKey ?: template.pageKey,
+                vehicleImageAsset = cached?.vehicleImageAsset ?: template.imageAsset,
+                identityConfirmedAt = cached?.identityConfirmedAt ?: 0L,
+                lastSuccessfulConnectionAt = cached?.lastSuccessfulConnectionAt ?: 0L,
+                lastSelectedAt = cached?.lastSelectedAt ?: 0L
+            )
+            if (persistLegacy) store.save(provisional)
+            val inMemorySaved = (_state.value.savedDevices + provisional)
+                .distinctBy { it.address.uppercase() }
+            val prepared = (if (persistLegacy) store.load() else inMemorySaved)
+                .first { it.address.equals(device.address, ignoreCase = true) }
+            _state.value = _state.value.copy(
+                activeDevice = prepared,
+                savedDevices = if (persistLegacy) store.load() else inMemorySaved,
+                error = null,
+                isRefreshingVehicleState = true
+            )
+            lastHealthyResponseAt = SystemClock.elapsedRealtime()
+            consecutiveHealthFailures = 0
+            val healthy = refreshVehicleStateInternal(trackConnectionHealth = false) || run {
+                delay(120L)
+                refreshVehicleStateInternal(trackConnectionHealth = false)
+            }
+            if (!healthy) {
+                throw BikeLockGattException("PROTOCOL_NO_RESPONSE", "车锁已建立蓝牙连接，但没有回复状态查询")
+            }
+
+            val connectedAt = System.currentTimeMillis()
+            if (persistLegacy) store.save(prepared.copy(lastSuccessfulConnectionAt = connectedAt))
+            val saved = (if (persistLegacy) store.load() else prepared.copy(lastSuccessfulConnectionAt = connectedAt).let { updated ->
+                _state.value.savedDevices.map { existing ->
+                    if (existing.address.equals(device.address, ignoreCase = true)) updated else existing
+                }
+            }).first { it.address.equals(device.address, ignoreCase = true) }
+            reconnectAttempt = 0
+            _state.value = _state.value.copy(
+                status = BikeLockStatus.Ready,
+                activeDevice = saved,
+                savedDevices = if (persistLegacy) store.load() else _state.value.savedDevices,
+                error = null,
+                isRefreshingVehicleState = false,
+                isReconnecting = false,
+                reconnectAttempt = 0
+            )
+            startVehicleStateMonitor(saved.address)
+            if (!saved.hasConfirmedIdentity()) scheduleIdentityRefresh(device.address, persistLegacy)
+        }.onFailure { error ->
+            if (generation != connectionGeneration || error is kotlinx.coroutines.CancellationException) {
+                return@onFailure
+            }
+            identityRefreshJob?.cancel()
+            identityRefreshJob = null
+            vehicleStateMonitorJob?.cancel()
+            vehicleStateMonitorJob = null
+            connectionWatchdogJob?.cancel()
+            connectionWatchdogJob = null
+            closeCurrentSession()
+            switchToAppDirect("CONNECT_FAILED")
+            _state.value = _state.value.copy(
+                status = BikeLockStatus.Disconnected,
+                error = readableConnectionError(error),
+                isRefreshingIdentity = false,
+                isRefreshingVehicleState = false,
+                isReconnecting = true,
+                reconnectAttempt = reconnectAttempt + 1
+            )
+            savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
+                ?.let(::scheduleReconnect)
+        }
+    }
+}
+
+internal suspend fun BikeLockCoordinator.readDeviceIdentityWithRetries(
+    connected: BikeLockGattClient.Session
+): BikeLockDeviceIdentity? = requestMutex.withLock {
+    repeat(2) { attempt ->
+        val query = BikeLockProtocol.deviceInfoQueryFrame()
+        recordSentFrame(query)
+        check(connected.write(query)) { "车型查询发送失败" }
+        val deadline = System.currentTimeMillis() + HEALTH_RESPONSE_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+            val response = connected.receive(remaining) ?: break
+            BikeLockProtocol.parseDeviceInfoResponse(response)?.let { return@withLock it }
+        }
+        if (attempt < 1) delay(120L)
+    }
+    null
+}
+
+internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnectionHealth: Boolean = true): Boolean {
+    val connected = session ?: return false
+    if (!connected.isConnected) {
+        if (trackConnectionHealth) handleConnectionLost("车锁蓝牙连接已断开（错误代码：GATT_DISCONNECTED）")
+        return false
+    }
+    val active = _state.value.activeDevice ?: return false
+    val legacyProtocol = active.vehicleBrand?.trim()?.uppercase() in setOf("BN", "WS")
+    _state.value = _state.value.copy(isRefreshingVehicleState = true)
+    val state = requestMutex.withLock {
+        val queries = if (legacyProtocol) {
+            listOf(BikeLockProtocol.legacyHostStateQueryFrame())
+        } else if (active.vehicleBrand?.trim()?.uppercase() == "DW") {
+            // DW 实机优先回复 0x14；先发它可省去一次无效的 0x30 等待。
+            listOf(BikeLockProtocol.hostStateQueryFrame(), BikeLockProtocol.vehicleStateQueryFrame())
+        } else {
+            listOf(BikeLockProtocol.vehicleStateQueryFrame(), BikeLockProtocol.hostStateQueryFrame())
+        }
+        queries.firstNotNullOfOrNull { query ->
+            recordSentFrame(query)
+            if (!connected.write(query)) return@firstNotNullOfOrNull null
+            val deadline = System.currentTimeMillis() + HEALTH_RESPONSE_TIMEOUT_MS
+            var parsed: BikeLockVehicleState? = null
+            while (parsed == null && System.currentTimeMillis() < deadline) {
+                val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                val response = connected.receive(remaining) ?: break
+                parsed = BikeLockProtocol.parseVehicleStateResponse(response)
+            }
+            parsed
+        }
+    }
+    if (state != null) {
+        lastHealthyResponseAt = SystemClock.elapsedRealtime()
+        consecutiveHealthFailures = 0
+        val ignoreDwHostDoorBit = active.vehicleBrand?.trim()?.uppercase() == "DW" && !state.hasDirectDoorState
+        _state.value = _state.value.copy(
+            poweredOn = state.poweredOn ?: _state.value.poweredOn,
+            doorsLocked = if (ignoreDwHostDoorBit) _state.value.doorsLocked
+            else state.doorsLocked ?: _state.value.doorsLocked,
+            armed = state.armed ?: _state.value.armed,
+            isRefreshingVehicleState = false
+        )
+        return true
+    }
+    _state.value = _state.value.copy(isRefreshingVehicleState = false)
+    if (trackConnectionHealth) {
+        consecutiveHealthFailures += 1
+        val silentFor = SystemClock.elapsedRealtime() - lastHealthyResponseAt
+        if (consecutiveHealthFailures >= 3 ||
+            (consecutiveHealthFailures >= 2 && silentFor >= HEALTH_DISCONNECT_TIMEOUT_MS)
+        ) {
+            handleConnectionLost("车锁状态查询连续超时（错误代码：PROTOCOL_HEALTH_TIMEOUT）")
+        }
+    }
+    return false
+}
+
+internal fun BikeLockCoordinator.startVehicleStateMonitor(address: String) {
+    vehicleStateMonitorJob?.cancel()
+    connectionWatchdogJob?.cancel()
+    vehicleStateMonitorJob = scope.launch {
+        while (isActive) {
+            delay(VEHICLE_STATE_POLL_INTERVAL_MS)
+            val current = _state.value
+            if (!current.isReady || current.activeDevice?.address?.equals(address, ignoreCase = true) != true) {
+                return@launch
+            }
+            // A notification or the previous query already supplied a fresh state;
+            // avoid immediately queueing another request behind it.
+            if (SystemClock.elapsedRealtime() - lastHealthyResponseAt < VEHICLE_STATE_POLL_INTERVAL_MS) {
+                continue
+            }
+            refreshVehicleStateInternal(trackConnectionHealth = true)
+        }
+    }
+    connectionWatchdogJob = scope.launch {
+        while (isActive) {
+            delay(500L)
+            val current = _state.value
+            if (!current.isReady || current.activeDevice?.address?.equals(address, ignoreCase = true) != true) {
+                return@launch
+            }
+            if (SystemClock.elapsedRealtime() - lastHealthyResponseAt >= HEALTH_DISCONNECT_TIMEOUT_MS) {
+                handleConnectionLost("车锁状态查询超过4秒没有回复（错误代码：PROTOCOL_HEALTH_TIMEOUT）")
+                return@launch
+            }
+        }
+    }
+}
+
+internal fun BikeLockCoordinator.pendingStateFor(command: Int, payload: ByteArray): BikeLockVehicleState? {
+    val value = payload.firstOrNull()?.toInt()?.and(0xff)
+    val brand = _state.value.activeDevice?.vehicleBrand?.trim()?.uppercase()
+    return when {
+        command == 0x24 -> BikeLockVehicleState(poweredOn = true)
+        command == 0x23 && brand in setOf("BN", "WS") -> BikeLockVehicleState(poweredOn = value != 0)
+        command == 0x23 -> BikeLockVehicleState(poweredOn = false)
+        command == 0x21 && value != null -> BikeLockVehicleState(doorsLocked = value == 0)
+        command == 0x28 && brand == "KY" && value != null -> BikeLockVehicleState(doorsLocked = value != 2)
+        command == 0x20 && value != null -> BikeLockVehicleState(armed = value != 0)
+        else -> null
+    }
+}
+
+internal fun BikeLockCoordinator.recordSentFrame(frame: ByteArray) {
+    val command = sentCommand(frame)
+    val meaning = sentMeaning(frame, command)
+    if (command != null) lastSentMeaningByCommand[command] = meaning
+    val message = "TX  ${frame.toHexLog()}（$meaning）"
+    GtLog.d("BikeLockWire", message)
+    appendCommunicationLog(message)
+}
+
+internal fun BikeLockCoordinator.recordReceivedFrame(frame: ByteArray) {
+    val command = frame.getOrNull(1)?.toInt()?.and(0xff)
+    val meaning = command?.let(lastSentMeaningByCommand::get)?.let { "${it}回执" } ?: "设备返回"
+    val message = "RX  ${frame.toHexLog()}（$meaning）"
+    GtLog.d("BikeLockWire", message)
+    appendCommunicationLog(message)
+    applyRealtimeVehicleState(frame)
+    applyCommandAcknowledgement(frame)
+}
+
+/**
+ * Notifications are delivered independently of the request/response coroutine.
+ * Apply state frames here so a physical action on the vehicle is reflected on the
+ * next UI frame instead of waiting for the next polling request to consume it.
+ */
+internal fun BikeLockCoordinator.applyRealtimeVehicleState(frame: ByteArray) {
+    val parsed = BikeLockProtocol.parseVehicleStateResponse(frame) ?: return
+    val active = _state.value.activeDevice ?: return
+    val isDwHostState = active.vehicleBrand?.trim()?.uppercase() == "DW" && !parsed.hasDirectDoorState
+    lastHealthyResponseAt = SystemClock.elapsedRealtime()
+    vehicleResponseSequence += 1L
+    consecutiveHealthFailures = 0
+    _state.value = _state.value.copy(
+        poweredOn = parsed.poweredOn ?: _state.value.poweredOn,
+        doorsLocked = if (isDwHostState) {
+            _state.value.doorsLocked
+        } else {
+            parsed.doorsLocked ?: _state.value.doorsLocked
+        },
+        armed = parsed.armed ?: _state.value.armed,
+        isRefreshingVehicleState = false
+    )
+}
+
+internal fun BikeLockCoordinator.applyCommandAcknowledgement(frame: ByteArray) {
+    if (frame.size != 5 || (frame[0].toInt() and 0xff) != 0x05 ||
+        (frame[2].toInt() and 0xff) != 0x01 || (frame[4].toInt() and 0xff) != 0x0a) return
+    val command = frame[1].toInt() and 0xff
+    if ((frame[3].toInt() and 0xff) != 0x01) {
+        pendingStateByCommand.remove(command)
+        return
+    }
+    vehicleResponseSequence += 1L
+    if (command == 0x22) {
+        _state.value = _state.value.copy(tailgateOpen = _state.value.tailgateOpen != true)
+        startTailgateCooldown()
+        return
+    }
+    val pending = pendingStateByCommand.remove(command) ?: return
+    _state.value = _state.value.copy(
+        poweredOn = pending.poweredOn ?: _state.value.poweredOn,
+        doorsLocked = pending.doorsLocked ?: _state.value.doorsLocked,
+        armed = pending.armed ?: _state.value.armed
+    )
+}
+
+internal fun BikeLockCoordinator.startTailgateCooldown() {
+    tailgateCooldownJob?.cancel()
+    tailgateCooldownJob = scope.launch {
+        for (remaining in 3 downTo 1) {
+            _state.value = _state.value.copy(tailgateCooldownRemaining = remaining)
+            delay(1_000L)
+        }
+        _state.value = _state.value.copy(tailgateCooldownRemaining = 0)
+    }
+}
+
+internal fun BikeLockCoordinator.appendCommunicationLog(message: String) {
+    val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(java.util.Date())
+    _state.value = _state.value.copy(
+        communicationLogs = (_state.value.communicationLogs + "$time  $message").takeLast(40)
+    )
+}
+
+internal fun BikeLockCoordinator.sentMeaning(frame: ByteArray, command: Int?): String {
+    val standard = frame.getOrNull(1)?.toInt()?.and(0xff) == 0
+    val value = frame.getOrNull(if (standard) 3 else 2)?.toInt()?.and(0xff)
+    val brand = _state.value.activeDevice?.vehicleBrand?.trim()?.uppercase()
+    return when (command) {
+        0x10 -> "查询设备代号"
+        0x30, 0x14, 0xba -> "查询车辆状态"
+        0x24 -> "上电"
+        0x23 -> if (brand in setOf("BN", "WS")) {
+            if (value == 0) "下电" else "上电"
+        } else "下电"
+        0x20 -> if (value == 0) "撤防" else "设防"
+        0x21 -> if (value == 0) "闭锁" else "解锁"
+        0x22 -> "尾门开锁"
+        0x28 -> if (value == 2) "解锁" else "闭锁"
+        else -> "命令 ${command?.let { "%02X".format(it) } ?: "--"}"
+    }
+}
+
+internal suspend fun BikeLockCoordinator.refreshActiveDeviceIdentityInternal(persistLegacy: Boolean = legacyPersistenceEnabled): Boolean {
+    val active = _state.value.activeDevice ?: return false
+    val connected = session ?: return false
+    val identity = runCatching { readDeviceIdentityWithRetries(connected) }.getOrNull() ?: return false
+    val template = BikeLockVehicleCatalog.resolve(identity.brand, identity.version, identity.hostsUpVersion)
+    val updated = active.copy(
+        vehicleModelCode = BikeLockProtocol.modelCode(identity),
+        vehicleBrand = identity.brand,
+        vehicleVersion = identity.version,
+        vehicleHostsUpVersion = identity.hostsUpVersion,
+        vehiclePageKey = template.pageKey,
+        vehicleImageAsset = template.imageAsset,
+        identityConfirmedAt = System.currentTimeMillis(),
+        systemBonded = runCatching {
+            context.getSystemService(android.bluetooth.BluetoothManager::class.java)
+                ?.adapter
+                ?.getRemoteDevice(active.address)
+                ?.bondState == BluetoothDevice.BOND_BONDED
+        }.getOrDefault(false)
+    )
+    if (persistLegacy) store.save(updated)
+    _state.value = _state.value.copy(
+        activeDevice = updated,
+        savedDevices = if (persistLegacy) store.load() else _state.value.savedDevices,
+    )
+    return true
+}
+
