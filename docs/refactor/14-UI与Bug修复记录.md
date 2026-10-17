@@ -73,7 +73,7 @@ Lint：0 error；warning 278 → 251。
 | 配对文案资源化 | “正在配对/已在车库/无法获取设备”移到 strings.xml（带占位符） |
 | 扫码手动输入文案 | 移到 `qr_manual_imei` |
 
-Lint：0 error；warning 继续下降。
+Lint：0 error；warning 251 → **246**（最终复核）。
 
 ---
 
