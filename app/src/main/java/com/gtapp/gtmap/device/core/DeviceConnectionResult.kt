@@ -79,7 +79,7 @@ interface DevicePairingSource {
 enum class DeviceType(val wireName: String) {
     BIKE_LOCK("BIKE_LOCK"),
     INSTRUMENT("INSTRUMENT"),
-    TBOX("TBOX"),
+    TBOX("4G/GPS 模块"),
     UNKNOWN("UNKNOWN"),
     ;
 

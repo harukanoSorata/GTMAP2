@@ -33,7 +33,7 @@ object TboxApi {
                 notFoundCode = "TBOX_NOT_FOUND",
             )
         } catch (error: GtHttpException) {
-            throw TboxApiException(error.code, error.message ?: "TBOX 请求失败")
+            throw TboxApiException(error.code, error.message ?: "4G/GPS 模块 请求失败")
         }
     }
 
@@ -54,7 +54,7 @@ object TboxApi {
             .put("imei", imei.trim()).put("moduleImei", imei.trim()))
         ensureSuccess(result, "绑定失败")
         val device = parseDevice(result.optJSONObject("data") ?: error("服务器未返回设备"))
-        require(device.id.isNotBlank()) { "服务器未返回 TBOX 标识" }
+        require(device.id.isNotBlank()) { "服务器未返回 4G/GPS 模块 标识" }
         return device.copy(imei = device.imei.ifBlank { imei.trim() })
     }
 
@@ -70,7 +70,7 @@ object TboxApi {
     fun detail(context: Context, deviceId: String): TboxDevice {
         val result = request(context, "GET", "/api/gt/app/devices/$deviceId/detail")
         ensureSuccess(result, "位置加载失败")
-        return parseDevice(result.optJSONObject("data") ?: error("服务器未返回 TBOX 详情"))
+        return parseDevice(result.optJSONObject("data") ?: error("服务器未返回 4G/GPS 模块 详情"))
     }
 
     fun command(context: Context, deviceId: String, method: String, params: JSONObject = JSONObject()): TboxCommandResult {

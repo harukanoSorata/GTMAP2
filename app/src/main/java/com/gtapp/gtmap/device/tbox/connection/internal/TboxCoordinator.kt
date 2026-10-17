@@ -81,7 +81,7 @@ internal object TboxCoordinator {
                 mutableState.value = uiStateFromDevices(devices)
             }.onFailure { error ->
                 if (requestGeneration == accountGeneration) {
-                    mutableState.value = mutableState.value.copy(status = TboxStatus.Error, error = error.message ?: "TBOX 加载失败")
+                    mutableState.value = mutableState.value.copy(status = TboxStatus.Error, error = error.message ?: "4G/GPS 模块 加载失败")
                 }
             }
         }
@@ -107,7 +107,7 @@ internal object TboxCoordinator {
      * delayed or may have started before this binding was committed.
      */
     suspend fun bindAwait(imei: String): Result<TboxDevice> {
-        val ctx = context ?: return Result.failure(IllegalStateException("TBOX 尚未初始化"))
+        val ctx = context ?: return Result.failure(IllegalStateException("4G/GPS 模块 尚未初始化"))
         val requestGeneration = accountGeneration
         deviceListGeneration += 1L
         mutableState.value = mutableState.value.copy(status = TboxStatus.Loading, error = null)
@@ -116,7 +116,7 @@ internal object TboxCoordinator {
             bindingMutex.withLock {
                 val result = runCatching { TboxApi.bind(ctx, imei) }
                 if (requestGeneration != accountGeneration) {
-                    return@withLock Result.failure(IllegalStateException("账号已切换，TBOX 绑定已取消"))
+                    return@withLock Result.failure(IllegalStateException("账号已切换，4G/GPS 模块 绑定已取消"))
                 }
                 result.onSuccess { device ->
                     val devices = (mutableState.value.devices.filterNot { it.id == device.id } + device)
@@ -167,7 +167,7 @@ internal object TboxCoordinator {
         method: String,
         params: org.json.JSONObject = org.json.JSONObject(),
     ): Result<TboxCommandResult> = runCatching {
-        val ctx = context ?: error("TBOX 尚未初始化")
+        val ctx = context ?: error("4G/GPS 模块 尚未初始化")
         val device = mutableState.value.devices.firstOrNull { it.id == deviceId }
         commandMutex.withLock {
             val result = runCatching {
@@ -193,7 +193,7 @@ internal object TboxCoordinator {
                     val next = mutableState.value.copy(
                         status = if (success) TboxStatus.Online else TboxStatus.Error,
                         lastCommand = result,
-                        error = if (success) null else result.message.ifBlank { "TBOX 命令未成功" },
+                        error = if (success) null else result.message.ifBlank { "4G/GPS 模块 命令未成功" },
                         communicationLogs = (mutableState.value.communicationLogs + "$action: ${if (success) "收到执行回执" else "回执失败（${result.message.ifBlank { result.status }}）"}").takeLast(40)
                     )
                     updateForDevice(deviceId) { applyVehicleState(next, action, data) }
@@ -219,7 +219,7 @@ internal object TboxCoordinator {
      */
     suspend fun refreshLocationForDeviceAwait(deviceId: String): Result<TboxDevice> {
         return runCatching {
-            val ctx = context ?: error("TBOX 尚未初始化")
+            val ctx = context ?: error("4G/GPS 模块 尚未初始化")
             val device = mutableState.value.devices.firstOrNull { it.id == deviceId }
             updateForDevice(deviceId) { it.copy(isLocationRefreshing = true, error = null) }
             val serverDevice = withContext(Dispatchers.IO) { TboxApi.detail(ctx, deviceId) }
@@ -252,7 +252,7 @@ internal object TboxCoordinator {
             val location = result.data?.optJSONObject("location") ?: result.data
             val latitude = location?.doubleValue("latitude") ?: location?.doubleValue("lat")
             val longitude = location?.doubleValue("longitude") ?: location?.doubleValue("lng") ?: location?.doubleValue("lon")
-            check(latitude != null && longitude != null) { "TBOX 未返回有效位置" }
+            check(latitude != null && longitude != null) { "4G/GPS 模块 未返回有效位置" }
             val updatedAt = parseTimestamp(
                 result.data?.opt("updatedAt")
                     ?: result.data?.optJSONObject("location")?.opt("updatedAt")

@@ -91,24 +91,24 @@ internal class TboxPairingAdapter(
 
     /** A raw identifier is intentionally not accepted by the generic port. */
     override suspend fun start(request: DevicePairingRequest): DevicePairingResult =
-        failedResult(DeviceErrorCode.INVALID_PAYLOAD, "TBOX 配对需要先扫描有效 IMEI")
+        failedResult(DeviceErrorCode.INVALID_PAYLOAD, "4G/GPS 模块 配对需要先扫描有效 IMEI")
 
     override suspend fun pair(
         identifier: TboxIdentifier,
         request: DevicePairingRequest,
     ): DevicePairingResult {
         val appContext = context
-            ?: return failedResult(DeviceErrorCode.UNKNOWN, "TBOX 配对模块尚未初始化")
+            ?: return failedResult(DeviceErrorCode.UNKNOWN, "4G/GPS 模块 配对模块尚未初始化")
         val account = SettingsStore.getLocalAccountState(appContext)
         if (!account.loggedIn || account.phone.isBlank()) {
-            return failedResult(DeviceErrorCode.AUTH_REQUIRED, "绑定 TBOX 前需要先注册或登录手机号账号")
+            return failedResult(DeviceErrorCode.AUTH_REQUIRED, "绑定 4G/GPS 模块 前需要先注册或登录手机号账号")
         }
         if (identifier.type != TboxIdentifierType.IMEI) {
-            return failedResult(DeviceErrorCode.DEVICE_UNSUPPORTED, "当前版本仅支持使用 IMEI 绑定 TBOX")
+            return failedResult(DeviceErrorCode.DEVICE_UNSUPPORTED, "当前版本仅支持使用 IMEI 绑定 4G/GPS 模块")
         }
         val imei = identifier.value.trim()
         if (!imei.matches(Regex("^\\d{15}$"))) {
-            return failedResult(DeviceErrorCode.INVALID_PAYLOAD, "TBOX IMEI 格式无效")
+            return failedResult(DeviceErrorCode.INVALID_PAYLOAD, "4G/GPS 模块 IMEI 格式无效")
         }
         val identity = identityOf(imei)
 
@@ -124,7 +124,7 @@ internal class TboxPairingAdapter(
             return DevicePairingResult.Cancelled
         }
         if (bindResult == null) {
-            val error = DeviceError(DeviceErrorCode.CONNECTION_TIMEOUT, "TBOX 绑定超时", retryable = true)
+            val error = DeviceError(DeviceErrorCode.CONNECTION_TIMEOUT, "4G/GPS 模块 绑定超时", retryable = true)
             _state.value = DevicePairingState.Failed(error)
             return DevicePairingResult.Failed(error)
         }
@@ -155,7 +155,7 @@ internal class TboxPairingAdapter(
 
         val bound = bindResult.getOrThrow()
         if (bound.imei.trim() != imei) {
-            val error = DeviceError(DeviceErrorCode.SERVER_REJECTED, "服务器返回的 TBOX IMEI 与请求不一致")
+            val error = DeviceError(DeviceErrorCode.SERVER_REJECTED, "服务器返回的 4G/GPS 模块 IMEI 与请求不一致")
             _state.value = DevicePairingState.Failed(error)
             return DevicePairingResult.Failed(error)
         }
@@ -228,7 +228,7 @@ internal class TboxPairingAdapter(
         DevicePairingResult.Failed(DeviceError(code, message, retryable))
 
     private fun errorFrom(message: String?): DeviceError {
-        val detail = message?.takeIf { it.isNotBlank() } ?: "TBOX 绑定失败"
+        val detail = message?.takeIf { it.isNotBlank() } ?: "4G/GPS 模块 绑定失败"
         val lower = detail.lowercase(Locale.ROOT)
         val code = when {
             detail.contains("登录") || detail.contains("账号") ||

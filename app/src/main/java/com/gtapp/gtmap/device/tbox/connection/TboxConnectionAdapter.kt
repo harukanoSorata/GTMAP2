@@ -88,16 +88,16 @@ internal class TboxConnectionAdapter(
         val normalized = target.normalized()
         GtLog.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
         runCatching { normalized.requireVehicleScope() }.onFailure {
-            return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "TBOX 连接缺少车辆或模块目标")
+            return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "4G/GPS 模块 连接缺少车辆或模块目标")
         }
         if (normalized.identity.type != deviceType) {
-            return failed(normalized, DeviceErrorCode.DEVICE_UNSUPPORTED, "连接目标不是 TBOX")
+            return failed(normalized, DeviceErrorCode.DEVICE_UNSUPPORTED, "连接目标不是 4G/GPS 模块")
         }
         if (!initialized) {
-            return failed(normalized, DeviceErrorCode.UNKNOWN, "TBOX 连接模块尚未初始化")
+            return failed(normalized, DeviceErrorCode.UNKNOWN, "4G/GPS 模块 连接模块尚未初始化")
         }
         identifierOf(normalized)
-            ?: return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "TBOX 缺少服务器设备 ID 或 SN")
+            ?: return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "4G/GPS 模块 缺少服务器设备 ID 或 SN")
         requestedTarget = normalized
 
         val immediate = findDevice(coordinator.state.value.devices, normalized)
@@ -136,7 +136,7 @@ internal class TboxConnectionAdapter(
         } else {
             DeviceError(
                 DeviceErrorCode.DEVICE_NOT_FOUND,
-                "未找到指定的 TBOX（错误代码：DEVICE_NOT_FOUND）",
+                "未找到指定的 4G/GPS 模块（错误代码：DEVICE_NOT_FOUND）",
                 retryable = true,
             )
         }
@@ -147,10 +147,10 @@ internal class TboxConnectionAdapter(
     override suspend fun disconnect(target: DeviceConnectionTarget): DeviceConnectionResult {
         val normalized = target.normalized()
         runCatching { normalized.requireVehicleScope() }.onFailure {
-            return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "TBOX 断开缺少车辆或模块目标")
+            return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "4G/GPS 模块 断开缺少车辆或模块目标")
         }
         if (normalized.identity.type != deviceType) {
-            return failed(normalized, DeviceErrorCode.DEVICE_UNSUPPORTED, "连接目标不是 TBOX")
+            return failed(normalized, DeviceErrorCode.DEVICE_UNSUPPORTED, "连接目标不是 4G/GPS 模块")
         }
         // TBOX communication is request/response based; there is no local
         // socket to close. Treat disconnect as an idempotent state transition
@@ -237,7 +237,7 @@ internal class TboxConnectionAdapter(
     }
 
     private fun errorFrom(message: String?): DeviceError {
-        val detail = message?.takeIf { it.isNotBlank() } ?: "TBOX 连接失败"
+        val detail = message?.takeIf { it.isNotBlank() } ?: "4G/GPS 模块 连接失败"
         val upper = detail.uppercase(Locale.ROOT)
         val code = when {
             upper.contains("TIMEOUT") || detail.contains("超时") -> DeviceErrorCode.CONNECTION_TIMEOUT
@@ -291,7 +291,7 @@ class TboxModuleRuntimeAdapter(
             if (commandId != null) {
                 val final = cloudRepository.awaitCommand(commandId)
                 check(final.optString("status").lowercase() in setOf("success", "succeeded", "completed", "submitted")) {
-                    final.optString("message").ifBlank { "TBOX 位置查询失败" }
+                    final.optString("message").ifBlank { "4G/GPS 模块 位置查询失败" }
                 }
             }
             cloudRepository.sync(accountId)
@@ -316,7 +316,7 @@ class TboxModuleRuntimeAdapter(
             0x36 -> "setAutoLock"
             0x37 -> "setLeavePowerOff"
             0x38 -> "setVibrationScan"
-            else -> error("当前 TBOX 设置项暂不支持")
+            else -> error("当前 4G/GPS 模块 设置项暂不支持")
         }
         val params = when (command) {
             0x31, 0x32 -> JSONObject().put("level", value)
@@ -356,7 +356,7 @@ class TboxModuleRuntimeAdapter(
         val final = commandId?.let { cloudRepository.awaitCommand(it, attempts) } ?: submitted
         val status = final.optString("status", "submitted").lowercase()
         check(status in setOf("success", "succeeded", "completed")) {
-            final.optString("message").ifBlank { "TBOX 命令未成功（$status）" }
+            final.optString("message").ifBlank { "4G/GPS 模块 命令未成功（$status）" }
         }
         return final
     }
@@ -367,13 +367,13 @@ class TboxModuleRuntimeAdapter(
         val hardwareKey = target.module.hardwareKey
         val imei = hardwareKey.substringAfter("TBOX_IMEI:", "").takeIf { it.isNotBlank() }
         val sn = hardwareKey.substringAfter("TBOX_SN:", "").takeIf { it.isNotBlank() }
-        if (imei == null && sn == null) throw VehicleTargetException("当前车辆的 TBOX 缺少服务器设备标识")
+        if (imei == null && sn == null) throw VehicleTargetException("当前车辆的 4G/GPS 模块 缺少服务器设备标识")
         fun findLoaded(): String? = TboxCoordinator.state.value.devices.firstOrNull { device ->
             (imei != null && device.imei == imei) ||
                 (sn != null && device.moduleSn.equals(sn, ignoreCase = true))
         }?.id
         findLoaded()?.let { return it }
         withTimeoutOrNull(5_000L) { TboxCoordinator.refresh().join() }
-        return findLoaded() ?: throw VehicleTargetException("当前车辆的 TBOX 尚未加载")
+        return findLoaded() ?: throw VehicleTargetException("当前车辆的 4G/GPS 模块 尚未加载")
     }
 }

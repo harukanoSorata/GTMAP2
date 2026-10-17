@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -174,6 +175,8 @@ internal fun BikeLockPageFrame(
     var settingsPageOpen by rememberSaveable { mutableStateOf(false) }
     var tboxManagementOpen by rememberSaveable { mutableStateOf(false) }
     var instrumentManagementOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingUnbindTbox by remember { mutableStateOf(false) }
+    var pendingUnbindInstrument by remember { mutableStateOf(false) }
 
     val dwEntrance = brandLabel == "DW"
     var playEntrance by remember { mutableStateOf(false) }
@@ -210,6 +213,9 @@ internal fun BikeLockPageFrame(
     )
 
     val hasVehicleImage = args.hasVehicleControlModule && (vehicleBitmap != null || imageId != 0)
+    val showModuleBinding = !args.hasInstrumentModule || !args.hasTboxModule
+    val showBikeLockBinding = !args.hasBikeLockModule && (args.hasInstrumentModule || args.hasTboxModule)
+    val hasStickyBindings = showModuleBinding || showBikeLockBinding
 
     @Composable
     fun VehicleImageBlock(
@@ -270,7 +276,7 @@ internal fun BikeLockPageFrame(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("管理 TBOX", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text("管理 4G/GPS 模块", fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text(
                     text = args.tboxSerial?.let { "序列号：$it" } ?: "已绑定到当前车辆",
                     color = subtitleColor,
@@ -296,7 +302,7 @@ internal fun BikeLockPageFrame(
                 Button(
                     onClick = {
                         tboxManagementOpen = false
-                        args.onUnbindTbox()
+                        pendingUnbindTbox = true
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = BikeLockChoiceShape,
@@ -305,7 +311,7 @@ internal fun BikeLockPageFrame(
                         contentColor = Color.White
                     )
                 ) {
-                    Text("解绑 TBOX", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("解绑 4G/GPS 模块", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -332,7 +338,7 @@ internal fun BikeLockPageFrame(
                 Button(
                     onClick = {
                         instrumentManagementOpen = false
-                        args.onUnbindInstrument()
+                        pendingUnbindInstrument = true
                     },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = BikeLockChoiceShape,
@@ -347,6 +353,90 @@ internal fun BikeLockPageFrame(
         }
     }
 
+    if (pendingUnbindTbox) {
+        GtBottomSheet(darkMode = args.darkMode, onDismiss = { pendingUnbindTbox = false }) {
+            Text("解绑 4G/GPS 模块", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (!args.hasBikeLockModule && !args.hasInstrumentModule) {
+                    "这是车辆容器内最后一个设备。解绑后车辆容器会被删除，是否继续？"
+                } else {
+                    "解绑后该模块将从当前车辆移除，是否继续？"
+                },
+                color = subtitleColor,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { pendingUnbindTbox = false },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (args.darkMode) Color(0xFF2A2D33) else Color(0xFFF3F4F6),
+                        contentColor = if (args.darkMode) Color.White else Color(0xFF374151),
+                    ),
+                ) { Text("取消", fontWeight = FontWeight.SemiBold) }
+                Button(
+                    onClick = {
+                        pendingUnbindTbox = false
+                        args.onUnbindTbox()
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White,
+                    ),
+                ) { Text("确认解绑", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+
+    if (pendingUnbindInstrument) {
+        GtBottomSheet(darkMode = args.darkMode, onDismiss = { pendingUnbindInstrument = false }) {
+            Text("解绑投屏仪表", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (!args.hasBikeLockModule && !args.hasTboxModule) {
+                    "这是车辆容器内最后一个设备。解绑后车辆容器会被删除，是否继续？"
+                } else {
+                    "解绑后该模块将从当前车辆移除，是否继续？"
+                },
+                color = subtitleColor,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { pendingUnbindInstrument = false },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (args.darkMode) Color(0xFF2A2D33) else Color(0xFFF3F4F6),
+                        contentColor = if (args.darkMode) Color.White else Color(0xFF374151),
+                    ),
+                ) { Text("取消", fontWeight = FontWeight.SemiBold) }
+                Button(
+                    onClick = {
+                        pendingUnbindInstrument = false
+                        args.onUnbindInstrument()
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White,
+                    ),
+                ) { Text("确认解绑", fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -355,7 +445,7 @@ internal fun BikeLockPageFrame(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = if (args.hideBottomNavigation) 24.dp else 96.dp),
+            .padding(bottom = (if (args.hideBottomNavigation) 24.dp else 96.dp) + if (hasStickyBindings) 150.dp else 0.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Row(
@@ -469,14 +559,14 @@ internal fun BikeLockPageFrame(
 
         if (args.hasVehicleControlModule && args.showCommunicationLogs) {
             Column(modifier = bikeLockCardModifier(args.darkMode, padding = PaddingValues(16.dp)).height(210.dp)) {
-                Text(if (args.isTbox) "TBOX 通信日志" else "蓝牙通信日志", color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(if (args.isTbox) "4G/GPS 模块 通信日志" else "蓝牙通信日志", color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(10.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (args.communicationLogs.isEmpty()) {
-                        Text(if (args.isTbox) "等待 TBOX 通信…" else "等待蓝牙通信…", color = subtitleColor, fontSize = 11.sp)
+                        Text(if (args.isTbox) "等待 4G/GPS 模块 通信…" else "等待蓝牙通信…", color = subtitleColor, fontSize = 11.sp)
                     } else {
                         args.communicationLogs.asReversed().forEach { log ->
                             Text(log, color = subtitleColor, fontSize = 10.sp, lineHeight = 14.sp)
@@ -486,67 +576,7 @@ internal fun BikeLockPageFrame(
             }
         }
 
-        if (!args.hasInstrumentModule || !args.hasTboxModule) {
-            val moduleBindingLabel = when {
-                args.hasTboxModule && !args.hasInstrumentModule -> "扫码绑定仪表到当前车辆"
-                args.hasInstrumentModule && !args.hasTboxModule -> "扫码绑定TBOX到当前车辆"
-                else -> "扫码绑定TBOX或投屏仪表到当前车辆"
-            }
-            val moduleBindingTitle = when {
-                args.hasTboxModule && !args.hasInstrumentModule -> "绑定车辆仪表"
-                args.hasInstrumentModule && !args.hasTboxModule -> "绑定车辆 TBOX"
-                else -> "绑定车辆设备"
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(BikeLockCardShape)
-                    .background(if (args.darkMode) HtmlReplicaColors.CardDark else Color.White)
-                    .nightSurfaceBorder(args.darkMode, BikeLockCardShape)
-                    .clickable(onClick = args.onBindVehicleModule)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(22.dp))
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(moduleBindingTitle, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        moduleBindingLabel,
-                        color = subtitleColor,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 3.dp)
-                    )
-                }
-                Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = subtitleColor, modifier = Modifier.size(20.dp))
-            }
-        }
-
-        if (!args.hasBikeLockModule && (args.hasInstrumentModule || args.hasTboxModule)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(BikeLockCardShape)
-                    .background(if (args.darkMode) HtmlReplicaColors.CardDark else Color.White)
-                    .nightSurfaceBorder(args.darkMode, BikeLockCardShape)
-                    .clickable(onClick = args.onBindBikeLock)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.Bluetooth, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(22.dp))
-                Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text("绑定蓝牙车锁", color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "搜索并绑定蓝牙车锁到当前车辆",
-                        color = subtitleColor,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 3.dp)
-                    )
-                }
-                Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = subtitleColor, modifier = Modifier.size(20.dp))
-            }
-        }
-
-        if (args.hasTboxModule) {
+        if (args.hasTboxModule && !args.hasInstrumentModule) {
             Column(
                 modifier = bikeLockCardModifier(args.darkMode),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -583,6 +613,68 @@ internal fun BikeLockPageFrame(
                     lastUpdatedAt = args.tboxLocationUpdatedAt,
                     refreshing = args.tboxLocationRefreshing,
                 )
+            }
+        }
+    }
+
+    if (hasStickyBindings) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .zIndex(6f)
+                .background(if (args.darkMode) Color(0xF2111214) else Color(0xF2FFFFFF))
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (showModuleBinding) {
+                val moduleBindingLabel = when {
+                    args.hasTboxModule && !args.hasInstrumentModule -> "扫码绑定仪表到当前车辆"
+                    args.hasInstrumentModule && !args.hasTboxModule -> "扫码绑定 4G/GPS 模块到当前车辆"
+                    else -> "扫码绑定 4G/GPS 模块或投屏仪表到当前车辆"
+                }
+                val moduleBindingTitle = when {
+                    args.hasTboxModule && !args.hasInstrumentModule -> "绑定车辆仪表"
+                    args.hasInstrumentModule && !args.hasTboxModule -> "绑定车辆 4G/GPS 模块"
+                    else -> "绑定车辆设备"
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(BikeLockCardShape)
+                        .background(if (args.darkMode) HtmlReplicaColors.CardDark else Color.White)
+                        .nightSurfaceBorder(args.darkMode, BikeLockCardShape)
+                        .clickable(onClick = args.onBindVehicleModule)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(moduleBindingTitle, color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(moduleBindingLabel, color = subtitleColor, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = subtitleColor, modifier = Modifier.size(18.dp))
+                }
+            }
+            if (showBikeLockBinding) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(BikeLockCardShape)
+                        .background(if (args.darkMode) HtmlReplicaColors.CardDark else Color.White)
+                        .nightSurfaceBorder(args.darkMode, BikeLockCardShape)
+                        .clickable(onClick = args.onBindBikeLock)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Bluetooth, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text("绑定蓝牙车锁", color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("搜索并绑定蓝牙车锁到当前车辆", color = subtitleColor, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = subtitleColor, modifier = Modifier.size(18.dp))
+                }
             }
         }
     }

@@ -73,6 +73,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -217,6 +218,29 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
             }
         }
 
+        if (args.hasTboxModule) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("4G/GPS 车辆定位", color = titleColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = args.onRefreshTboxLocation,
+                    enabled = !args.tboxLocationRefreshing,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Text(
+                        text = if (args.tboxLocationRefreshing) "查询中…" else "查询位置",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(start = 3.dp),
+                    )
+                }
+            }
+        }
+
         // 主展示区域：底层为地图，搜索后搜索列表覆盖地图直到卡片底部
         Box(
             modifier = Modifier
@@ -224,11 +248,23 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
                 .height(mapCardHeight)
                 .clip(shape)
         ) {
-            // 底层常规地图
-            InstrumentNavigationMap(
-                location = args.currentLocation,
-                hasLocationPermission = args.hasLocationPermission
-            )
+            // 双模块容器：仪表卡片内嵌 4G/GPS 位置能力；纯仪表仍用仪表导航地图。
+            if (args.hasTboxModule && args.hasInstrumentModule) {
+                TboxLocationMap(
+                    darkMode = args.darkMode,
+                    latitude = args.tboxLatitude,
+                    longitude = args.tboxLongitude,
+                    userLocation = args.currentLocation,
+                    lastUpdatedAt = args.tboxLocationUpdatedAt,
+                    refreshing = args.tboxLocationRefreshing,
+                )
+            } else {
+                InstrumentNavigationMap(
+                    location = args.currentLocation,
+                    hasLocationPermission = args.hasLocationPermission,
+                    darkMode = args.darkMode,
+                )
+            }
 
             // 搜索激活时覆盖地图
             if (isSearchingOrHasResults) {
@@ -392,7 +428,8 @@ private fun InstrumentSearchField(
 @Composable
 private fun InstrumentNavigationMap(
     location: Location?,
-    hasLocationPermission: Boolean
+    hasLocationPermission: Boolean,
+    darkMode: Boolean,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -440,7 +477,7 @@ private fun InstrumentNavigationMap(
                         uiSettings.isZoomGesturesEnabled = false
                         uiSettings.isRotateGesturesEnabled = false
                         uiSettings.isTiltGesturesEnabled = false
-                        mapType = AMap.MAP_TYPE_NORMAL
+                        mapType = if (darkMode) 3 else AMap.MAP_TYPE_NORMAL
                         myLocationStyle = MyLocationStyle().apply {
                             myLocationType(MyLocationStyle.LOCATION_TYPE_LOCATION_ROTATE_NO_CENTER)
                         }
@@ -461,6 +498,7 @@ private fun InstrumentNavigationMap(
                         }
                         configured = true
                     }
+                    mapType = if (darkMode) 3 else AMap.MAP_TYPE_NORMAL
                     if (hasLocationPermission) {
                         runCatching { isMyLocationEnabled = true }
                     }

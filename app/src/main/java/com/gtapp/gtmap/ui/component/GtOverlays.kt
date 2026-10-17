@@ -15,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -41,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -149,6 +151,17 @@ internal fun GtSideDrawer(
                     .fillMaxHeight()
                     .fillMaxWidth(widthFraction)
                     .background(containerColor ?: if (darkMode) HtmlReplicaColors.SurfaceDark else Color.White)
+                    .pointerInput(onDismiss) {
+                        var dragDistance = 0f
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { _, amount -> dragDistance += amount },
+                            onDragEnd = {
+                                if (dragDistance < -72f) onDismiss()
+                                dragDistance = 0f
+                            },
+                            onDragCancel = { dragDistance = 0f },
+                        )
+                    }
                     // Consume taps on empty drawer space so they do not reach the scrim.
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -162,18 +175,7 @@ internal fun GtSideDrawer(
                         .navigationBarsPadding(),
                     content = content,
                 )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 4.dp, end = 6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "关闭菜单",
-                        tint = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
-                    )
-                }
+
             }
         }
     }

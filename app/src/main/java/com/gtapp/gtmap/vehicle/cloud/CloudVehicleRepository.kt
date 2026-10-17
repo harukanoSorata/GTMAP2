@@ -70,7 +70,7 @@ class CloudVehicleRepository(
                     val droppedTboxHardwareKeys = local.replaceCloudSnapshot(scope, cloud)
                     local.finishPendingVehicleUpserts(scope)
                     val notice = droppedTboxHardwareKeys.takeIf { it.isNotEmpty() }?.let { keys ->
-                        "以下 TBOX 未在云端绑定，已从本地移除，请重新扫码绑定：${keys.joinToString("、") { it.substringAfter(':') }}"
+                        "以下 4G/GPS 模块 未在云端绑定，已从本地移除，请重新扫码绑定：${keys.joinToString("、") { it.substringAfter(':') }}"
                     }
                     mutableState.value = CloudSyncState.Ready(System.currentTimeMillis(), notice)
                     return@withLock

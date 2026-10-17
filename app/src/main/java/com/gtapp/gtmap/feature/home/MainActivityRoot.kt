@@ -558,7 +558,7 @@ internal fun MainActivity.MainActivityRoot() {
                         if (tboxOnlyScan) {
                             pendingTboxScanConsumer = null
                             tboxOnlyScan = false
-                            showInfoPrompt("无法添加此设备", "当前入口只能绑定 TBOX。")
+                            showInfoPrompt("无法添加此设备", "当前入口只能绑定 4G/GPS 模块。")
                             return@rememberLauncherForActivityResult
                         }
                         val readiness = activity.buildPairingReadinessCheck()
@@ -584,7 +584,7 @@ internal fun MainActivity.MainActivityRoot() {
                         if (!SettingsStore.getLocalAccountState(context).loggedIn) {
                             showInfoPrompt(
                                 title = "请先登录",
-                                message = "绑定 TBOX 前需要先注册或登录账号。"
+                                message = "绑定 4G/GPS 模块 前需要先注册或登录账号。"
                             )
                             pendingTboxScanConsumer = null
                             pendingInstrumentScanConsumer = null
@@ -595,8 +595,8 @@ internal fun MainActivity.MainActivityRoot() {
                                 TboxIdentifierType.IMEI -> mainScope.launch {
                                     activity.showPrompt(
                                         AppPromptState(
-                                            title = "正在绑定 TBOX",
-                                            message = "正在绑定 TBOX，请稍候…",
+                                            title = "正在绑定 4G/GPS 模块",
+                                            message = "正在绑定 4G/GPS 模块，请稍候…",
                                             tone = AppPromptTone.Info,
                                         )
                                     )
@@ -610,7 +610,7 @@ internal fun MainActivity.MainActivityRoot() {
                                             pendingTboxScanConsumer?.invoke(code.identifier.value)
                                         }
                                         is DevicePairingResult.Failed -> showInfoPrompt(
-                                            title = "TBOX 绑定失败",
+                                            title = "4G/GPS 模块 绑定失败",
                                             message = pairingResult.error.message,
                                         )
                                         DevicePairingResult.Cancelled -> activity.dismissPrompt()
@@ -620,7 +620,7 @@ internal fun MainActivity.MainActivityRoot() {
                                     tboxOnlyScan = false
                                     instrumentOnlyScan = false
                                 }
-                                TboxIdentifierType.SN -> showInfoPrompt("无法添加此设备", "当前版本仅支持使用 IMEI 绑定 TBOX。")
+                                TboxIdentifierType.SN -> showInfoPrompt("无法添加此设备", "当前版本仅支持使用 IMEI 绑定 4G/GPS 模块。")
                             }
                         }
                     }
@@ -693,7 +693,7 @@ internal fun MainActivity.MainActivityRoot() {
                 if (hasCameraPermission) {
                     scanLauncher.launch(
                         buildPairingScanOptions(
-                            prompt = "扫描当前车辆要绑定的 TBOX 设备码",
+                            prompt = "扫描当前车辆要绑定的 4G/GPS 模块 设备码",
                             tboxOnly = true,
                         )
                     )
@@ -736,7 +736,7 @@ internal fun MainActivity.MainActivityRoot() {
                 if (hasCameraPermission) {
                     scanLauncher.launch(
                         buildPairingScanOptions(
-                            prompt = "扫描当前车辆要添加的 TBOX 或投屏仪表二维码",
+                            prompt = "扫描当前车辆要添加的 4G/GPS 模块 或投屏仪表二维码",
                         )
                     )
                 } else {

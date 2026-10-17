@@ -332,7 +332,7 @@ class LegacyVehicleMigration(
 
         LegacyTboxReader(appContext).read().forEach { device ->
             val key = tboxHardwareKey(device)
-            if (key == null) { failed++; repository.recordMigrationFailure(scope, "TBOX:UNKNOWN", "missing TBOX identifier"); return@forEach }
+            if (key == null) { failed++; repository.recordMigrationFailure(scope, "4G/GPS 模块:UNKNOWN", "missing 4G/GPS 模块 identifier"); return@forEach }
             if (repository.findModuleByHardwareKey(normalizedAccountId, key) != null) { skipped++; return@forEach }
             try {
                 repository.createVehicleWithModule(normalizedAccountId, { vehicleId ->

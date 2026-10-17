@@ -62,9 +62,9 @@ class BikeLockPairingBottomSheet(
     private val devices = linkedMapOf<String, BikeLockDevice>()
     private val darkMode = SettingsStore.isDarkModeEnabled(context)
     private val primaryColor = Color.rgb(0, 102, 255)
-    private val sheetColor = if (darkMode) Color.BLACK else Color.WHITE
+    private val sheetColor = if (darkMode) Color.rgb(26, 28, 32) else Color.WHITE
     // Match the garage and add-device surfaces exactly in both themes.
-    private val cardColor = if (darkMode) Color.BLACK else Color.WHITE
+    private val cardColor = if (darkMode) Color.rgb(32, 34, 38) else Color.WHITE
     private val titleColor = if (darkMode) Color.WHITE else Color.rgb(17, 24, 39)
     private val secondaryColor = if (darkMode) Color.rgb(156, 163, 175) else Color.rgb(107, 114, 128)
 

@@ -788,7 +788,7 @@ internal fun AddDeviceScreen(
                 darkMode = darkMode,
                 icon = Icons.Default.QrCodeScanner,
                 title = "扫码连接",
-                description = "扫描投屏仪表或 TBOX 设备码，完成设备绑定。",
+                description = "扫描投屏仪表或 4G/GPS 模块 设备码，完成设备绑定。",
                 onClick = onScanCode
             )
             AddDeviceOptionCard(

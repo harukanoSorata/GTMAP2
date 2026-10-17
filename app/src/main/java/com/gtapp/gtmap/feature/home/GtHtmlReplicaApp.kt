@@ -378,7 +378,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         if (!notice.isNullOrBlank()) {
             onShowPrompt(
                 AppPromptState(
-                    title = "TBOX 同步提醒",
+                    title = "4G/GPS 模块 同步提醒",
                     message = notice,
                     tone = AppPromptTone.Warning,
                     confirmLabel = "知道了",
@@ -957,7 +957,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             handledAddDeviceTboxError = error
             onShowPrompt(
                 AppPromptState(
-                    title = "TBOX 绑定失败",
+                    title = "4G/GPS 模块 绑定失败",
                     message = error,
                     tone = AppPromptTone.Warning,
                     confirmLabel = "知道了"
@@ -1092,6 +1092,11 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                     confirmLabel = "彻底删除",
                                     dismissLabel = "取消",
                                     onConfirm = {
+                                        // Leave the vehicle route before async deletion so no
+                                        // screen can observe a half-deleted selected vehicle.
+                                        vehicleSession.runtimeState.clearVehicle(vehicle.id)
+                                        vehicleSession.invalidateTasks()
+                                        selectedRoute = FormalGarageRoute.Garage
                                         uiScope.launch {
                                             runCatching {
                                                 vehicleSyncCoordinator.deleteVehicle(accountScope, vehicle.id)
@@ -1147,7 +1152,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             { imei ->
                                 uiScope.launch {                                    onShowPrompt(
                                         AppPromptState(
-                                            title = "正在绑定 TBOX",
+                                            title = "正在绑定 4G/GPS 模块",
                                             message = "正在同步车辆和设备，请稍候…",
                                             tone = AppPromptTone.Info,
                                         )
@@ -1157,7 +1162,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                         val device = tboxState.devices.firstOrNull {
                                             it.imei.equals(normalizedImei, ignoreCase = true) ||
                                                 it.id.equals(normalizedImei, ignoreCase = true)
-                                        } ?: error("服务器未返回 TBOX 设备")
+                                        } ?: error("服务器未返回 4G/GPS 模块 设备")
                                         vehicleBindingService.bindTbox(
                                             accountScope = accountScope,
                                             context = bindingContext,
@@ -1174,8 +1179,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                     }.onFailure { error ->
                                         onShowPrompt(
                                             AppPromptState(
-                                                title = "无法绑定 TBOX",
-                                                message = error.message ?: "TBOX 未能写入当前车库。",
+                                                title = "无法绑定 4G/GPS 模块",
+                                                message = error.message ?: "4G/GPS 模块 未能写入当前车库。",
                                                 tone = AppPromptTone.Warning,
                                                 confirmLabel = "知道了",
                                             )
@@ -1289,7 +1294,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             uiScope.launch {
                                 tboxRuntimeAdapter.queryIdentity(accountScope, vehicleId)
                                     .onSuccess { summary ->
-                                        onShowPrompt(AppPromptState(title = "TBOX 设备信息", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
+                                        onShowPrompt(AppPromptState(title = "4G/GPS 模块 设备信息", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
                                     }
                                     .onFailure { error ->
                                         onShowPrompt(AppPromptState(title = "查询失败", message = error.message ?: "查询设备信息失败", tone = AppPromptTone.Warning, confirmLabel = "知道了"))
@@ -1302,7 +1307,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             uiScope.launch {
                                 tboxRuntimeAdapter.queryHostStatus(accountScope, vehicleId)
                                     .onSuccess { summary ->
-                                        onShowPrompt(AppPromptState(title = "TBOX 主机状态", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
+                                        onShowPrompt(AppPromptState(title = "4G/GPS 模块 主机状态", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
                                     }
                                     .onFailure { error ->
                                         onShowPrompt(AppPromptState(title = "查询失败", message = error.message ?: "查询主机状态失败", tone = AppPromptTone.Warning, confirmLabel = "知道了"))
@@ -1315,7 +1320,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             uiScope.launch {
                                 tboxRuntimeAdapter.queryHostSettings(accountScope, vehicleId)
                                     .onSuccess { summary ->
-                                        onShowPrompt(AppPromptState(title = "TBOX 主机设置", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
+                                        onShowPrompt(AppPromptState(title = "4G/GPS 模块 主机设置", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
                                     }
                                     .onFailure { error ->
                                         onShowPrompt(AppPromptState(title = "查询失败", message = error.message ?: "查询主机设置失败", tone = AppPromptTone.Warning, confirmLabel = "知道了"))
@@ -1328,7 +1333,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             uiScope.launch {
                                 tboxRuntimeAdapter.queryHostFirmware(accountScope, vehicleId)
                                     .onSuccess { summary ->
-                                        onShowPrompt(AppPromptState(title = "TBOX 主机固件", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
+                                        onShowPrompt(AppPromptState(title = "4G/GPS 模块 主机固件", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
                                     }
                                     .onFailure { error ->
                                         onShowPrompt(AppPromptState(title = "查询失败", message = error.message ?: "查询主机固件失败", tone = AppPromptTone.Warning, confirmLabel = "知道了"))
@@ -1341,7 +1346,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             uiScope.launch {
                                 tboxRuntimeAdapter.queryTpms(accountScope, vehicleId)
                                     .onSuccess { summary ->
-                                        onShowPrompt(AppPromptState(title = "TBOX 胎压数据", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
+                                        onShowPrompt(AppPromptState(title = "4G/GPS 模块 胎压数据", message = summary, tone = AppPromptTone.Info, confirmLabel = "知道了"))
                                     }
                                     .onFailure { error ->
                                         onShowPrompt(AppPromptState(title = "查询失败", message = error.message ?: "查询胎压数据失败", tone = AppPromptTone.Warning, confirmLabel = "知道了"))
@@ -1356,7 +1361,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                 onShowPrompt(
                                     AppPromptState(
                                         title = "请先登录",
-                                        message = "绑定 TBOX 前需要先注册或登录手机号账号。",
+                                        message = "绑定 4G/GPS 模块 前需要先注册或登录手机号账号。",
                                         tone = AppPromptTone.Warning,
                                         confirmLabel = "知道了",
                                     )
@@ -1365,7 +1370,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             else -> onStartVehicleTboxPairing { imei ->
                                 uiScope.launch {                                        onShowPrompt(
                                             AppPromptState(
-                                                title = "正在绑定 TBOX",
+                                                title = "正在绑定 4G/GPS 模块",
                                                 message = "正在同步车辆和设备，请稍候…",
                                                 tone = AppPromptTone.Info,
                                             )
@@ -1376,8 +1381,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                     if (device == null) {
                                         onShowPrompt(
                                             AppPromptState(
-                                                title = "TBOX 绑定失败",
-                                                message = "配对完成后未读取到对应的 TBOX，请稍后重试。",
+                                                title = "4G/GPS 模块 绑定失败",
+                                                message = "配对完成后未读取到对应的 4G/GPS 模块，请稍后重试。",
                                                 tone = AppPromptTone.Warning,
                                                 confirmLabel = "知道了",
                                             )
@@ -1397,7 +1402,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                         onShowPrompt(
                                             AppPromptState(
                                                 title = "无法添加到当前车辆",
-                                                message = error.message ?: "该 TBOX 未能绑定到当前车辆。",
+                                                message = error.message ?: "该 4G/GPS 模块 未能绑定到当前车辆。",
                                                 tone = AppPromptTone.Warning,
                                                 confirmLabel = "知道了",
                                             )
@@ -1430,8 +1435,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                 }.onFailure { error ->
                                     onShowPrompt(
                                         AppPromptState(
-                                            title = "TBOX 解绑失败",
-                                            message = error.message ?: "当前 TBOX 未能解除绑定。",
+                                            title = "4G/GPS 模块 解绑失败",
+                                            message = error.message ?: "当前 4G/GPS 模块 未能解除绑定。",
                                             tone = AppPromptTone.Warning,
                                             confirmLabel = "知道了",
                                         )
@@ -1516,7 +1521,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             onShowPrompt(
                                 AppPromptState(
                                     title = "请先登录",
-                                    message = "绑定 TBOX 前需要先注册或登录手机号账号。",
+                                    message = "绑定 4G/GPS 模块 前需要先注册或登录手机号账号。",
                                     tone = AppPromptTone.Warning,
                                     confirmLabel = "知道了",
                                 )
@@ -1531,8 +1536,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                     } ?: run {
                                         onShowPrompt(
                                             AppPromptState(
-                                                title = "TBOX 绑定失败",
-                                                message = "配对完成后未读取到对应的 TBOX，请稍后重试。",
+                                                title = "4G/GPS 模块 绑定失败",
+                                                message = "配对完成后未读取到对应的 4G/GPS 模块，请稍后重试。",
                                                 tone = AppPromptTone.Warning,
                                                 confirmLabel = "知道了",
                                             )
@@ -1550,7 +1555,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                         onShowPrompt(
                                             AppPromptState(
                                                 title = "无法添加到当前车辆",
-                                                message = error.message ?: "该 TBOX 未能绑定到当前车辆。",
+                                                message = error.message ?: "该 4G/GPS 模块 未能绑定到当前车辆。",
                                                 tone = AppPromptTone.Warning,
                                                 confirmLabel = "知道了",
                                             )
@@ -1703,7 +1708,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                             onShowPrompt(
                                                 AppPromptState(
                                                     title = "设置已下发",
-                                                    message = "TBOX 已收到设置命令。",
+                                                    message = "4G/GPS 模块 已收到设置命令。",
                                                     tone = AppPromptTone.Success,
                                                     confirmLabel = "知道了",
                                                 )
@@ -1713,7 +1718,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                             onShowPrompt(
                                                 AppPromptState(
                                                     title = "设置下发失败",
-                                                    message = error.message ?: "TBOX 设置命令未成功。",
+                                                    message = error.message ?: "4G/GPS 模块 设置命令未成功。",
                                                     tone = AppPromptTone.Warning,
                                                     confirmLabel = "知道了",
                                                 )

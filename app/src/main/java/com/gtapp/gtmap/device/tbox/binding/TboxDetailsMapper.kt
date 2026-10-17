@@ -20,7 +20,7 @@ object TboxDetailsMapper {
             imei.isNotBlank() -> "TBOX_IMEI:$imei"
             id.isNotBlank() -> "TBOX_ID:$id"
             sn.isNotBlank() -> "TBOX_SN:$sn"
-            else -> error("TBOX device has no stable identifier")
+            else -> error("4G/GPS 模块 device has no stable identifier")
         }
         return DeviceIdentity(
             type = DeviceType.TBOX,

@@ -121,19 +121,19 @@ suspend fun resolveServerTboxIds(
     var aggregate = repository.observeVehicle(vehicleId).firstOrNull()
         ?: throw VehicleTargetException("车辆不存在")
     var module = aggregate.modules.firstOrNull { it.type == VehicleModuleType.TBOX }
-        ?: throw VehicleTargetException("当前车辆未绑定 TBOX")
+        ?: throw VehicleTargetException("当前车辆未绑定 4G/GPS 模块")
     if (aggregate.vehicle.serverVehicleId.isNullOrBlank() || module.serverModuleId.isNullOrBlank()) {
         val syncResult = cloudRepository.sync(accountId)
-        check(syncResult.isSuccess) { syncResult.exceptionOrNull()?.message ?: "TBOX 云端同步失败" }
+        check(syncResult.isSuccess) { syncResult.exceptionOrNull()?.message ?: "4G/GPS 模块 云端同步失败" }
         aggregate = repository.observeVehicle(vehicleId).firstOrNull()
             ?: throw VehicleTargetException("车辆不存在")
         module = aggregate.modules.firstOrNull { it.type == VehicleModuleType.TBOX }
-            ?: throw VehicleTargetException("当前车辆未绑定 TBOX")
+            ?: throw VehicleTargetException("当前车辆未绑定 4G/GPS 模块")
     }
     val serverVehicleId = aggregate.vehicle.serverVehicleId?.takeIf { it.isNotBlank() }
     val serverModuleId = module.serverModuleId?.takeIf { it.isNotBlank() }
     if (serverVehicleId == null || serverModuleId == null) {
-        throw VehicleTargetException("TBOX 云端未同步，请重新扫码绑定")
+        throw VehicleTargetException("4G/GPS 模块 云端未同步，请重新扫码绑定")
     }
     ResolvedTboxServerIds(serverVehicleId, serverModuleId)
 }
@@ -256,7 +256,7 @@ class VehicleCoordinatorTargetResolver(private val repository: VehicleRepository
 
     private fun VehicleModuleType.displayName(): String = when (this) {
         VehicleModuleType.BIKE_LOCK -> "蓝牙车锁"
-        VehicleModuleType.TBOX -> "TBOX"
+        VehicleModuleType.TBOX -> "4G/GPS 模块"
         VehicleModuleType.INSTRUMENT -> "投屏仪表"
     }
 
@@ -365,7 +365,7 @@ class VehicleRuntimeRouter(
         val tboxModule = tbox
         val resolvedIds = resolveServerTboxIds(repository, cloudRepository, aggregate.vehicle.accountId, vehicleId)
         if (resolvedIds.isFailure) {
-            val reason = resolvedIds.exceptionOrNull()?.message ?: "TBOX 云端未同步，请重新扫码绑定"
+            val reason = resolvedIds.exceptionOrNull()?.message ?: "4G/GPS 模块 云端未同步，请重新扫码绑定"
             return VehicleCommandResult.Failed(reason, "TBOX_NOT_SYNCED")
         }
         val serverVehicleId = resolvedIds.getOrThrow().serverVehicleId
@@ -393,7 +393,7 @@ class VehicleRuntimeRouter(
                     )))
                 }
                 return@runCatching VehicleCommandResult.Failed(
-                    final.optString("message").ifBlank { "TBOX 命令未成功" },
+                    final.optString("message").ifBlank { "4G/GPS 模块 命令未成功" },
                     "TBOX_COMMAND_${finalStatus.uppercase()}",
                 )
             }

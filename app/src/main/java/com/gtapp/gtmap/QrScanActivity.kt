@@ -78,7 +78,7 @@ class QrScanActivity : Activity() {
         }
 
         // 2. 顶层 Canvas 动画与遮罩图层
-        scanCanvasView = ScanCanvasOverlayView(this)
+        scanCanvasView = ScanCanvasOverlayView(this, SettingsStore.isDarkModeEnabled(this))
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.WHITE)
@@ -251,16 +251,20 @@ class QrScanActivity : Activity() {
     }
 
     private fun buildManualInputButton(): Button = Button(this).apply {
+        val darkMode = SettingsStore.isDarkModeEnabled(this@QrScanActivity)
         text = getString(R.string.qr_manual_imei)
         textSize = 15f
-        setTextColor(Color.parseColor("#111827"))
+        setTextColor(if (darkMode) Color.WHITE else Color.parseColor("#111827"))
         isAllCaps = false
         elevation = dp(2f)
         background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(26f)
-            setColor(Color.parseColor("#F3F4F6"))
-            setStroke(dp(1.2f).toInt(), Color.parseColor("#E5E7EB"))
+            cornerRadius = dp(14f)
+            setColor(if (darkMode) Color.parseColor("#202226") else Color.parseColor("#F3F4F6"))
+            setStroke(
+                dp(1.2f).toInt(),
+                if (darkMode) Color.parseColor("#3A3D42") else Color.parseColor("#E5E7EB"),
+            )
         }
         setOnClickListener { showManualImeiDialog() }
         layoutParams = FrameLayout.LayoutParams(
@@ -287,7 +291,7 @@ class QrScanActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24f).toInt(), dp(22f).toInt(), dp(24f).toInt(), dp(8f).toInt())
             addView(TextView(this@QrScanActivity).apply {
-                text = "手动添加 TBOX"
+                text = "手动添加 4G/GPS 模块"
                 textSize = 20f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(primaryText)
@@ -300,7 +304,7 @@ class QrScanActivity : Activity() {
             })
         }
         val input = EditText(this).apply {
-            hint = "请输入 TBOX IMEI"
+            hint = "请输入 4G/GPS 模块 IMEI"
             inputType = InputType.TYPE_CLASS_NUMBER
             isSingleLine = true
             setTextColor(primaryText)
@@ -383,7 +387,7 @@ class QrScanActivity : Activity() {
 /**
  * 纯白底色大圆角 + Canvas 动态光效遮罩视图（零第三方依赖，硬件加速稳定）
  */
-class ScanCanvasOverlayView(context: Context) : View(context) {
+class ScanCanvasOverlayView(context: Context, private val darkMode: Boolean = false) : View(context) {
     private val scanBoxRect = RectF()
     private val maskPath = Path()
     private val clipPath = Path()

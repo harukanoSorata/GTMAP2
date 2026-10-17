@@ -70,7 +70,7 @@ class VehicleBindingService(
             if (module != null) break
         }
         val resolvedModule = module ?: return
-        check(resolvedModule.vehicleId == vehicleId) { "TBOX 不属于当前车辆" }
+        check(resolvedModule.vehicleId == vehicleId) { "4G/GPS 模块 不属于当前车辆" }
         device.modelCode?.trim()?.takeIf { it.isNotEmpty() }?.let { model ->
             repository.updateModuleIdentity(resolvedModule.id, model, profileKeyForModel(model))
         }
@@ -179,33 +179,33 @@ class VehicleBindingService(
         // TBOX is server-owned hardware. A local garage scope can survive logout,
         // but it must not be used to create a new TBOX relation without auth.
         if (!publishToCloud || accountScope == VehicleIdentity.GUEST_ACCOUNT_ID) {
-            throw VehicleBindingException("绑定 TBOX 前需要先注册或登录账号")
+            throw VehicleBindingException("绑定 4G/GPS 模块 前需要先注册或登录账号")
         }
         val cloud = cloudRepository
-            ?: throw VehicleBindingException("TBOX 云端绑定服务不可用")
+            ?: throw VehicleBindingException("4G/GPS 模块 云端绑定服务不可用")
         val keys = buildList {
             device.imei.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_IMEI:$it") }
             device.id.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_ID:${it.uppercase()}") }
             device.moduleSn.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_SN:${it.uppercase()}") }
         }
         val key = keys.firstOrNull()
-            ?: throw VehicleBindingException("TBOX 缺少有效设备标识")
+            ?: throw VehicleBindingException("4G/GPS 模块 缺少有效设备标识")
         if (context is AddDeviceContext.AttachToVehicle) {
             validateHostCompatibility(context.vehicleId, VehicleHostIdentity.fromTbox(device))
         }
         val existing = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
         existing?.let {
             if (context is AddDeviceContext.AttachToVehicle && existing.vehicleId != context.vehicleId) {
-                throw VehicleBindingException("该 TBOX 已绑定到当前账号的其他车辆，不能重复添加")
+                throw VehicleBindingException("该 4G/GPS 模块 已绑定到当前账号的其他车辆，不能重复添加")
             }
             val syncResult = cloud.sync(accountScope)
             val freshModule = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
             val persisted = freshModule?.serverModuleId?.isNotBlank() == true
             if (!persisted) {
-                throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "TBOX 云端绑定未完成，请确认设备未被其他账号绑定")
+                throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
             }
             val freshVehicle = freshModule?.vehicleId?.let { repository.vehicleForId(it) }
-                ?: throw VehicleBindingException("TBOX 云端车辆未生成")
+                ?: throw VehicleBindingException("4G/GPS 模块 云端车辆未生成")
             return VehicleBindingOutcome(freshVehicle, createdVehicle = false)
         }
 
@@ -262,7 +262,7 @@ class VehicleBindingService(
         val freshModule = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
         val freshVehicle = freshModule?.vehicleId?.let { repository.vehicleForId(it) }
         if (freshModule?.serverModuleId.isNullOrBlank() || freshVehicle?.serverVehicleId.isNullOrBlank()) {
-            throw VehicleBindingException("TBOX 云端建档后未取得服务器模块标识")
+            throw VehicleBindingException("4G/GPS 模块 云端建档后未取得服务器模块标识")
         }
         return VehicleBindingOutcome(freshVehicle!!, createdVehicle = context is AddDeviceContext.CreateVehicle)
     }
@@ -281,7 +281,7 @@ class VehicleBindingService(
         }
         val module = aggregate.modules.firstOrNull {
             it.id == moduleId && it.type == VehicleModuleType.TBOX
-        } ?: throw VehicleBindingException("当前车辆未绑定 TBOX")
+        } ?: throw VehicleBindingException("当前车辆未绑定 4G/GPS 模块")
 
         return detachAndPruneEmptyVehicle(accountScope, aggregate, module, publishToCloud)
     }
@@ -393,7 +393,7 @@ class VehicleBindingService(
                     repository.findModuleByHardwareKey(accountScope, hardwareKey)?.serverModuleId?.isNotBlank() == true
                 if (!persisted) {
                     repository.detachModuleAndDeleteIfEmpty(outcome.vehicle.id, moduleId)
-                    throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "TBOX 云端绑定未完成，请确认设备未被其他账号绑定")
+                    throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
                 }
             }
         }

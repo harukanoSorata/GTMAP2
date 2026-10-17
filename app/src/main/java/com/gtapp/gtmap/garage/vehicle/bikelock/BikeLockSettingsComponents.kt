@@ -4,6 +4,7 @@
  * 边界：厂商车锁页；各厂商保持独立，DW 为基线。
  */
 package com.gtapp.gtmap.garage.vehicle.bikelock
+import com.gtapp.gtmap.ui.component.GtBottomSheet
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import android.graphics.BitmapFactory
 import android.location.Location
@@ -147,7 +148,7 @@ internal fun BikeLockStatusStrip(
             add(Triple(Icons.Default.PowerSettingsNew, if (args.poweredOn == true) "车辆上电" else "车辆断电", args.poweredOn == true))
         }
         if (args.hasTboxModule) {
-            add(Triple(Icons.Default.SignalCellularAlt, if (args.tboxOnline) "TBOX在线" else "TBOX离线", args.tboxOnline))
+            add(Triple(Icons.Default.SignalCellularAlt, if (args.tboxOnline) "4G/GPS 模块在线" else "4G/GPS 模块离线", args.tboxOnline))
         }
         if (args.hasVehicleControlModule) {
             add(
@@ -269,8 +270,8 @@ internal fun BikeLockSettingsPage(
             BikeLockSettingsRow(Icons.Default.Refresh, "投屏仪表重配", "重新配对并绑定当前车辆的仪表", args.darkMode, args.onBindInstrument)
         }
         if (hasTboxModule) {
-            BikeLockSettingsRow(Icons.Default.SignalCellularAlt, "TBOX 管理", "管理当前车辆的定位模块", args.darkMode, onManageTbox)
-            BikeLockSettingsRow(Icons.Default.Refresh, "TBOX 重配", "重新配对并绑定当前车辆的 TBOX", args.darkMode, args.onBindTbox)
+            BikeLockSettingsRow(Icons.Default.SignalCellularAlt, "4G/GPS 模块 管理", "管理当前车辆的定位模块", args.darkMode, onManageTbox)
+            BikeLockSettingsRow(Icons.Default.Refresh, "4G/GPS 模块 重配", "重新配对并绑定当前车辆的 4G/GPS 模块", args.darkMode, args.onBindTbox)
         }
     }
 }
@@ -436,11 +437,12 @@ internal fun BikeLockReconfigurationRow(
     modifier: Modifier = Modifier
 ) {
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
+    var confirm by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
-            .clickable { args.onSendCommand(command, value) }
+            .clickable { confirm = true }
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -458,6 +460,40 @@ internal fun BikeLockReconfigurationRow(
             tint = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
             modifier = Modifier.size(20.dp)
         )
+    }
+    if (confirm) {
+        GtBottomSheet(darkMode = args.darkMode, onDismiss = { confirm = false }) {
+            Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "此操作会重新配对，并可能覆盖当前已配对的遥控器/NFC。是否继续？",
+                color = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { confirm = false },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (args.darkMode) Color(0xFF2A2D33) else Color(0xFFF3F4F6),
+                        contentColor = if (args.darkMode) Color.White else Color(0xFF374151),
+                    ),
+                ) { Text("取消", fontWeight = FontWeight.SemiBold) }
+                Button(
+                    onClick = {
+                        confirm = false
+                        args.onSendCommand(command, value)
+                    },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                ) { Text("确认重配", fontWeight = FontWeight.SemiBold) }
+            }
+        }
     }
 }
 
