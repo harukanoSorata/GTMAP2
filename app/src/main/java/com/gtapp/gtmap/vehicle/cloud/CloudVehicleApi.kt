@@ -1,13 +1,10 @@
 package com.gtapp.gtmap.vehicle.cloud
 
 import android.content.Context
-import com.gtapp.gtmap.BuildConfig
 import com.gtapp.gtmap.SettingsStore
+import com.gtapp.gtmap.core.net.GtHttpClient
+import com.gtapp.gtmap.core.net.GtHttpException
 import com.gtapp.gtmap.vehicle.domain.VehicleModuleType
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,6 +23,8 @@ data class CloudModulePayload(
 class CloudVehicleException(val code: String?, message: String) : IllegalStateException(message)
 
 internal class CloudVehicleApi(private val context: Context) {
+    private val client = GtHttpClient()
+
     fun sync(localVehicles: JSONArray): JSONArray =
         dataArray(request("POST", "/api/gt/app/vehicles/sync", JSONObject().put("vehicles", localVehicles)))
 
@@ -52,52 +51,29 @@ internal class CloudVehicleApi(private val context: Context) {
         dataObject(request("GET", "/api/gt/app/commands/$commandId"))
 
     private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
-        val connection = (URL(BuildConfig.GT_API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 8_000
-            readTimeout = 12_000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer ${SettingsStore.getRemoteToken(context)}")
-            if (body != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
+        val result = try {
+            client.request(
+                method = method,
+                path = path,
+                body = body,
+                token = SettingsStore.getRemoteToken(context),
+                connectTimeoutMs = 8_000,
+                readTimeoutMs = 12_000,
+            )
+        } catch (error: GtHttpException) {
+            val code = if (error.code == "NOT_FOUND") "VEHICLE_NOT_FOUND" else error.code
+            throw CloudVehicleException(code, error.message ?: "云端车辆请求失败")
         }
-        try {
-            body?.let { value ->
-                connection.outputStream.use { it.write(value.toString().toByteArray(Charsets.UTF_8)) }
-            }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() } }.orEmpty()
-            if (text.isBlank()) {
-                val code = when (status) {
-                    401 -> "TOKEN_EXPIRED"
-                    403 -> "AUTH_REQUIRED"
-                    404 -> "VEHICLE_NOT_FOUND"
-                    in 500..599 -> "SERVER_UNAVAILABLE"
-                    else -> "EMPTY_RESPONSE"
-                }
-                throw CloudVehicleException(code, "服务器返回空响应（HTTP $status）")
-            }
-            val result = runCatching { JSONObject(text) }.getOrElse {
-                throw CloudVehicleException(if (status in 500..599) "SERVER_UNAVAILABLE" else "INVALID_RESPONSE", "服务器返回了无效响应")
-            }
-            if (status == 401) throw CloudVehicleException("TOKEN_EXPIRED", "登录凭证已失效")
-            if (status == 403) throw CloudVehicleException("AUTH_REQUIRED", "当前账号无权访问")
-            val codeNumber = result.optInt("code", -1)
-            val codeText = result.optString("code").trim()
-            val ok = result.optBoolean("ok", false) || codeNumber == 0 || codeText == "0"
-            if (!ok) {
-                throw CloudVehicleException(
-                    result.optString("code").takeIf { it.isNotBlank() },
-                    result.optString("message").ifBlank { result.optString("error").ifBlank { "云端车辆请求失败" } },
-                )
-            }
-            return result
-        } finally {
-            connection.disconnect()
+        val codeNumber = result.optInt("code", -1)
+        val codeText = result.optString("code").trim()
+        val ok = result.optBoolean("ok", false) || codeNumber == 0 || codeText == "0"
+        if (!ok) {
+            throw CloudVehicleException(
+                result.optString("code").takeIf { it.isNotBlank() },
+                result.optString("message").ifBlank { result.optString("error").ifBlank { "云端车辆请求失败" } },
+            )
         }
+        return result
     }
 
     private fun dataArray(result: JSONObject): JSONArray = when (val data = result.opt("data")) {

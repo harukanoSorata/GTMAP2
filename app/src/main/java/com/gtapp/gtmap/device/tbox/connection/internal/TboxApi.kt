@@ -1,13 +1,10 @@
 package com.gtapp.gtmap.device.tbox.connection.internal
 
 import android.content.Context
-import com.gtapp.gtmap.BuildConfig
 import com.gtapp.gtmap.SettingsStore
+import com.gtapp.gtmap.core.net.GtHttpClient
+import com.gtapp.gtmap.core.net.GtHttpException
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -17,28 +14,22 @@ class TboxApiException(val code: String?, message: String) : IllegalStateExcepti
 
 /** App-facing GT API. It never exposes ThingsPanel credentials to the client. */
 object TboxApi {
+    private val client = GtHttpClient()
+
     private fun request(context: Context, method: String, path: String, body: JSONObject? = null): JSONObject {
-        val connection = (URL(BuildConfig.GT_API_BASE_URL + path).openConnection() as HttpURLConnection).apply {
-            requestMethod = method; connectTimeout = 8000; readTimeout = 12000
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer ${SettingsStore.getRemoteToken(context)}")
-            if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json; charset=utf-8") }
+        return try {
+            client.request(
+                method = method,
+                path = path,
+                body = body,
+                token = SettingsStore.getRemoteToken(context),
+                connectTimeoutMs = 8_000,
+                readTimeoutMs = 12_000,
+                notFoundCode = "TBOX_NOT_FOUND",
+            )
+        } catch (error: GtHttpException) {
+            throw TboxApiException(error.code, error.message ?: "TBOX 请求失败")
         }
-        try {
-            body?.let { connection.outputStream.use { output -> output.write(it.toString().toByteArray(Charsets.UTF_8)) } }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { reader -> reader.readText() } }.orEmpty()
-            if (text.isBlank()) {
-                val code = when (status) { 401 -> "TOKEN_EXPIRED"; 403 -> "AUTH_REQUIRED"; 404 -> "TBOX_NOT_FOUND"; in 500..599 -> "SERVER_UNAVAILABLE"; else -> "EMPTY_RESPONSE" }
-                throw TboxApiException(code, "服务器返回空响应（HTTP $status）")
-            }
-            val result = runCatching { JSONObject(text) }.getOrElse { throw TboxApiException("INVALID_RESPONSE", "服务器返回了无效响应") }
-            if (status == 401) throw TboxApiException("TOKEN_EXPIRED", "登录凭证已失效")
-            if (status == 403) throw TboxApiException("AUTH_REQUIRED", "当前账号无权访问")
-            if (status == 404) throw TboxApiException("TBOX_NOT_FOUND", "TBOX 不存在或未绑定")
-            return result
-        } finally { connection.disconnect() }
     }
 
     fun list(context: Context): List<TboxDevice> {
