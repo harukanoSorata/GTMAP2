@@ -162,12 +162,12 @@ class MainActivity : ComponentActivity() {
         Manifest.permission.ACCESS_FINE_LOCATION,
         Manifest.permission.ACCESS_COARSE_LOCATION
     )
-    private var bikeLockBondReceiverRegistered = false
-    private var awaitingBikeLockSystemPairing = false
-    private var pendingBikeLockBondAddress: String? = null
-    private var bikeLockPairingSheet: BikeLockPairingBottomSheet? = null
+    internal var bikeLockBondReceiverRegistered = false
+    internal var awaitingBikeLockSystemPairing = false
+    internal var pendingBikeLockBondAddress: String? = null
+    internal var bikeLockPairingSheet: BikeLockPairingBottomSheet? = null
 
-    private val bikeLockBondReceiver = object : BroadcastReceiver() {
+    internal val bikeLockBondReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
             val device = intent.bluetoothDeviceExtra(BluetoothDevice.EXTRA_DEVICE) ?: return
@@ -202,7 +202,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val bikeLockAssociationLauncher =
+    internal val bikeLockAssociationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode != Activity.RESULT_OK) {
                 awaitingBikeLockSystemPairing = false
@@ -1991,163 +1991,6 @@ class MainActivity : ComponentActivity() {
             bikeLockBondReceiverRegistered = false
         }
         super.onDestroy()
-    }
-
-    private fun registerBikeLockBondReceiver() {
-        if (bikeLockBondReceiverRegistered) return
-        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.registerReceiver(
-                    this,
-                    bikeLockBondReceiver,
-                    filter,
-                    ContextCompat.RECEIVER_EXPORTED
-                )
-            } else {
-                registerReceiver(bikeLockBondReceiver, filter)
-            }
-            bikeLockBondReceiverRegistered = true
-        }
-    }
-
-    private fun offerSystemBikeLockForAdding(lock: BikeLockDevice) {
-        awaitingBikeLockSystemPairing = false
-        val saved = FormalDeviceModules.importBondedBikeLock(lock)
-        if (saved != null) {
-            // 配对流程完成后直接连接并写入车库，不再用可取消弹窗拦截旧车。
-            FormalDeviceModules.connectSavedBikeLock(saved)
-        }
-    }
-
-    private fun showBikeLockPairingSettingsFallback(message: String) {
-        awaitingBikeLockSystemPairing = false
-        pendingBikeLockBondAddress = null
-        showPrompt(
-            AppPromptState(
-                title = "系统配对不可用",
-                message = message,
-                tone = AppPromptTone.Warning,
-                confirmLabel = "打开蓝牙设置",
-                dismissLabel = "取消",
-                onConfirm = {
-                    awaitingBikeLockSystemPairing = true
-                    openBluetoothSettings()
-                }
-            )
-        )
-    }
-
-    private fun startBikeLockPairingSheet(onBonded: (BikeLockDevice) -> Unit = ::offerSystemBikeLockForAdding) {
-        if (isFinishing || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 && isDestroyed)) return
-        bikeLockPairingSheet?.dismiss()
-        val sheet = BikeLockPairingBottomSheet(this) { device ->
-            onBonded(device)
-        }
-        bikeLockPairingSheet = sheet
-        sheet.setOnDismissListener {
-            if (bikeLockPairingSheet === sheet) bikeLockPairingSheet = null
-        }
-        sheet.show()
-    }
-
-    private fun startSystemBikeLockPairing() {
-        if (missingBikeLockRuntimePermissions().isNotEmpty()) {
-            showPrompt(
-                AppPromptState(
-                    title = "需要蓝牙权限",
-                    message = "请允许附近设备权限后再配对蓝牙车锁。",
-                    tone = AppPromptTone.Warning
-                )
-            )
-            return
-        }
-        val adapter = getSystemService(BluetoothManager::class.java)?.adapter
-        if (adapter?.isEnabled != true) {
-            showPrompt(
-                AppPromptState(
-                    title = "请先开启蓝牙",
-                    message = "开启系统蓝牙后再开始配对。",
-                    tone = AppPromptTone.Warning,
-                    confirmLabel = "打开蓝牙设置",
-                    dismissLabel = "取消",
-                    onConfirm = { openBluetoothSettings() }
-                )
-            )
-            return
-        }
-
-        awaitingBikeLockSystemPairing = true
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            showBikeLockPairingSettingsFallback("当前系统不支持应用内设备选择，请在蓝牙设置中完成配对。")
-            return
-        }
-
-        val manager = getSystemService(CompanionDeviceManager::class.java)
-        if (manager == null) {
-            showBikeLockPairingSettingsFallback("当前手机无法打开应用内蓝牙设备选择器。")
-            return
-        }
-
-        val requestBuilder = AssociationRequest.Builder()
-            .addDeviceFilter(
-                BluetoothDeviceFilter.Builder()
-                    .setNamePattern(Pattern.compile("^(DEV|CAR|YAKA).*", Pattern.CASE_INSENSITIVE))
-                    .build()
-            )
-        runCatching { ParcelUuid.fromString(BikeLockProtocol.SERVICE_UUID) }
-            .getOrNull()
-            ?.let { serviceUuid ->
-                requestBuilder.addDeviceFilter(
-                    BluetoothDeviceFilter.Builder()
-                        .addServiceUuid(serviceUuid, null)
-                        .build()
-                )
-            }
-        val request = requestBuilder
-            .setSingleDevice(true)
-            .build()
-
-        runCatching {
-            manager.associate(
-                request,
-                object : CompanionDeviceManager.Callback() {
-                    override fun onDeviceFound(chooserLauncher: android.content.IntentSender) {
-                        runCatching {
-                            bikeLockAssociationLauncher.launch(
-                                IntentSenderRequest.Builder(chooserLauncher).build()
-                            )
-                        }.onFailure {
-                            showBikeLockPairingSettingsFallback("系统设备选择器无法启动，请在蓝牙设置中完成配对。")
-                        }
-                    }
-
-                    override fun onFailure(error: CharSequence?) {
-                        showBikeLockPairingSettingsFallback(
-                            error?.takeIf { it.isNotBlank() }?.toString()
-                                ?: "系统未能打开蓝牙设备选择器。"
-                        )
-                    }
-                },
-                Handler(Looper.getMainLooper())
-            )
-        }.onFailure {
-            showBikeLockPairingSettingsFallback("系统设备选择器启动失败，请在蓝牙设置中完成配对。")
-        }
-    }
-
-    private fun offerNewlyBondedBikeLockIfAvailable() {
-        if (missingBikeLockRuntimePermissions().isNotEmpty()) return
-        FormalDeviceModules.syncBondedLocks()
-    }
-
-    private fun Intent.bluetoothDeviceExtra(key: String): BluetoothDevice? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            getParcelableExtra(key, BluetoothDevice::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            getParcelableExtra(key)
-        }
     }
 
     internal fun openBluetoothSettings() =
