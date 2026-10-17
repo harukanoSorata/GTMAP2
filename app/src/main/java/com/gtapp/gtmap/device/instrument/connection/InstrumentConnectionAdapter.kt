@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.util.Locale
+import com.gtapp.gtmap.device.core.DeviceConnectionSource
 
 /**
  * Connection bridge for the existing instrument provisioning/LAN coordinator.
@@ -314,3 +315,6 @@ internal class InstrumentConnectionAdapter(
     }
 
 }
+
+/** Connection boundary for the projection-instrument product. */
+interface InstrumentConnectionPort : DeviceConnectionSource

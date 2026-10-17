@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import com.gtapp.gtmap.device.core.DevicePairingSource
 
 /**
  * Adapter for the legacy instrument provisioning coordinator.
@@ -263,4 +264,21 @@ internal class InstrumentPairingAdapter(
         }
         return DeviceError(code, detail, retryable = code in setOf(DeviceErrorCode.CONNECTION_TIMEOUT, DeviceErrorCode.GATT_ERROR))
     }
+}
+
+/** Validated payload printed by a GT投屏仪表. */
+data class InstrumentPairingCode(
+    val deviceId: String,
+    val wifiMac: String,
+    val bleMac: String,
+    val version: Int,
+)
+
+/** Pairing boundary for the projection-instrument product. */
+interface InstrumentPairingPort : DevicePairingSource {
+    /** Runs the existing QR/hotspot/BLE provisioning flow for one validated payload. */
+    suspend fun pair(
+        payload: InstrumentPairingCode,
+        request: DevicePairingRequest = DevicePairingRequest(),
+    ): DevicePairingResult
 }

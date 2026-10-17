@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import java.util.Locale
+import com.gtapp.gtmap.device.core.DeviceConnectionSource
 
 /**
  * M4 bridge for the existing bike-lock coordinator.
@@ -318,4 +319,14 @@ internal class BikeLockConnectionAdapter(
             DeviceErrorCode.DISCONNECTED,
         )
     }
+}
+
+/** Connection boundary for the bike-lock product. */
+interface BikeLockConnectionPort : DeviceConnectionSource {
+    /** Sends one already-connected protocol command to this exact lock. */
+    suspend fun sendCommand(
+        target: DeviceConnectionTarget,
+        command: Int,
+        payload: ByteArray = byteArrayOf(),
+    ): Result<Boolean>
 }

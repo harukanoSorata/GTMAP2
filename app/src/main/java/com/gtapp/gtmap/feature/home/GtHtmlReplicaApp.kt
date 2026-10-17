@@ -1,4 +1,5 @@
 package com.gtapp.gtmap
+
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
@@ -228,6 +229,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.gtapp.gtmap.vehicle.ui.GarageUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2133,3 +2135,32 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     }
 }
 
+internal fun buildGarageVehicles(
+    garageState: GarageUiState,
+    selectedActiveBikeLock: BikeLockSavedDevice?,
+    bikeLockState: BikeLockUiState,
+    tboxState: TboxUiState,
+): List<GarageVehicleUi> = garageState.vehicles.map { vehicle ->
+                    val lockAddress = vehicle.bikeLockAddress
+                    val lockConnected = lockAddress != null &&
+                        lockAddress.equals(selectedActiveBikeLock?.address, ignoreCase = true) &&
+                        bikeLockState.isReady
+                    val tboxConnected = vehicle.tboxHardwareKey?.let { key ->
+                        val id = key.substringAfter("TBOX_ID:", "").takeIf { it != key }
+                        id != null && tboxState.devices.any { it.id == id && it.online }
+                    } == true
+                    GarageVehicleUi(
+                        id = vehicle.id,
+                        name = garageDisplayName(vehicle.displayName ?: vehicle.displayCode),
+                        modelLabel = vehicle.profileKey.orEmpty(),
+                        connectionLabel = when {
+                            lockConnected -> "已连接"
+                            tboxConnected -> "在线"
+                            vehicle.moduleTypes.isNotEmpty() -> "已添加"
+                            else -> "未配置"
+                        },
+                        connected = lockConnected || tboxConnected,
+                        bikeLockAddress = lockAddress,
+                        moduleTypes = vehicle.moduleTypes,
+                    )
+                }

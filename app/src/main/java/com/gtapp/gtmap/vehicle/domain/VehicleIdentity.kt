@@ -1,5 +1,7 @@
 package com.gtapp.gtmap.vehicle.domain
 
+
+
 /** Rules shared by the local vehicle database and legacy migration. */
 object VehicleIdentity {
     const val GUEST_ACCOUNT_ID = "guest"
@@ -13,4 +15,9 @@ object VehicleIdentity {
     }
 
     fun normalizeHardwareKey(value: String): String = value.trim().uppercase()
+}
+
+sealed interface AddDeviceContext {
+    data object CreateVehicle : AddDeviceContext
+    data class AttachToVehicle(val vehicleId: String) : AddDeviceContext
 }

@@ -1,4 +1,5 @@
 package com.gtapp.gtmap
+
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
@@ -917,4 +918,426 @@ private fun DisabledFeatureRowReplica(
         }
         DisabledSwitchReplica(darkMode = darkMode)
     }
+}
+
+@Composable
+internal fun AdvancedWarningModalReplica(
+    darkMode: Boolean,
+    countdown: Int,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val confirmEnabled = countdown == 0 && checked
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+            .nightSurfaceBorder(darkMode, RoundedCornerShape(28.dp))
+            .padding(24.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFEF4444), modifier = Modifier.size(34.dp))
+            Text(
+                text = "高危操作警告",
+                color = Color(0xFFDC2626),
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                modifier = Modifier.padding(top = 14.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .padding(top = 20.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (darkMode) Color(0xFF331010) else Color(0xFFFEF2F2))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "您即将进入的“高级选项”包含核心控制系统及底层协议参数。",
+                color = if (darkMode) Color(0xFFF3F4F6) else Color(0xFF6B7280),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Text(
+                text = "在未获得官方技术支持或厂商指导的情况下，擅自修改可能导致：",
+                color = if (darkMode) Color(0xFFF3F4F6) else Color(0xFF6B7280),
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Text(
+                text = "1. 设备死机或异常重启\n2. 投屏画面永久性卡顿或花屏\n3. 导航数据传输中断",
+                color = Color(0xFFEF4444),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 19.sp
+            )
+            Text(
+                text = "因违规操作产生的设备损坏与安全事故，需由用户自行承担后果。",
+                color = Color(0xFF9CA3AF),
+                fontSize = 10.sp,
+                lineHeight = 16.sp
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = Color(0xFFDC2626)
+                )
+            )
+            Text(
+                text = "我已知悉以上风险声明",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontSize = 14.sp,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Button(
+                onClick = onCancel,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFF3F4F6),
+                    contentColor = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF374151)
+                ),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("放弃进入", fontWeight = FontWeight.Bold)
+            }
+            Button(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (confirmEnabled) Color(0xFFDC2626) else Color(0xFFD1D5DB),
+                    contentColor = Color.White,
+                    disabledContainerColor = if (darkMode) Color(0xFF374151) else Color(0xFFD1D5DB),
+                    disabledContentColor = Color(0xFF6B7280)
+                ),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = if (countdown > 0) "确定 (${countdown}s)" else "确定",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PermissionManagerScreenReplica(
+    darkMode: Boolean,
+    items: List<ManagedPermissionUiItem>,
+    onBack: () -> Unit,
+    onEnablePermission: (ManagedPermissionType) -> Unit,
+    onDisablePermission: (ManagedPermissionType) -> Unit
+) {
+    val background = if (darkMode) HtmlReplicaColors.SurfaceDark else Color.White
+    val textColor = if (darkMode) Color.White else Color(0xFF111827)
+    val secondaryColor = if (darkMode) HtmlReplicaColors.SubtitleDark else Color(0xFF6B7280)
+    val dividerColor = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFE5E7EB)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(background)
+    ) {
+        Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = Icons.Default.ArrowBack,
+                    contentDescription = "返回",
+                    tint = textColor,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
+            Text(
+                text = "系统权限管理",
+                color = textColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 27.sp,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 26.dp)
+                .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp, bottom = 24.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "统一管理应用能力",
+                        color = textColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp
+                    )
+                    Text(
+                        text = "关闭权限后，相关功能会立即受限。部分权限需要前往系统设置完成更改。",
+                        color = secondaryColor,
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = dividerColor)
+
+            Spacer(modifier = Modifier.height(12.dp))
+            items.forEach { item ->
+                PermissionManagerRowReplica(
+                    darkMode = darkMode,
+                    item = item,
+                    onToggle = { enabled ->
+                        if (enabled) {
+                            onEnablePermission(item.type)
+                        } else {
+                            onDisablePermission(item.type)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionManagerRowReplica(
+    darkMode: Boolean,
+    item: ManagedPermissionUiItem,
+    onToggle: (Boolean) -> Unit
+) {
+    val textColor = if (darkMode) Color.White else Color(0xFF111827)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = permissionIcon(item.type),
+            contentDescription = null,
+            tint = textColor,
+            modifier = Modifier.size(29.dp)
+        )
+        Text(
+            text = item.title,
+            color = textColor,
+            fontWeight = FontWeight.Bold,
+            fontSize = 21.sp,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 20.dp, end = 12.dp)
+        )
+        Switch(
+            checked = item.granted,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = HtmlReplicaColors.Primary
+            )
+        )
+    }
+}
+
+private fun permissionIcon(type: ManagedPermissionType) =
+    when (type) {
+        ManagedPermissionType.Location -> Icons.Default.MyLocation
+        ManagedPermissionType.Camera -> Icons.Default.QrCodeScanner
+        ManagedPermissionType.BluetoothConnect -> Icons.Default.Bluetooth
+        ManagedPermissionType.NearbyDevices -> Icons.Default.Wifi
+        ManagedPermissionType.Notifications -> Icons.Default.Description
+        ManagedPermissionType.NotificationAccess -> Icons.Default.Description
+    }
+
+@Composable
+internal fun OtaUpdateCardReplica(
+    darkMode: Boolean,
+    pairingState: PairingUiState,
+    otaUpdateState: OtaUpdateUiState,
+    onSelectOtaFile: () -> Unit,
+    onUploadOtaFile: () -> Unit
+) {
+    val targetText = pairingState.discoveredIp?.let { "目标 $it:37024" } ?: "未发现投屏仪表"
+    val progressFraction = (otaUpdateState.progressPercent.coerceIn(0, 100) / 100f)
+    val stageColor = otaStageColor(otaUpdateState.stage)
+    val canUpload = otaUpdateState.selectedFileName != null &&
+        !otaUpdateState.busy &&
+        pairingState.discoveredIp != null
+
+    HtmlCard(darkMode = darkMode) {
+        SectionTitle(text = "OTA 升级")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onSelectOtaFile,
+                enabled = !otaUpdateState.busy,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HtmlReplicaColors.Primary,
+                    contentColor = Color.White,
+                    disabledContainerColor = Color(0xFFD1D5DB),
+                    disabledContentColor = Color(0xFF6B7280)
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(imageVector = Icons.Default.Description, contentDescription = null)
+                    Text("选择 OTA 文件", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Button(
+                onClick = onUploadOtaFile,
+                enabled = canUpload,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (canUpload) HtmlReplicaColors.Primary else Color(0xFFE5E7EB),
+                    contentColor = if (canUpload) Color.White else Color(0xFF9CA3AF),
+                    disabledContainerColor = Color(0xFFE5E7EB),
+                    disabledContentColor = Color(0xFF9CA3AF)
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(imageVector = Icons.Default.PowerSettingsNew, contentDescription = null)
+                    Text("确认上传", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (darkMode) Color(0xFF151515) else Color(0xFFF9FAFB))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = otaUpdateState.statusText,
+                color = stageColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp
+            )
+            Text(
+                text = targetText,
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp
+            )
+            otaUpdateState.selectedFileName?.let { name ->
+                Text(
+                    text = "$name · ${formatOtaBytes(otaUpdateState.selectedFileSize)}",
+                    color = if (darkMode) Color.White else Color(0xFF111827),
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            otaUpdateState.sha256?.let { sha ->
+                Text(
+                    text = "SHA256 ${sha.take(12)}...${sha.takeLast(8)}",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (otaUpdateState.stage == OtaUpdateStage.Uploading ||
+                otaUpdateState.stage == OtaUpdateStage.Verifying ||
+                otaUpdateState.stage == OtaUpdateStage.Completed
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (darkMode) Color(0xFF2A2A2A) else Color(0xFFE5E7EB))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(progressFraction)
+                            .background(stageColor)
+                    )
+                }
+                Text(
+                    text = "${otaUpdateState.progressPercent}% · ${formatOtaBytes(otaUpdateState.sentBytes)} / ${formatOtaBytes(otaUpdateState.selectedFileSize)}",
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 11.sp
+                )
+            }
+            otaUpdateState.errorDetail?.takeIf { it.isNotBlank() }?.let { detail ->
+                Text(
+                    text = detail,
+                    color = Color(0xFFEF4444),
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+private fun otaStageColor(stage: OtaUpdateStage): Color {
+    return when (stage) {
+        OtaUpdateStage.Completed -> Color(0xFF16A34A)
+        OtaUpdateStage.Error -> Color(0xFFEF4444)
+        OtaUpdateStage.Uploading,
+        OtaUpdateStage.Verifying -> HtmlReplicaColors.Primary
+        OtaUpdateStage.PreparingFile -> Color(0xFFF59E0B)
+        OtaUpdateStage.FileReady,
+        OtaUpdateStage.Idle -> Color(0xFF64748B)
+    }
+}
+
+private fun formatOtaBytes(bytes: Long): String {
+    if (bytes <= 0L) {
+        return "0 B"
+    }
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) {
+        return "${(kb * 10).roundToInt() / 10.0} KB"
+    }
+    val mb = kb / 1024.0
+    return "${(mb * 10).roundToInt() / 10.0} MB"
 }

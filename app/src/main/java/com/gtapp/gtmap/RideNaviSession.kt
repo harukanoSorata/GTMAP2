@@ -781,3 +781,29 @@ object RideNaviSession {
             "dest=${formatLatLng(destination)} selected=$selectedRouteId options=${routeOptions.map { it.routeId }}"
     }
 }
+
+internal fun RideNaviSession.viewSetSummary(): String {
+    return synchronized(viewLock) {
+        "required=$requiredLoadedViewId attached=${attachedViewIds.toList()} loaded=${loadedViewIds.toList()}"
+    }
+}
+
+internal fun RideNaviSession.routePathSummary(): String {
+    val navi = aMapNavi
+    return "mapKeys=${navi?.naviPaths?.keys?.toList()} currentPath=${navi?.naviPath != null}"
+}
+
+internal fun RideNaviSession.formatRouteResult(routeResult: AMapCalcRouteResult?): String {
+    routeResult ?: return "result=null"
+    return "errorCode=${routeResult.errorCode} desc=${routeResult.errorDescription} " +
+        "detail=${routeResult.errorDetail} calcType=${routeResult.calcRouteType} " +
+        "routeIds=${routeResult.routeid?.joinToString()}"
+}
+
+internal fun RideNaviSession.formatLatLng(point: NaviLatLng?): String {
+    return point?.let { "${it.latitude},${it.longitude}" } ?: "null"
+}
+
+internal fun RideNaviSession.formatLatLng(point: LatLng?): String {
+    return point?.let { "${it.latitude},${it.longitude}" } ?: "null"
+}

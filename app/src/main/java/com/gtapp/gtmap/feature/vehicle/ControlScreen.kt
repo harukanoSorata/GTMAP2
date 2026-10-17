@@ -1,4 +1,5 @@
 package com.gtapp.gtmap
+
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
@@ -601,3 +602,23 @@ private fun HtmlRouteCard(
 
 }
 
+@Composable
+internal fun RouteLoadingOverlay(darkMode: Boolean) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (darkMode) Color(0xE6121212) else Color(0xE6FFFFFF)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Default.Route, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(32.dp))
+            Text(
+                text = "正在规划多条路线...",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+        }
+    }
+}

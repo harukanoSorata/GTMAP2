@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.util.Locale
+import com.gtapp.gtmap.device.core.DeviceConnectionSource
 
 /**
  * Connection bridge for the HTTP/MQTT-backed TBOX coordinator.
@@ -245,3 +246,6 @@ internal class TboxConnectionAdapter(
         const val POLL_INTERVAL_MILLIS = 100L
     }
 }
+
+/** Connection boundary for the TBOX product. */
+interface TboxConnectionPort : DeviceConnectionSource

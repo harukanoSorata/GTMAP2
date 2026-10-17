@@ -1,4 +1,5 @@
 package com.gtapp.gtmap
+
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
@@ -228,6 +229,7 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.journeyapps.barcodescanner.ScanOptions
 
 @Composable
 internal fun ExpandableLikeRow(
@@ -483,3 +485,65 @@ private fun containsAnyReplica(text: String, vararg keywords: String): Boolean {
     return keywords.any { keyword -> text.contains(keyword) }
 }
 
+@Composable
+internal fun InstrumentProvisioningDialog(
+    darkMode: Boolean,
+    pairingState: PairingUiState,
+) {
+    CenterModal(
+        darkMode = darkMode,
+        onDismiss = {},
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "正在配网投屏仪表",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(34.dp),
+                color = HtmlReplicaColors.Primary,
+                strokeWidth = 3.dp,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = pairingStatusSummary(pairingState),
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 14.sp,
+            )
+            pairingState.phaseDetail?.takeIf { it.isNotBlank() }?.let { phase ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = phase,
+                    color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+internal fun buildPairingScanOptions(
+    prompt: String,
+    tboxOnly: Boolean = false,
+    instrumentOnly: Boolean = false,
+): ScanOptions {
+    return ScanOptions().apply {
+        setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+        setPrompt(prompt)
+        setBeepEnabled(false)
+        setCaptureActivity(QrScanActivity::class.java)
+        setOrientationLocked(true)
+        addExtra(QrScanActivity.EXTRA_TBOX_ONLY, tboxOnly)
+        addExtra(QrScanActivity.EXTRA_INSTRUMENT_ONLY, instrumentOnly)
+    }
+}

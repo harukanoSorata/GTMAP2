@@ -1,4 +1,5 @@
 package com.gtapp.gtmap
+
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
@@ -520,3 +521,320 @@ private fun AccountSecurityRowReplica(
     }
 }
 
+@Composable
+internal fun LoginModalReplica(
+    darkMode: Boolean,
+    initialPhone: String,
+    onClose: () -> Unit,
+    onLogin: (String, String, (String?) -> Unit) -> Unit,
+    onRegister: (String, String, String, String, (String?) -> Unit) -> Unit
+) {
+    var registerMode by rememberSaveable { mutableStateOf(initialPhone.isBlank()) }
+    var username by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf(initialPhone) }
+    var password by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+
+    fun submit() {
+        if (submitting) return
+        submitting = true
+        val done: (String?) -> Unit = { error ->
+            errorText = error
+            submitting = false
+        }
+        if (registerMode) {
+            onRegister(username, phone, password, confirmPassword, done)
+        } else {
+            onLogin(phone, password, done)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
+            .nightSurfaceBorder(darkMode, RoundedCornerShape(28.dp))
+            .padding(24.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(34.dp))
+            Text(
+                text = if (registerMode) "注册账号" else "账号登录",
+                color = if (darkMode) Color.White else Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                fontSize = 22.sp,
+                modifier = Modifier.padding(top = 14.dp)
+            )
+            Text(
+                text = "账号数据由杰创设备管理后台统一管理",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            LoginModeButtonReplica(
+                darkMode = darkMode,
+                label = "登录",
+                selected = !registerMode,
+                onClick = {
+                    registerMode = false
+                    errorText = null
+                },
+                modifier = Modifier.weight(1f)
+            )
+            LoginModeButtonReplica(
+                darkMode = darkMode,
+                label = "注册",
+                selected = registerMode,
+                onClick = {
+                    registerMode = true
+                    errorText = null
+                },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (registerMode) {
+            LocalAccountInputReplica(
+                darkMode = darkMode,
+                value = username,
+                onValueChange = {
+                    username = it.filter { ch -> ch in 'a'..'z' || ch in 'A'..'Z' || ch.isDigit() || ch == '_' }.take(64)
+                    errorText = null
+                },
+                placeholder = "请输入用户名（3-64位）",
+                leading = "用户",
+                modifier = Modifier.padding(top = 16.dp)
+            )
+        }
+
+        LocalAccountInputReplica(
+            darkMode = darkMode,
+            value = phone,
+            onValueChange = { value ->
+                phone = value.filter { it.isDigit() }.take(11)
+                errorText = null
+            },
+            placeholder = "请输入手机号",
+            leading = "+86",
+            keyboardType = KeyboardType.Phone,
+            modifier = Modifier.padding(top = if (registerMode) 12.dp else 16.dp)
+        )
+        LocalAccountInputReplica(
+            darkMode = darkMode,
+            value = password,
+            onValueChange = {
+                password = it
+                errorText = null
+            },
+            placeholder = "请输入密码",
+            password = true,
+            keyboardType = KeyboardType.Password,
+            modifier = Modifier.padding(top = 12.dp)
+        )
+        if (registerMode) {
+            LocalAccountInputReplica(
+                darkMode = darkMode,
+                value = confirmPassword,
+                onValueChange = {
+                    confirmPassword = it
+                    errorText = null
+                },
+                placeholder = "请再次输入密码",
+                password = true,
+                keyboardType = KeyboardType.Password,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+
+        if (!errorText.isNullOrBlank()) {
+            Text(
+                text = errorText.orEmpty(),
+                color = Color(0xFFEF4444),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+
+        Button(
+            onClick = { submit() },
+            shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = HtmlReplicaColors.Primary,
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp)
+        ) {
+            Text(
+                text = if (submitting) "请求中..." else if (registerMode) "注册并登录" else "登录",
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(
+            text = "暂不登录",
+            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .clickable { onClose() }
+                .padding(vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun LoginModeButtonReplica(
+    darkMode: Boolean,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(
+                when {
+                    selected -> if (darkMode) Color(0xFF1F2937) else Color.White
+                    else -> Color.Transparent
+                }
+            )
+            .clickable { onClick() }
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = when {
+                selected -> HtmlReplicaColors.Primary
+                darkMode -> HtmlReplicaColors.SubtitleDark
+                else -> HtmlReplicaColors.SubtitleLight
+            },
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun LocalAccountInputReplica(
+    darkMode: Boolean,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    leading: String? = null,
+    password: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        ),
+        cursorBrush = SolidColor(if (darkMode) Color(0xFFE5E7EB) else Color(0xFF111827)),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = ImeAction.Next
+        ),
+        modifier = modifier,
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFF9FAFB))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (leading != null) {
+                    Text(
+                        text = leading,
+                        color = if (darkMode) Color(0xFFD1D5DB) else Color(0xFF4B5563),
+                        fontWeight = FontWeight.Medium
+                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .width(1.dp)
+                            .height(20.dp)
+                            .background(if (darkMode) Color(0xFF4B5563) else Color(0xFFD1D5DB))
+                    )
+                }
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (value.isBlank()) {
+                        Text(
+                            text = placeholder,
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 14.sp
+                        )
+                    }
+                    innerTextField()
+                }
+            }
+        }
+    )
+}
+
+internal enum class LegalDocumentType(
+    val title: String,
+    val body: String
+) {
+    UserAgreement("用户协议", USER_AGREEMENT_TEXT),
+    PrivacyPolicy("隐私协议", PRIVACY_POLICY_TEXT)
+}
+
+@Composable
+internal fun LegalDocumentScreenReplica(
+    darkMode: Boolean,
+    document: LegalDocumentType,
+    onBack: () -> Unit
+) {
+    FullScreenPanel(
+        darkMode = darkMode,
+        title = document.title,
+        titleColor = if (darkMode) Color.White else Color(0xFF111827),
+        onBack = onBack
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp)
+                .padding(bottom = 32.dp)
+        ) {
+            // 协议正文由 docs 下的 md 文件同步维护，APP 内使用纯文本渲染以避免引入额外解析依赖。
+            Text(
+                text = document.body,
+                color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
+                fontSize = 14.sp,
+                lineHeight = 22.sp
+            )
+        }
+    }
+}

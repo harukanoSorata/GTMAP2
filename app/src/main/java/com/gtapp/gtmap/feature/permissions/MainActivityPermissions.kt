@@ -1,4 +1,5 @@
 package com.gtapp.gtmap
+
 import android.Manifest
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
@@ -862,3 +863,221 @@ internal fun MainActivity.openPermissionSettings(type: ManagedPermissionType) =
     SystemSettingsLauncher.openPermissionSettings(this, type)
 internal fun MainActivity.openAppDetailsSettings() =
     SystemSettingsLauncher.openAppDetailsSettings(this)
+
+internal fun containsAny(text: String, vararg keywords: String): Boolean {
+    return keywords.any { keyword -> text.contains(keyword) }
+}
+
+internal fun pairingPermissionMessage(missingPermissions: List<String>): String {
+    val names = missingPermissions.map { permission ->
+        when (permission) {
+            Manifest.permission.BLUETOOTH_CONNECT -> "蓝牙连接"
+            Manifest.permission.BLUETOOTH_SCAN -> "蓝牙扫描"
+            Manifest.permission.NEARBY_WIFI_DEVICES -> "附近设备"
+            Manifest.permission.ACCESS_FINE_LOCATION -> "精确定位"
+            else -> "必要"
+        }
+    }.distinct()
+    return "设备配网需要${names.joinToString("、")}权限。请在系统弹窗中点允许，APP 会继续完成配网。"
+}
+
+internal fun permissionTypeFor(missingPermissions: List<String>): ManagedPermissionType {
+    return when {
+        missingPermissions.contains(Manifest.permission.NEARBY_WIFI_DEVICES) ->
+            ManagedPermissionType.NearbyDevices
+        missingPermissions.contains(Manifest.permission.BLUETOOTH_SCAN) ->
+            ManagedPermissionType.BluetoothConnect
+        missingPermissions.contains(Manifest.permission.BLUETOOTH_CONNECT) ->
+            ManagedPermissionType.BluetoothConnect
+        missingPermissions.contains(Manifest.permission.ACCESS_FINE_LOCATION) ->
+            ManagedPermissionType.Location
+        else -> ManagedPermissionType.BluetoothConnect
+    }
+}
+
+internal fun permissionTitle(type: ManagedPermissionType): String {
+    return when (type) {
+        ManagedPermissionType.Location -> "定位权限"
+        ManagedPermissionType.Camera -> "相机权限"
+        ManagedPermissionType.BluetoothConnect -> "蓝牙连接"
+        ManagedPermissionType.NearbyDevices -> "附近设备"
+        ManagedPermissionType.Notifications -> "通知权限"
+        ManagedPermissionType.NotificationAccess -> "通知访问权"
+    }
+}
+
+internal fun permissionDisableWarning(type: ManagedPermissionType): String {
+    return when (type) {
+        ManagedPermissionType.Location -> "关闭后将无法定位当前位置，也无法正常算路和导航。"
+        ManagedPermissionType.Camera -> "关闭后将无法扫描设备二维码。"
+        ManagedPermissionType.BluetoothConnect -> "关闭后将无法通过蓝牙继续完成设备配对。"
+        ManagedPermissionType.NearbyDevices -> "关闭后将无法发现附近设备并完成连接。"
+        ManagedPermissionType.Notifications -> "关闭后后台投屏和前台服务提醒可能被系统终止。"
+        ManagedPermissionType.NotificationAccess -> "关闭后仪表将无法显示手机来电和当前播放音乐。"
+    }
+}
+
+/** Runtime permission queries shared by the Activity and feature hosts. */
+internal object PermissionQueries {
+    fun hasPermission(context: Context, permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    fun hasLocationPermission(context: Context, locationPermissions: Array<String>): Boolean =
+        locationPermissions.any { permission -> hasPermission(context, permission) }
+
+    fun hasFineLocationPermission(context: Context): Boolean =
+        hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+
+    fun missingPairingRuntimePermissions(context: Context): List<String> {
+        val permissions = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES)
+        ) {
+            permissions += Manifest.permission.NEARBY_WIFI_DEVICES
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT)
+        ) {
+            permissions += Manifest.permission.BLUETOOTH_CONNECT
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !hasPermission(context, Manifest.permission.BLUETOOTH_SCAN)
+        ) {
+            permissions += Manifest.permission.BLUETOOTH_SCAN
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU &&
+            !hasFineLocationPermission(context)
+        ) {
+            permissions += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        return permissions
+    }
+
+    fun missingBikeLockRuntimePermissions(context: Context): List<String> {
+        val permissions = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (!hasPermission(context, Manifest.permission.BLUETOOTH_CONNECT)) {
+                permissions += Manifest.permission.BLUETOOTH_CONNECT
+            }
+            if (!hasPermission(context, Manifest.permission.BLUETOOTH_SCAN)) {
+                permissions += Manifest.permission.BLUETOOTH_SCAN
+            }
+        } else if (!hasFineLocationPermission(context)) {
+            permissions += Manifest.permission.ACCESS_FINE_LOCATION
+        }
+        return permissions
+    }
+
+    fun permissionsFor(
+        type: ManagedPermissionType,
+        locationPermissions: Array<String>,
+    ): List<String> = when (type) {
+        ManagedPermissionType.Location -> locationPermissions.toList()
+        ManagedPermissionType.Camera -> listOf(Manifest.permission.CAMERA)
+        ManagedPermissionType.BluetoothConnect -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                listOf(
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                    Manifest.permission.BLUETOOTH_SCAN,
+                )
+            } else {
+                emptyList()
+            }
+        }
+        ManagedPermissionType.NearbyDevices -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+            } else {
+                emptyList()
+            }
+        }
+        ManagedPermissionType.Notifications -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                listOf(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                emptyList()
+            }
+        }
+        ManagedPermissionType.NotificationAccess -> emptyList()
+    }
+}
+
+/** Opens Android system settings pages without crashing when an OEM lacks the activity. */
+internal object SystemSettingsLauncher {
+    fun openPermissionSettings(context: Context, type: ManagedPermissionType) {
+        val intent = if (type == ManagedPermissionType.NotificationAccess &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+        ) {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        } else if (type == ManagedPermissionType.Notifications &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        ) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            )
+        }
+        launchIntentSafely(context, intent, fallback = { openAppDetailsSettings(context) })
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        launchIntentSafely(
+            context,
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            ),
+            fallback = { launchIntentSafely(context, Intent(Settings.ACTION_SETTINGS)) },
+        )
+    }
+
+    fun openBluetoothSettings(context: Context) {
+        launchIntentSafely(
+            context,
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
+            fallback = { launchIntentSafely(context, Intent(Settings.ACTION_SETTINGS)) },
+        )
+    }
+
+    fun openLocationSettings(context: Context) {
+        launchIntentSafely(
+            context,
+            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+            fallback = { launchIntentSafely(context, Intent(Settings.ACTION_SETTINGS)) },
+        )
+    }
+
+    fun openWirelessSettings(context: Context) {
+        launchIntentSafely(
+            context,
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            fallback = { launchIntentSafely(context, Intent(Settings.ACTION_SETTINGS)) },
+        )
+    }
+
+    fun launchIntentSafely(
+        context: Context,
+        intent: Intent,
+        fallback: (() -> Unit)? = null,
+        launcher: ((Intent) -> Unit)? = null,
+    ) {
+        val safeIntent = Intent(intent)
+        if (safeIntent.resolveActivity(context.packageManager) != null) {
+            runCatching {
+                if (launcher != null) {
+                    launcher(safeIntent)
+                } else {
+                    context.startActivity(safeIntent)
+                }
+            }.onFailure {
+                fallback?.invoke()
+            }
+        } else {
+            fallback?.invoke()
+        }
+    }
+}
