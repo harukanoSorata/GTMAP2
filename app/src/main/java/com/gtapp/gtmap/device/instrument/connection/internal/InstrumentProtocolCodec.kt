@@ -9,6 +9,7 @@ import com.gtapp.gtmap.device.instrument.pairing.InstrumentPairingCode
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.random.Random
+import com.gtapp.gtmap.screencast.ScreencastProtocol
 
 private const val BLE_CHUNK_DATA_BYTES = 14
 
@@ -149,3 +150,149 @@ private const val BLE_CHUNK_DATA_BYTES = 14
         }
     }
 
+enum class PairingStatus {
+    Idle,
+    StartingHotspot,
+    ConnectingBluetooth,
+    DiscoveringBluetoothService,
+    ProvisioningDevice,
+    BluetoothHandover,
+    WaitingForDevice,
+    DeviceReady,
+    LinkUnstable,
+    AutoReconnecting,
+    Error,
+}
+
+enum class RemoteDisplayMode(val wireValue: String) {
+    Ota("ota"),
+}
+
+enum class RemoteThemeMode(val wireValue: String) {
+    Day("day"),
+    Night("night"),
+    Auto("auto"),
+}
+
+data class RemoteThemeStatus(
+    val theme: RemoteThemeMode = RemoteThemeMode.Day,
+    val effectiveNight: Boolean = false,
+    val owner: String = "phone",
+    val seq: Long = 0L,
+    val lastUpdatedAtMillis: Long = 0L,
+)
+
+data class RemoteMapZoomStatus(
+    val zoomX10: Int = 160,
+    val seq: Long = 0L,
+    val owner: String = "esp32",
+    val lastUpdatedAtMillis: Long = 0L,
+)
+
+data class RemoteMapZoomCommand(
+    val deltaX10: Int = 0,
+    val seq: Long = 0L,
+    val source: String = "esp32",
+    val lastUpdatedAtMillis: Long = 0L,
+)
+
+data class PairingUiState(
+    val status: PairingStatus = PairingStatus.Idle,
+    val deviceId: String = "",
+    val wifiMac: String = "",
+    val bleMac: String = "",
+    val hotspotSsid: String = "",
+    val hotspotPassword: String = "",
+    val discoveredIp: String? = null,
+    val discoveredPort: Int = ScreencastProtocol.UDP_DATA_PORT,
+    val discoveryGeneration: Long = 0L,
+    val errorDetail: String? = null,
+    val phaseDetail: String? = null,
+    val deviceStatusText: String? = null,
+    val connectionRetryCount: Int = 0,
+    val lastSeenAtMillis: Long = 0L,
+    val rememberedDevices: List<RememberedInstrumentDevice> = emptyList(),
+    val remoteThemeStatus: RemoteThemeStatus = RemoteThemeStatus(),
+    val remoteMapZoomStatus: RemoteMapZoomStatus = RemoteMapZoomStatus(),
+    val remoteMapZoomCommand: RemoteMapZoomCommand = RemoteMapZoomCommand(),
+    val deviceFirmwareVersion: String? = null,
+    val deviceFirmwareBuild: Int? = null,
+    val deviceDisplayMode: String? = null,
+    val deviceBrightness: Int? = null,
+)
+
+internal fun parseDeviceStatus(raw: String): DeviceProvisioningStatus? {
+    val values = raw
+        .trim()
+        .split(';')
+        .mapNotNull { part ->
+            val eq = part.indexOf('=')
+            if (eq <= 0 || eq > part.lastIndex) {
+                return@mapNotNull null
+            }
+            part.substring(0, eq) to part.substring(eq + 1)
+        }
+        .toMap()
+    val state = values["state"].orEmpty()
+    if (state.isBlank()) {
+        return null
+    }
+    return DeviceProvisioningStatus(
+        state = state,
+        error = values["error"].orEmpty(),
+        session = values["session"].orEmpty(),
+        detail = values["detail"].orEmpty(),
+    )
+}
+
+internal fun DeviceProvisioningStatus.toPhaseText(): String {
+    return when (state) {
+        "BLE_ADVERTISING" -> "设备 BLE 正在等待配网"
+        "BLE_CONNECTED" -> "设备 BLE 已连接"
+        "RECEIVING" -> "设备正在接收配网数据"
+        "RECEIVED" -> "设备已收到配网信息"
+        "BLE_STOPPING" -> "设备正在关闭蓝牙，准备连接无线网络"
+        "LAST_WIFI_ERROR", "WIFI_FAILED" -> "设备无线网络连接失败，已回退蓝牙"
+        else -> detail.ifBlank { "设备状态：$state" }
+    }
+}
+
+internal fun DeviceProvisioningStatus.toUserFacingText(): String {
+    val readableError = error.takeIf { it.isNotBlank() && it != "NONE" }
+    val readableDetail = detail.takeIf { it.isNotBlank() }
+    return when {
+        state == "LAST_WIFI_ERROR" || state == "WIFI_FAILED" -> buildString {
+            append("投屏仪表无线网络连接失败")
+            if (readableError != null) {
+                append("：")
+                append(readableError)
+            }
+            if (readableDetail != null) {
+                append("（")
+                append(readableDetail)
+                append("）")
+            }
+        }
+        readableError != null -> "投屏仪表状态 $state：$readableError"
+        readableDetail != null -> "投屏仪表状态 $state：$readableDetail"
+        else -> "投屏仪表状态：$state"
+    }
+}
+
+internal fun DeviceProvisioningStatus.toHandoverFailureText(fallbackDetail: String): String {
+    if (!isBleFallbackAfterHandover()) {
+        return toUserFacingText()
+    }
+    return "$fallbackDetail；投屏仪表已回到蓝牙，但无线网络没有接入手机热点。请确认手机热点为 2.4GHz，必要时先关闭手机无线网络后重试"
+}
+
+internal fun DeviceProvisioningStatus.isBleFallbackAfterHandover(): Boolean {
+    return state == "BLE_CONNECTED" || state == "BLE_ADVERTISING"
+}
+
+internal data class DeviceProvisioningStatus(
+    val state: String,
+    val error: String,
+    val session: String,
+    val detail: String,
+)

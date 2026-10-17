@@ -82,6 +82,9 @@ import androidx.compose.ui.unit.sp
 import com.gtapp.gtmap.device.instrument.connection.internal.RemoteThemeMode
 import com.gtapp.gtmap.vehicle.domain.AddDeviceContext
 import com.gtapp.gtmap.vehicle.domain.VehicleModuleType
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.QrCodeScanner
 
 internal data class GarageVehicleUi(
     val id: String,
@@ -753,4 +756,138 @@ internal object GarageColors {
     val BorderDark = Color(0x3DFFFFFF)
     val SubtitleLight = Color(0xFF6B7280)
     val SubtitleDark = Color(0xFF9CA3AF)
+}
+
+@Composable
+internal fun AddDeviceScreen(
+    darkMode: Boolean,
+    context: AddDeviceContext = AddDeviceContext.CreateVehicle,
+    backHandlerEnabled: Boolean = true,
+    onBack: () -> Unit,
+    onScanCode: () -> Unit,
+    onSearchBluetooth: () -> Unit
+) {
+    BackHandler(enabled = backHandlerEnabled, onBack = onBack)
+    val background = if (darkMode) Color(0xFF111214) else Color(0xFFF2F4F7)
+    val titleColor = if (darkMode) Color.White else Color(0xFF111827)
+    val subtitleColor = if (darkMode) Color(0xFFA3A3A3) else Color(0xFF6B7280)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(background)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回车库",
+                    tint = titleColor,
+                    modifier = Modifier.size(27.dp)
+                )
+            }
+            Text(
+                text = "添加新设备",
+                color = titleColor,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+
+        Text(
+            text = "选择您身边的方式配对附近的智能硬件",
+            color = subtitleColor,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 24.dp)
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            AddDeviceOptionCard(
+                darkMode = darkMode,
+                icon = Icons.Default.QrCodeScanner,
+                title = "扫码连接",
+                description = "扫描投屏仪表或 TBOX 设备码，完成设备绑定。",
+                onClick = onScanCode
+            )
+            AddDeviceOptionCard(
+                darkMode = darkMode,
+                icon = Icons.Default.Bluetooth,
+                title = "蓝牙搜索",
+                description = "开启系统蓝牙，搜索并配对附近的蓝牙车锁。",
+                onClick = onSearchBluetooth
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddDeviceOptionCard(
+    darkMode: Boolean,
+    icon: ImageVector,
+    title: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    val cardColor = if (darkMode) Color(0xFF202226) else Color.White
+    val titleColor = if (darkMode) Color.White else Color(0xFF111827)
+    val subtitleColor = if (darkMode) Color(0xFFA3A3A3) else Color(0xFF6B7280)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 112.dp)
+            .nightSurfaceShadow(darkMode, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(cardColor)
+            .nightSurfaceBorder(darkMode, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = GarageColors.Primary,
+            modifier = Modifier.size(30.dp)
+        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 16.dp, end = 12.dp)
+        ) {
+            Text(
+                text = title,
+                color = titleColor,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = description,
+                color = subtitleColor,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                modifier = Modifier.padding(top = 5.dp)
+            )
+        }
+        Box(
+            modifier = Modifier.size(32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = subtitleColor,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
 }
