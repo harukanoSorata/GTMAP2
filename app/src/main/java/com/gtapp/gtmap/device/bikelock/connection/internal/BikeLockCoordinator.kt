@@ -946,19 +946,11 @@ internal object BikeLockCoordinator {
         }
     }
 
-    private fun ByteArray.toHexLog(): String = joinToString(" ") { "%02X".format(it.toInt() and 0xff) }
-
     private fun appendCommunicationLog(message: String) {
         val time = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(java.util.Date())
         _state.value = _state.value.copy(
             communicationLogs = (_state.value.communicationLogs + "$time  $message").takeLast(40)
         )
-    }
-
-    private fun sentCommand(frame: ByteArray): Int? = when {
-        frame.size < 3 -> null
-        frame[1].toInt() and 0xff == 0 -> frame[2].toInt() and 0xff
-        else -> frame[1].toInt() and 0xff
     }
 
     private fun sentMeaning(frame: ByteArray, command: Int?): String {
@@ -1213,16 +1205,4 @@ internal object BikeLockCoordinator {
             else -> "车锁连接没有完成${message?.let { "：$it" }.orEmpty()}（错误代码：CONNECTION_FAILED）"
         }
     }
-
-    private fun disconnectReason(code: String): String = when (code) {
-        "GATT_8" -> "车辆已离开蓝牙范围或连接超时（错误代码：GATT_8）"
-        "GATT_19" -> "车锁主动结束了蓝牙连接（错误代码：GATT_19）"
-        "GATT_22" -> "本次蓝牙连接被系统终止（错误代码：GATT_22）"
-        "GATT_133" -> "Android 蓝牙通信状态异常，正在重新连接（错误代码：GATT_133）"
-        else -> "车锁蓝牙连接已断开（错误代码：$code）"
-    }
-
-    private fun BikeLockSavedDevice.hasConfirmedIdentity(): Boolean =
-        !vehicleModelCode.isNullOrBlank() && !vehicleBrand.isNullOrBlank() &&
-            vehicleVersion != null && vehicleHostsUpVersion != null
 }
