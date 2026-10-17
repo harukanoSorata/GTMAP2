@@ -248,14 +248,6 @@ private data class ArrowListItem(
     val onClick: (() -> Unit)? = null
 )
 
-internal enum class LegalDocumentType(
-    val title: String,
-    val body: String
-) {
-    UserAgreement("用户协议", USER_AGREEMENT_TEXT),
-    PrivacyPolicy("隐私协议", PRIVACY_POLICY_TEXT)
-}
-
 // 封印：显示模式切换只保留底层遥控能力，不在 APP 界面提供用户入口。
 private const val SHOW_DISPLAY_MODE_SETTINGS = false
 // 封印：投屏调试参数暂不开放给用户，避免误操作影响副屏稳定性。
@@ -269,7 +261,7 @@ private const val SHOW_EXPERIMENTAL_OPTIONS_CARD = false
 // 临时隐藏“避开限行”占位设置，待功能实装后再恢复入口。
 private const val SHOW_AVOID_RESTRICTION_SETTINGS = false
 
-private const val USER_AGREEMENT_TEXT = """GTMAP 用户协议
+internal const val USER_AGREEMENT_TEXT = """GTMAP 用户协议
 
 生效日期：2026-06-01
 
@@ -320,7 +312,7 @@ GTMAP 提供地图浏览、地点搜索、路线规划、骑行导航辅助、�
 
 如你对本协议或应用功能有疑问，可通过应用内意见反馈或项目维护渠道联系我们。"""
 
-private const val PRIVACY_POLICY_TEXT = """GTMAP 隐私政策
+internal const val PRIVACY_POLICY_TEXT = """GTMAP 隐私政策
 
 生效日期：2026-06-01
 
@@ -2370,36 +2362,6 @@ internal fun maskLocalAccountPhone(phone: String): String {
         "${phone.take(3)}****${phone.takeLast(4)}"
     } else {
         phone.ifBlank { "未设置" }
-    }
-}
-
-@Composable
-private fun LegalDocumentScreenReplica(
-    darkMode: Boolean,
-    document: LegalDocumentType,
-    onBack: () -> Unit
-) {
-    FullScreenPanel(
-        darkMode = darkMode,
-        title = document.title,
-        titleColor = if (darkMode) Color.White else Color(0xFF111827),
-        onBack = onBack
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp)
-                .padding(bottom = 32.dp)
-        ) {
-            // 协议正文由 docs 下的 md 文件同步维护，APP 内使用纯文本渲染以避免引入额外解析依赖。
-            Text(
-                text = document.body,
-                color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937),
-                fontSize = 14.sp,
-                lineHeight = 22.sp
-            )
-        }
     }
 }
 
