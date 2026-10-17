@@ -99,7 +99,7 @@ git reset --hard baseline-2026-10-17
 | 死代码 | 删除 18 个文件 + 35 个 UI 函数，约 **−4,006 行** |
 | 参考工程/服务端片段 | 已移入 `_attic/reference/`（不占 Android 构建） |
 
-> 截至 Batch 71（2026-10-17 晚）：**116 个 Kotlin 文件 / 36,505 非空行**（合并前 191 / 38,833）；`MainActivity` **378 行**，`DevicePairingCoordinator` **900+ 行**，`BikeLockCoordinator` **747 行**，`RideNaviSession` **756 行**。已按设备域/feature 合并运行文件与 UI 文件；Compose 状态宿主保留并写明原因；车锁、仪表、TBOX 三端实现保持隔离。**编译与单测均 BUILD SUCCESSFUL**。
+> 截至 Batch 72（2026-10-17 晚）：**105 个 Kotlin 文件 / 36,476 非空行**（合并前 191 / 38,833）；`MainActivity` **378 行**，`BikeLockCoordinator` **747 行**，`RideNaviSession` **756 行**。已按设备域/feature 合并运行文件、模型与 UI 文件；Compose 状态宿主保留并写明原因；车锁、仪表、TBOX 三端实现保持隔离。**编译与单测均 BUILD SUCCESSFUL**。
 
 ---
 
