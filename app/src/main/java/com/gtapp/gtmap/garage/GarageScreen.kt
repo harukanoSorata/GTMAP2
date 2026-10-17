@@ -333,13 +333,14 @@ internal fun GarageDrawer(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 26.dp)
-                // Leave a little more breathing room above the account header so the
-                // drawer content starts lower on tall and compact screens alike.
-                .padding(top = 56.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)
+                // GtSideDrawer already consumes the status-bar inset. An extra 56dp
+                // here looked like a second status bar above the account header.
+                .padding(top = 8.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)
         ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(end = 42.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .clickable(onClick = onOpenUserProfile)
                 .padding(vertical = 6.dp),
