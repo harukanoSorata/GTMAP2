@@ -28,7 +28,7 @@ import com.gtapp.gtmap.device.bikelock.connection.*
 internal object BikeLockCoordinator {
     internal var initialized = false
     internal lateinit var context: Context
-    private lateinit var client: BikeLockGattClient
+    internal lateinit var client: BikeLockGattClient
     internal lateinit var store: BikeLockSessionDeviceCache
     internal var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var scanJob: Job? = null

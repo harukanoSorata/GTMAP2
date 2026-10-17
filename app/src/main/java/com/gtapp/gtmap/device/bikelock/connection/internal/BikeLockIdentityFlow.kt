@@ -43,7 +43,7 @@ internal fun BikeLockCoordinator.scheduleIdentityRefresh(address: String, persis
     }
 }
 
-internal suspend fun ensureBonded(device: BluetoothDevice): Boolean {
+internal suspend fun BikeLockCoordinator.ensureBonded(device: BluetoothDevice): Boolean {
     if (device.bondState == BluetoothDevice.BOND_BONDED) return true
     return suspendCancellableCoroutine { continuation ->
         val receiver = object : android.content.BroadcastReceiver() {
@@ -108,7 +108,7 @@ internal fun BikeLockCoordinator.normalize(device: BikeLockDevice): BikeLockDevi
     return if (stored == null) device else device.copy(name = stored.name, profile = stored.profile)
 }
 
-internal suspend fun connectGattFast(
+internal suspend fun BikeLockCoordinator.connectGattFast(
     device: BluetoothDevice,
     reconnecting: Boolean = false
 ): BikeLockGattClient.Session {
