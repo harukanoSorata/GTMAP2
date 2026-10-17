@@ -99,7 +99,7 @@ git reset --hard baseline-2026-10-17
 | 死代码 | 删除 18 个文件 + 35 个 UI 函数，约 **−4,006 行** |
 | 参考工程/服务端片段 | 已移入 `_attic/reference/`（不占 Android 构建） |
 
-> 截至 Batch 57（2026-10-17 晚）：**185 个 Kotlin 文件 / 38,305 非空行**；`HtmlReplicaUi` 7,819 → **691 行**，`GtHtmlReplicaApp` 宿主独立为 **2,119 行**，`MainActivity` 4,562 → **378 行**（根组合独立为 `MainActivityRoot.kt` **1,806 行**），`BikeLockPageFrame` 1,080 → **547 行**，`DevicePairingCoordinator` 2,975 → **844 行**，`ScreenCaptureService` 1,547 → **376 行**，`BikeLockCoordinator` 1,286 → **529 行**，`RideNaviSession` 1,210 → **756 行**。BLE 配网、UDP 发现/控制、启动、车锁连接/身份/重连、路线规划、投屏采集/帧处理已拆出；**编译与单测均 BUILD SUCCESSFUL**。
+> 截至 Batch 58（2026-10-17 晚）：**186 个 Kotlin 文件 / 38,331 非空行**；`HtmlReplicaUi` 7,819 → **691 行**，`GtHtmlReplicaApp` 宿主独立为 **2,119 行**，`MainActivity` 4,562 → **378 行**（根组合独立为 `MainActivityRoot.kt` **1,806 行**），`BikeLockPageFrame` 1,080 → **547 行**，`DevicePairingCoordinator` 2,975 → **844 行**，`ScreenCaptureService` 1,547 → **376 行**，`BikeLockCoordinator` 1,286 → **529 行**，`RideNaviSession` 1,210 → **735 行**。BLE 配网、UDP 发现/控制、启动、车锁连接/身份/重连、路线规划/格式化、投屏采集/帧处理已拆出；**编译与单测均 BUILD SUCCESSFUL**。
 
 ---
 
