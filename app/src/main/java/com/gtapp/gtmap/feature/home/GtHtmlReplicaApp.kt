@@ -1003,30 +1003,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         ) { route ->
             when (route) {
             FormalGarageRoute.Garage -> {
-                val garageVehicles = garageState.vehicles.map { vehicle ->
-                    val lockAddress = vehicle.bikeLockAddress
-                    val lockConnected = lockAddress != null &&
-                        lockAddress.equals(selectedActiveBikeLock?.address, ignoreCase = true) &&
-                        bikeLockState.isReady
-                    val tboxConnected = vehicle.tboxHardwareKey?.let { key ->
-                        val id = key.substringAfter("TBOX_ID:", "").takeIf { it != key }
-                        id != null && tboxState.devices.any { it.id == id && it.online }
-                    } == true
-                    GarageVehicleUi(
-                        id = vehicle.id,
-                        name = garageDisplayName(vehicle.displayName ?: vehicle.displayCode),
-                        modelLabel = vehicle.profileKey.orEmpty(),
-                        connectionLabel = when {
-                            lockConnected -> "已连接"
-                            tboxConnected -> "在线"
-                            vehicle.moduleTypes.isNotEmpty() -> "已添加"
-                            else -> "未配置"
-                        },
-                        connected = lockConnected || tboxConnected,
-                        bikeLockAddress = lockAddress,
-                        moduleTypes = vehicle.moduleTypes,
-                    )
-                }
+                val garageVehicles = buildGarageVehicles(garageState, selectedActiveBikeLock, bikeLockState, tboxState)
                 GarageScreenReplica(
                     darkMode = darkMode,
                     addDeviceOpen = addDeviceOpen,
