@@ -530,38 +530,18 @@ fun GtHtmlReplicaApp(
     var searchPanelOpen by rememberSaveable { mutableStateOf(false) }
     var showUserProfile by rememberSaveable { mutableStateOf(false) }
     var localAccountState by remember { mutableStateOf(SettingsStore.getLocalAccountState(context)) }
-    val vehicleRepository = remember(context) { VehicleDatabaseProvider.repository(context) }
-    val cloudVehicleRepository = remember(context, vehicleRepository) { CloudVehicleRepository(context, vehicleRepository) }
-    val vehicleSyncCoordinator = remember(vehicleRepository, cloudVehicleRepository) {
-        VehicleSyncCoordinator(vehicleRepository, cloudVehicleRepository)
-    }
-    val vehicleBindingService = remember(vehicleRepository, cloudVehicleRepository) {
-        VehicleBindingService(vehicleRepository, cloudVehicleRepository)
-    }
-    val garageViewModel = remember(vehicleRepository) { GarageViewModel(vehicleRepository) }
-    val vehicleSession = remember { VehicleSessionScope() }
-    val tboxRuntimeAdapter = remember(vehicleRepository, cloudVehicleRepository) {
-        TboxModuleRuntimeAdapter(vehicleRepository, cloudVehicleRepository)
-    }
-    val bikeLockConnection = remember(context) { BikeLockConnectionAdapter(context) }
-    val vehicleActivation = remember(context, vehicleRepository, vehicleSession, bikeLockConnection) {
-        VehicleDeviceActivationCoordinator(
-            context = context,
-            repository = vehicleRepository,
-            session = vehicleSession,
-            bikeLock = bikeLockConnection,
-        )
-    }
-    val tboxPairingAdapter = remember(context) { TboxPairingAdapter(context) }
-    val vehicleRuntimeRouter = remember(vehicleRepository, cloudVehicleRepository, bikeLockConnection, vehicleSession.bcmState) {
-        VehicleRuntimeRouter(
-            vehicleRepository,
-            cloudVehicleRepository,
-            vehicleSession.runtimeState,
-            bikeLockConnection,
-            vehicleSession.bcmState,
-        )
-    }
+    val appContainer = (context.applicationContext as GtMapApplication).container
+    val vehicleRepository = appContainer.vehicleRepository
+    val cloudVehicleRepository = appContainer.cloudVehicleRepository
+    val vehicleSyncCoordinator = appContainer.vehicleSyncCoordinator
+    val vehicleBindingService = appContainer.vehicleBindingService
+    val garageViewModel = appContainer.garageViewModel
+    val vehicleSession = appContainer.vehicleSession
+    val tboxRuntimeAdapter = appContainer.tboxRuntimeAdapter
+    val bikeLockConnection = appContainer.bikeLockConnection
+    val vehicleActivation = appContainer.vehicleActivation
+    val tboxPairingAdapter = appContainer.tboxPairingAdapter
+    val vehicleRuntimeRouter = appContainer.vehicleRuntimeRouter
     val uiScope = rememberCoroutineScope()
     // Signing out removes remote authorization only. The local garage remains
     // in the account's stable scope so cached vehicles never disappear.
@@ -586,9 +566,7 @@ fun GtHtmlReplicaApp(
             )
         }
     }
-    val bcmRuntimeBridge = remember(vehicleSession.bcmState) {
-        BcmControlRuntimeBridge(vehicleSession.bcmState)
-    }
+    val bcmRuntimeBridge = appContainer.bcmRuntimeBridge
     val selectedVehicleId = garageState.selectedVehicleId
     val selectedGarageVehicle = garageState.vehicles.firstOrNull { it.id == selectedVehicleId }
     val selectedBcmState = selectedVehicleId?.let { bcmStates[it] }
@@ -643,14 +621,6 @@ fun GtHtmlReplicaApp(
     var activeSavedPlaceCategory by remember { mutableStateOf<SavedPlaceCategory?>(null) }
     var showPermissionManager by rememberSaveable { mutableStateOf(false) }
 
-    DisposableEffect(garageViewModel) {
-        onDispose {
-            garageViewModel.close()
-            vehicleSession.cancel()
-            vehicleActivation.close()
-            tboxPairingAdapter.close()
-        }
-    }
     LaunchedEffect(accountScope, isAuthenticated) {
         vehicleSession.switchAccount(accountScope)
         FormalDeviceModules.resetTboxForAccount()
