@@ -27,9 +27,9 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 object RideNaviSession {
-    private val viewLock = Any()
-    private val attachedViewIds = linkedSetOf<String>()
-    private val loadedViewIds = linkedSetOf<String>()
+    internal val viewLock = Any()
+    internal val attachedViewIds = linkedSetOf<String>()
+    internal val loadedViewIds = linkedSetOf<String>()
     internal val mainHandler = Handler(Looper.getMainLooper())
     internal val _uiState = MutableStateFlow(RideNaviUiState())
     private val _displayState = MutableStateFlow(
@@ -45,7 +45,7 @@ object RideNaviSession {
     internal var aMapNavi: AMapNavi? = null
     internal var endPoint: NaviLatLng? = null
     private var locationPermissionGranted = false
-    private var requiredLoadedViewId: String? = null
+    internal var requiredLoadedViewId: String? = null
     internal var routeAttemptSeq = 0L
     internal var activeRouteAttemptId: Long? = null
     private var lastLocationDiagAtMs = 0L
@@ -779,31 +779,5 @@ object RideNaviSession {
         return "status=$routeStatus pending=$pendingRoute ready=$routeReady started=$naviStarted " +
             "sim=$isSimulating gps=$gpsStarted naviReady=$naviReady requiredLoaded=$requiredViewLoaded " +
             "dest=${formatLatLng(destination)} selected=$selectedRouteId options=${routeOptions.map { it.routeId }}"
-    }
-
-    private fun viewSetSummary(): String {
-        return synchronized(viewLock) {
-            "required=$requiredLoadedViewId attached=${attachedViewIds.toList()} loaded=${loadedViewIds.toList()}"
-        }
-    }
-
-    private fun routePathSummary(): String {
-        val navi = aMapNavi
-        return "mapKeys=${navi?.naviPaths?.keys?.toList()} currentPath=${navi?.naviPath != null}"
-    }
-
-    private fun formatRouteResult(routeResult: AMapCalcRouteResult?): String {
-        routeResult ?: return "result=null"
-        return "errorCode=${routeResult.errorCode} desc=${routeResult.errorDescription} " +
-            "detail=${routeResult.errorDetail} calcType=${routeResult.calcRouteType} " +
-            "routeIds=${routeResult.routeid?.joinToString()}"
-    }
-
-    internal fun formatLatLng(point: NaviLatLng?): String {
-        return point?.let { "${it.latitude},${it.longitude}" } ?: "null"
-    }
-
-    internal fun formatLatLng(point: LatLng?): String {
-        return point?.let { "${it.latitude},${it.longitude}" } ?: "null"
     }
 }
