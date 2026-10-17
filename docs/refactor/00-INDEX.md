@@ -11,7 +11,7 @@
 
 1. **这个仓库不是“一个 Android 工程”**：Android App（唯一可构建部分）+ Go 服务端片段 + Vue 后台页面 + ESP32 固件参考 + 大量日志/构建产物混在同一目录。
 2. **Android 侧已经做过一轮“设备层/车辆层”模块化**（`device/*`、`vehicle/*` 包已存在），但 **UI 层仍是单体**：`HtmlReplicaUi.kt` 约 7.5k 行、`MainActivity.kt` 约 4.4k 行，仓库根 composable 直接创建 Repository/Coordinator，属于“前端与业务未分离”。
-3. **当前工作区有两个 P0 构建阻塞**：① 源码根被整体挪到了 `app/src/src/main`，而 Gradle 默认只认 `app/src/main`；② `CloudVehicleRepository.kt:305-306` 把 `hostIdentityUpdatedAt` 表达式重复写了两遍，导致 `TboxDetailsEntity` 构造参数多一个，Kotlin 无法编译。两者都必须在第二批第一步修复。
+3. **两个 P0 构建阻塞已修复**（2026-10-17，commit `3c23a5c`）：① 源码根已从 `app/src/src/main` 移回 `app/src/main`；② `CloudVehicleRepository.kt` 的重复 `hostIdentityUpdatedAt` 参数已删除。当前尚未在宿主机跑完整构建（用户确认暂不跑），下一步是清障后的编译验证。
 4. **APK 体积的主要矛盾不是 UI 框架，而是高德导航 SDK 的原生库 + 内置 assets + dex**：Debug APK 156.31 MB，其中 `jniLibs` 110.5 MB、dex 压缩后 22.4 MB、assets 压缩后 18.9 MB（AMap jar 内置 assets 未压缩 24.75 MB）。换 Flutter/RN 只会更大；正确方向是原生栈 + ABI 拆分 + R8 + 清资源。
 5. **工作区曾有大量未提交的重构代码**（HEAD 只有 60 个旧文件，工作区有 192 个源文件），已通过 `refactor/baseline` 分支 + `baseline-2026-10-17` tag 完整保存。
 
@@ -24,6 +24,9 @@
 | 分支 | `refactor/baseline` |
 | 基线提交 | `f1b57f0 snapshot: capture pre-refactor working tree` |
 | 基线 tag | `baseline-2026-10-17` |
+| P0.1 checkpoint | `3c23a5c` / tag `checkpoint-p0.1-source-root`（源码根 + 编译阻塞） |
+| P0.3 checkpoint | `80cff3b` / tag `checkpoint-p0.3-dead-code`（死代码 −18 文件 / −4,006 行） |
+| P0.2 checkpoint | `25bd131` / tag `checkpoint-p0.2-cleanup`（日志/构建产物/垃圾清理） |
 | 原云端 remote | 已移除；原地址 `https://github.com/vmcmota-lang/GTMAP2.git`（仅记录，不再依赖） |
 | 当前跟踪文件数 | 408 |
 | 工作区剩余未跟踪 | 4 个根目录垃圾文件（截图/抓包/备份文本），见 `05` |
@@ -61,7 +64,7 @@ git reset --hard baseline-2026-10-17
 
 ---
 
-## 3. 第一阶段实测指标
+## 3. 接手时实测指标（2026-10-17）
 
 | 指标 | 实测值 | 口径 |
 |---|---|---|
@@ -82,6 +85,18 @@ git reset --hard baseline-2026-10-17
 | 仓库垃圾（可删） | **约 1.0 GB** | 主要是 `app/build` 895MB + 根日志 65MB + `$out` 63MB |
 | 根目录 JVM 崩溃日志 | **113 个 / 65.3 MB** | 74 个 `hs_err_pid*` + 39 个 `replay_pid*` |
 
+### 3.1 清理后（2026-10-17）
+
+| 指标 | 清理后 |
+|---|---:|
+| Kotlin 源文件 | **124**（−18） |
+| 非空源码行 | **33,079**（−3,826） |
+| 根 JVM 崩溃日志 | **0** |
+| `app/build` | **0**（旧 APK 已归档到 `_attic/artifacts/`） |
+| `$out` | **62.3 MB 残留**（`resources/app.asar` 被运行中的进程占用，待进程退出后删） |
+| 死代码 | 删除 18 个文件 + 35 个 UI 函数，约 **−4,006 行** |
+| 参考工程/服务端片段 | 已移入 `_attic/reference/`（不占 Android 构建） |
+
 ---
 
 ## 4. 本阶段做出的决定（需你确认）
@@ -99,13 +114,22 @@ git reset --hard baseline-2026-10-17
 
 ---
 
-## 5. 第二批的第一件事（P0，未执行）
+## 5. P0 执行记录（2026-10-17 已完成）
 
-1. 把 `app/src/src/main` 整体移回 `app/src/main`（`test`/`androidTest` 同理）。
-2. 用 `:app:compileDebugKotlin` + `:app:testDebugUnitTest` 建立“可构建基线”。
-3. 再按 `05` 的清单执行“零风险清理”（日志/垃圾/死代码），每一步单独提交、单独验证。
+| 批次 | 结果 | commit / tag |
+|---|---|---|
+| P0.1 源码根 + 编译阻塞 | `app/src/src/*` 已归位；重复参数已删 | `3c23a5c` / `checkpoint-p0.1-source-root` |
+| P0.3 死代码 | 18 个文件 + 35 个 UI 函数，约 −4,006 行 | `80cff3b` / `checkpoint-p0.3-dead-code` |
+| P0.2 垃圾/构建产物 | 根日志 65MB、`app/build` 895MB、临时目录已清；旧 APK 已归档 | `25bd131` / `checkpoint-p0.2-cleanup` |
 
-> 在源码根修复之前，任何“重构后编译通过”的结论都不可信。
+**尚未完成**：
+
+1. **宿主机构建验证**：用户确认暂不跑；`:app:compileDebugKotlin` + `:app:testDebugUnitTest` 仍是下一步的门禁。
+2. `$out/resources/app.asar`（62.3MB）被运行中的进程占用，暂未删除；进程退出后执行 `Remove-Item '$out' -Recurse -Force`。
+3. `_attic/secrets-2026-10-17/` 含 `auth_test.json` 等凭据，**请轮换并删除**；不要提交。
+4. `BcmControlChannelSelector`/`InstrumentDetailsMapper` 有测试引用，暂留。
+
+> 在没有跑通编译之前，不能宣称“重构后无编译错误”；死代码删除已做静态引用核对，但仍需宿主机编译确认。
 
 ---
 
