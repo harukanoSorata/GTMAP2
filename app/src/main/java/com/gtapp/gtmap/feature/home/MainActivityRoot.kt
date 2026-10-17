@@ -150,6 +150,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
 import java.util.regex.Pattern
@@ -1877,13 +1878,13 @@ internal fun buildRideNaviStatusText(context: Context, state: RideNaviUiState): 
                 if (state.requiredViewLoaded) {
                     context.getString(
                         R.string.route_ready,
-                        String.format("%.1f", distanceKm),
+                        String.format(Locale.US, "%.1f", distanceKm),
                         timeMinutes
                     )
                 } else {
                     context.getString(
                         R.string.route_ready_wait_view,
-                        String.format("%.1f", distanceKm),
+                        String.format(Locale.US, "%.1f", distanceKm),
                         timeMinutes
                     )
                 }
@@ -2060,3 +2061,4 @@ internal fun readConfig(intent: Intent): ScreencastConfig? {
         preprocessSharpenPercent = sharpenPercent
     )
 }
+

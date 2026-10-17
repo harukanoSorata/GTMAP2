@@ -741,10 +741,10 @@ internal fun buildPreviewGpsOverlay(location: Location?): String {
     location ?: return "LAT: --\nLON: --\nALT: --\nSPD: --"
     val speedKmh = location.speed * 3.6f
     return buildString {
-        append("LAT: ").append(String.format("%.4f", location.latitude))
-        append("\nLON: ").append(String.format("%.4f", location.longitude))
-        append("\nALT: ").append(String.format("%.1f", location.altitude)).append("m")
-        append("\nSPD: ").append(String.format("%.0f", speedKmh)).append("km/h")
+        append("LAT: ").append(String.format(Locale.US, "%.4f", location.latitude))
+        append("\nLON: ").append(String.format(Locale.US, "%.4f", location.longitude))
+        append("\nALT: ").append(String.format(Locale.US, "%.1f", location.altitude)).append("m")
+        append("\nSPD: ").append(String.format(Locale.US, "%.0f", speedKmh)).append("km/h")
     }
 }
 
@@ -774,3 +774,4 @@ internal fun buildStreamPoint(
         )
     }
 }
+

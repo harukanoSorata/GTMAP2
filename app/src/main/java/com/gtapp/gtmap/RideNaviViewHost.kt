@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
 import java.lang.reflect.Field
@@ -268,13 +269,13 @@ class RideNaviViewHost(
                     if (state.requiredViewLoaded) {
                         context.getString(
                             R.string.route_ready,
-                            String.format("%.1f", distanceKm),
+                            String.format(Locale.US, "%.1f", distanceKm),
                             timeMinutes
                         )
                     } else {
                         context.getString(
                             R.string.route_ready_wait_view,
-                            String.format("%.1f", distanceKm),
+                            String.format(Locale.US, "%.1f", distanceKm),
                             timeMinutes
                         )
                     }
@@ -660,15 +661,16 @@ internal fun formatRideNaviLocationInfo(location: AMapNaviLocation?): String {
     } ?: "-"
     val builder = StringBuilder()
     builder.append("GPS")
-        .append("\nlat=").append(String.format("%.6f", coord.latitude))
-        .append("\nlng=").append(String.format("%.6f", coord.longitude))
-        .append("\naccuracy=").append(String.format("%.1f", location.accuracy)).append("m")
-        .append("\naltitude=").append(String.format("%.1f", location.altitude)).append("m")
-        .append("\nspeed=").append(String.format("%.2f", location.speed)).append("m/s")
-        .append("\nbearing=").append(String.format("%.1f", location.bearing)).append("°")
-        .append("\nroadBearing=").append(String.format("%.1f", location.roadBearing)).append("°")
+        .append("\nlat=").append(String.format(Locale.US, "%.6f", coord.latitude))
+        .append("\nlng=").append(String.format(Locale.US, "%.6f", coord.longitude))
+        .append("\naccuracy=").append(String.format(Locale.US, "%.1f", location.accuracy)).append("m")
+        .append("\naltitude=").append(String.format(Locale.US, "%.1f", location.altitude)).append("m")
+        .append("\nspeed=").append(String.format(Locale.US, "%.2f", location.speed)).append("m/s")
+        .append("\nbearing=").append(String.format(Locale.US, "%.1f", location.bearing)).append("°")
+        .append("\nroadBearing=").append(String.format(Locale.US, "%.1f", location.roadBearing)).append("°")
         .append("\ntime=").append(timeText)
         .append("\nlocationType=").append(location.locationType)
         .append("\nmatch=").append(location.isMatchNaviPath)
     return builder.toString()
 }
+

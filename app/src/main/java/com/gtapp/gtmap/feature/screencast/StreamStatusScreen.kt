@@ -432,7 +432,7 @@ private fun MetricsGridReplica(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MetricTileReplica(
                 title = "FPS (推流帧率)",
-                value = String.format("%.1f", stats.fps),
+                value = String.format(Locale.US, "%.1f", stats.fps),
                 accent = Color(0xFF10B981),
                 darkMode = darkMode,
                 modifier = Modifier.weight(1f)
@@ -667,3 +667,4 @@ private fun projectionStatusDetail(
         "正在等待副屏首帧，请稍候"
     }
 }
+

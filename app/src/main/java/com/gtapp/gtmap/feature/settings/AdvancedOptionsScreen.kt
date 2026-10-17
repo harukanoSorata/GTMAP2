@@ -618,7 +618,7 @@ internal fun ZoomSliderReplica(
         iconTint = HtmlReplicaColors.Primary,
         title = "视距",
         subtitle = "拖动调整副屏导航地图视距",
-        valueLabel = String.format("%.1f", normalizedZoom),
+        valueLabel = String.format(Locale.US, "%.1f", normalizedZoom),
         value = normalizedZoom,
         valueRange = RideNaviSession.MIN_NAVI_ZOOM..RideNaviSession.MAX_NAVI_ZOOM,
         steps = RIDE_NAVI_ZOOM_SLIDER_STEPS,
@@ -1346,3 +1346,4 @@ private fun formatOtaBytes(bytes: Long): String {
     val mb = kb / 1024.0
     return "${(mb * 10).roundToInt() / 10.0} MB"
 }
+

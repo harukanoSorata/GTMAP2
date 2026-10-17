@@ -64,7 +64,7 @@
         android:layout_margin="12dp"
         android:background="#CCFFFFFF"
         android:padding="8dp"
-        android:text="GPS"
+        android:text="@string/gps_label"
         android:textColor="#111111"
         android:textSize="11sp"
         android:visibility="gone" />
