@@ -2030,55 +2030,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun hasLocationPermission(): Boolean {
-        return locationPermissions.any { permission ->
-            ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-        }
-    }
-
-    private fun hasFineLocationPermission(): Boolean {
-        return hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-    }
-
-    private fun missingPairingRuntimePermissions(): List<String> {
-        // 配网链路比地图定位更严格：Android 13 以下创建本地热点仍按精确定位兜底处理。
-        val permissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
-        ) {
-            permissions += Manifest.permission.NEARBY_WIFI_DEVICES
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
-        ) {
-            permissions += Manifest.permission.BLUETOOTH_CONNECT
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            !hasPermission(Manifest.permission.BLUETOOTH_SCAN)
-        ) {
-            permissions += Manifest.permission.BLUETOOTH_SCAN
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !hasFineLocationPermission()) {
-            permissions += Manifest.permission.ACCESS_FINE_LOCATION
-        }
-        return permissions
-    }
-
-    private fun missingBikeLockRuntimePermissions(): List<String> {
-        val permissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (!hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
-                permissions += Manifest.permission.BLUETOOTH_CONNECT
-            }
-            if (!hasPermission(Manifest.permission.BLUETOOTH_SCAN)) {
-                permissions += Manifest.permission.BLUETOOTH_SCAN
-            }
-        } else if (!hasFineLocationPermission()) {
-            permissions += Manifest.permission.ACCESS_FINE_LOCATION
-        }
-        return permissions
-    }
-
+    private fun hasLocationPermission() =
+        PermissionQueries.hasLocationPermission(this, locationPermissions)
+    private fun hasFineLocationPermission() =
+        PermissionQueries.hasFineLocationPermission(this)
+    private fun missingPairingRuntimePermissions() =
+        PermissionQueries.missingPairingRuntimePermissions(this)
+    private fun missingBikeLockRuntimePermissions() =
+        PermissionQueries.missingBikeLockRuntimePermissions(this)
     private fun buildPairingReadinessCheck(): PairingReadinessCheck {
         // 统一的配网前体检：先处理可弹系统授权框的问题，再处理系统总开关和热点占用。
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -2724,37 +2683,8 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun permissionsFor(type: ManagedPermissionType): List<String> {
-        return when (type) {
-            ManagedPermissionType.Location -> locationPermissions.toList()
-            ManagedPermissionType.Camera -> listOf(Manifest.permission.CAMERA)
-            ManagedPermissionType.BluetoothConnect -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    listOf(
-                        Manifest.permission.BLUETOOTH_CONNECT,
-                        Manifest.permission.BLUETOOTH_SCAN,
-                    )
-                } else {
-                    emptyList()
-                }
-            }
-            ManagedPermissionType.NearbyDevices -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    listOf(Manifest.permission.NEARBY_WIFI_DEVICES)
-                } else {
-                    emptyList()
-                }
-            }
-            ManagedPermissionType.Notifications -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    listOf(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    emptyList()
-                }
-            }
-            ManagedPermissionType.NotificationAccess -> emptyList()
-        }
-    }
+    private fun permissionsFor(type: ManagedPermissionType): List<String> =
+        PermissionQueries.permissionsFor(type, locationPermissions)
 
     private fun shouldOpenPermissionSettings(missingPermissions: List<String>): Boolean {
         if (missingPermissions.isEmpty()) {
@@ -2772,10 +2702,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun hasPermission(permission: String): Boolean {
-        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-    }
-
+    private fun hasPermission(permission: String) =
+        PermissionQueries.hasPermission(this, permission)
     private fun openPermissionSettings(type: ManagedPermissionType) =
         SystemSettingsLauncher.openPermissionSettings(this, type)
     private fun openAppDetailsSettings() =
