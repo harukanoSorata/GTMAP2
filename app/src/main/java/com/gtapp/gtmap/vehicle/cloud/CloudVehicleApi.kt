@@ -1,7 +1,7 @@
 package com.gtapp.gtmap.vehicle.cloud
 
 import android.content.Context
-import com.gtapp.gtmap.SettingsStore
+import com.gtapp.gtmap.data.settings.AccountStore
 import com.gtapp.gtmap.core.net.GtHttpClient
 import com.gtapp.gtmap.core.net.GtHttpException
 import com.gtapp.gtmap.vehicle.domain.VehicleModuleType
@@ -56,7 +56,7 @@ internal class CloudVehicleApi(private val context: Context) {
                 method = method,
                 path = path,
                 body = body,
-                token = SettingsStore.getRemoteToken(context),
+                token = AccountStore.getRemoteToken(context),
                 connectTimeoutMs = 8_000,
                 readTimeoutMs = 12_000,
             )

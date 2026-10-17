@@ -1,7 +1,7 @@
 package com.gtapp.gtmap.device.tbox.connection.internal
 
 import android.content.Context
-import com.gtapp.gtmap.SettingsStore
+import com.gtapp.gtmap.data.settings.AccountStore
 import com.gtapp.gtmap.core.net.GtHttpClient
 import com.gtapp.gtmap.core.net.GtHttpException
 import org.json.JSONObject
@@ -22,7 +22,7 @@ object TboxApi {
                 method = method,
                 path = path,
                 body = body,
-                token = SettingsStore.getRemoteToken(context),
+                token = AccountStore.getRemoteToken(context),
                 connectTimeoutMs = 8_000,
                 readTimeoutMs = 12_000,
                 notFoundCode = "TBOX_NOT_FOUND",

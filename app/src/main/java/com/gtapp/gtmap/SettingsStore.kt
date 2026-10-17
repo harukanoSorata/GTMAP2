@@ -1,6 +1,8 @@
 package com.gtapp.gtmap
 
 import android.content.Context
+import com.gtapp.gtmap.data.settings.AccountStore
+import com.gtapp.gtmap.data.settings.GT_PREFS_NAME
 import com.gtapp.gtmap.device.instrument.connection.internal.RemoteThemeMode
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
@@ -24,7 +26,7 @@ data class LocalAccountAuthResult(
 object SettingsStore {
     const val MAX_CAST_JPEG_QUALITY = 50
 
-    private const val PREFS_NAME = "gtmap_settings"
+    private const val PREFS_NAME = GT_PREFS_NAME
     private val DEFAULT_CAST_TRANSPORT = TransportMode.UDP
     private const val DEFAULT_CAST_PREPROCESS_VALUE = 0
     // 低分辨率投屏是本轮性能验证留下的实验项：ESP32S3 端会把小 JPEG 拉伸回 800x480。
@@ -58,13 +60,6 @@ object SettingsStore {
     private const val KEY_ADVANCED_OPTIONS_UNLOCKED = "advanced_options_unlocked"
     private const val KEY_SHOW_BIKE_LOCK_COMMUNICATION_LOGS = "show_bike_lock_communication_logs"
     private const val KEY_EXPERIENCE_PLAN_ENABLED = "experience_plan_enabled"
-    private const val KEY_LOCAL_ACCOUNT_PHONE = "local_account_phone"
-    private const val KEY_LOCAL_ACCOUNT_ID = "local_account_id"
-    private const val KEY_LOCAL_ACCOUNT_USERNAME = "local_account_username"
-    private const val KEY_LOCAL_ACCOUNT_PASSWORD = "local_account_password"
-    private const val KEY_LOCAL_ACCOUNT_TOKEN = "local_account_token"
-    private const val KEY_LOCAL_ACCOUNT_LOGGED_IN = "local_account_logged_in"
-    private const val KEY_LOCAL_ACCOUNT_LAST_LOGIN_AT = "local_account_last_login_at"
     private const val AMAP_NAVI_PREFS_NAME = "NAVI_STRATEGY"
     private const val AMAP_NAVI_KEY_DAY_NIGHT_MODE = "DAY_NIGHT_MODE"
     private const val AMAP_NAVI_MAP_STYLE_DAY = 1
@@ -481,91 +476,27 @@ object SettingsStore {
             .apply()
     }
 
-    fun getLocalAccountState(context: Context): LocalAccountState {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return LocalAccountState(
-            accountId = prefs.getString(KEY_LOCAL_ACCOUNT_ID, "").orEmpty(),
-            username = prefs.getString(KEY_LOCAL_ACCOUNT_USERNAME, "").orEmpty(),
-            phone = prefs.getString(KEY_LOCAL_ACCOUNT_PHONE, "").orEmpty(),
-            loggedIn = prefs.getBoolean(KEY_LOCAL_ACCOUNT_LOGGED_IN, false),
-            lastLoginAtMillis = prefs.getLong(KEY_LOCAL_ACCOUNT_LAST_LOGIN_AT, 0L)
-        )
-    }
+    fun getLocalAccountState(context: Context): LocalAccountState =
+        AccountStore.getLocalAccountState(context)
 
-    fun saveRemoteAccount(context: Context, username: String, phone: String, token: String, accountId: String? = null) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putString(KEY_LOCAL_ACCOUNT_ID, accountId?.trim().takeIf { !it.isNullOrBlank() })
-            .putString(KEY_LOCAL_ACCOUNT_USERNAME, username)
-            .putString(KEY_LOCAL_ACCOUNT_PHONE, phone)
-            .putString(KEY_LOCAL_ACCOUNT_TOKEN, token)
-            .remove(KEY_LOCAL_ACCOUNT_PASSWORD)
-            .putBoolean(KEY_LOCAL_ACCOUNT_LOGGED_IN, true)
-            .putLong(KEY_LOCAL_ACCOUNT_LAST_LOGIN_AT, System.currentTimeMillis())
-            .apply()
-    }
+    fun saveRemoteAccount(
+        context: Context,
+        username: String,
+        phone: String,
+        token: String,
+        accountId: String? = null,
+    ) = AccountStore.saveRemoteAccount(context, username, phone, token, accountId)
 
-    fun getRemoteToken(context: Context): String = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getString(KEY_LOCAL_ACCOUNT_TOKEN, "").orEmpty()
+    fun getRemoteToken(context: Context): String = AccountStore.getRemoteToken(context)
 
-    fun registerLocalAccount(context: Context, phone: String, password: String): LocalAccountAuthResult {
-        val normalizedPhone = phone.trim()
-        validateLocalAccountInput(normalizedPhone, password)?.let { message ->
-            return LocalAccountAuthResult(false, message, getLocalAccountState(context))
-        }
-        val now = System.currentTimeMillis()
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_LOCAL_ACCOUNT_PHONE, normalizedPhone)
-            .putString(KEY_LOCAL_ACCOUNT_PASSWORD, password)
-            .putBoolean(KEY_LOCAL_ACCOUNT_LOGGED_IN, true)
-            .putLong(KEY_LOCAL_ACCOUNT_LAST_LOGIN_AT, now)
-            .apply()
-        return LocalAccountAuthResult(true, "注册成功", getLocalAccountState(context))
-    }
+    fun registerLocalAccount(context: Context, phone: String, password: String): LocalAccountAuthResult =
+        AccountStore.registerLocalAccount(context, phone, password)
 
-    fun loginLocalAccount(context: Context, phone: String, password: String): LocalAccountAuthResult {
-        val normalizedPhone = phone.trim()
-        validateLocalAccountInput(normalizedPhone, password)?.let { message ->
-            return LocalAccountAuthResult(false, message, getLocalAccountState(context))
-        }
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val savedPhone = prefs.getString(KEY_LOCAL_ACCOUNT_PHONE, "").orEmpty()
-        val savedPassword = prefs.getString(KEY_LOCAL_ACCOUNT_PASSWORD, "").orEmpty()
-        if (savedPhone.isBlank() || savedPassword.isBlank()) {
-            return LocalAccountAuthResult(false, "请先注册账号", getLocalAccountState(context))
-        }
-        if (normalizedPhone != savedPhone) {
-            return LocalAccountAuthResult(false, "手机号未注册", getLocalAccountState(context))
-        }
-        if (password != savedPassword) {
-            return LocalAccountAuthResult(false, "密码不正确", getLocalAccountState(context))
-        }
-        prefs.edit()
-            .putBoolean(KEY_LOCAL_ACCOUNT_LOGGED_IN, true)
-            .putLong(KEY_LOCAL_ACCOUNT_LAST_LOGIN_AT, System.currentTimeMillis())
-            .apply()
-        return LocalAccountAuthResult(true, "登录成功", getLocalAccountState(context))
-    }
+    fun loginLocalAccount(context: Context, phone: String, password: String): LocalAccountAuthResult =
+        AccountStore.loginLocalAccount(context, phone, password)
 
-    fun logoutLocalAccount(context: Context): LocalAccountState {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove(KEY_LOCAL_ACCOUNT_TOKEN)
-            .putBoolean(KEY_LOCAL_ACCOUNT_LOGGED_IN, false)
-            .apply()
-        return getLocalAccountState(context)
-    }
-
-    private fun validateLocalAccountInput(phone: String, password: String): String? {
-        if (phone.length != 11 || !phone.all { it.isDigit() }) {
-            return "请输入 11 位手机号"
-        }
-        if (password.length < 6) {
-            return "密码至少需要 6 位"
-        }
-        return null
-    }
-
+    fun logoutLocalAccount(context: Context): LocalAccountState =
+        AccountStore.logoutLocalAccount(context)
 }
 
 private fun SearchResultItem.toJsonString(): String {

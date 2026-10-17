@@ -2,6 +2,7 @@ package com.gtapp.gtmap
 
 import android.os.Handler
 import android.os.Looper
+import com.gtapp.gtmap.data.settings.AccountStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -23,21 +24,21 @@ object GtAccountApi {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun register(context: android.content.Context, username: String, phone: String, password: String, callback: (GtAccountResult) -> Unit) {
-        if (!username.matches(Regex("[A-Za-z0-9_]{3,64}"))) return callback(GtAccountResult(false, "用户名只能使用3-64位字母、数字或下划线", SettingsStore.getLocalAccountState(context)))
-        if (!phone.matches(Regex("1[3-9]\\d{9}"))) return callback(GtAccountResult(false, "请输入正确的11位手机号", SettingsStore.getLocalAccountState(context)))
-        if (password.length < 8) return callback(GtAccountResult(false, "密码至少需要8位", SettingsStore.getLocalAccountState(context)))
+        if (!username.matches(Regex("[A-Za-z0-9_]{3,64}"))) return callback(GtAccountResult(false, "用户名只能使用3-64位字母、数字或下划线", AccountStore.getLocalAccountState(context)))
+        if (!phone.matches(Regex("1[3-9]\\d{9}"))) return callback(GtAccountResult(false, "请输入正确的11位手机号", AccountStore.getLocalAccountState(context)))
+        if (password.length < 8) return callback(GtAccountResult(false, "密码至少需要8位", AccountStore.getLocalAccountState(context)))
         request(context, "register", JSONObject().put("username", username).put("phone", phone).put("password", password), callback)
     }
 
     fun login(context: android.content.Context, login: String, password: String, callback: (GtAccountResult) -> Unit) {
-        if (login.isBlank() || password.isBlank()) return callback(GtAccountResult(false, "请输入手机号和密码", SettingsStore.getLocalAccountState(context)))
+        if (login.isBlank() || password.isBlank()) return callback(GtAccountResult(false, "请输入手机号和密码", AccountStore.getLocalAccountState(context)))
         request(context, "login", JSONObject().put("phone", login).put("password", password), callback)
     }
 
     /** Verifies an already persisted token before any account-scoped cloud sync. */
     suspend fun validateSession(context: android.content.Context): Result<LocalAccountState> = withContext(Dispatchers.IO) {
         runCatching {
-            val token = SettingsStore.getRemoteToken(context).trim()
+            val token = AccountStore.getRemoteToken(context).trim()
             if (token.isBlank()) throw GtSessionException("AUTH_REQUIRED", "登录凭证不存在")
             val connection = (URL(BuildConfig.GT_API_BASE_URL + "/api/gt/app/me").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -68,18 +69,18 @@ object GtAccountApi {
                 val user = data.optJSONObject("user") ?: json.optJSONObject("user") ?: data
                 val accountId = user.optString("id").trim()
                 if (accountId.isBlank()) throw GtSessionException("INVALID_RESPONSE", "服务器未返回 user.id")
-                val current = SettingsStore.getLocalAccountState(context)
+                val current = AccountStore.getLocalAccountState(context)
                 if (current.accountId.isNotBlank() && current.accountId != accountId) {
                     throw GtSessionException("ACCOUNT_SCOPE_MISMATCH", "登录账号与本地账号作用域不一致")
                 }
-                SettingsStore.saveRemoteAccount(
+                AccountStore.saveRemoteAccount(
                     context = context,
                     username = user.optString("username").ifBlank { current.username },
                     phone = user.optString("phone").ifBlank { current.phone },
                     token = token,
                     accountId = accountId,
                 )
-                SettingsStore.getLocalAccountState(context)
+                AccountStore.getLocalAccountState(context)
             } finally {
                 connection.disconnect()
             }
@@ -120,22 +121,22 @@ object GtAccountApi {
                     if (token.isBlank() || accountId.isBlank()) {
                         throw IllegalStateException("登录协议错误：服务器未返回 user.id 或 token")
                     }
-                    SettingsStore.saveRemoteAccount(
+                    AccountStore.saveRemoteAccount(
                         context = context,
                         username = user.optString("username"),
                         phone = user.optString("phone"),
                         token = token,
                         accountId = accountId
                     )
-                    GtAccountResult(true, if (action == "register") "注册成功" else "登录成功", SettingsStore.getLocalAccountState(context))
+                    GtAccountResult(true, if (action == "register") "注册成功" else "登录成功", AccountStore.getLocalAccountState(context))
                 } else {
                     val message = json.optString("message")
                         .takeIf { it.isNotBlank() }
                         ?: json.optString("error").takeIf { it.isNotBlank() }
                         ?: "请求失败"
-                    GtAccountResult(false, message, SettingsStore.getLocalAccountState(context))
+                    GtAccountResult(false, message, AccountStore.getLocalAccountState(context))
                 }
-            }.getOrElse { GtAccountResult(false, "网络请求失败：${it.message ?: it.javaClass.simpleName}", SettingsStore.getLocalAccountState(context)) }
+            }.getOrElse { GtAccountResult(false, "网络请求失败：${it.message ?: it.javaClass.simpleName}", AccountStore.getLocalAccountState(context)) }
             mainHandler.post { callback(result) }
         }.start()
     }
