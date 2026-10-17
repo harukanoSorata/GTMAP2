@@ -42,50 +42,50 @@ import kotlin.math.max
 import kotlin.math.min
 
 class ScreenCaptureService : Service() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val sender = ScreencastSender()
-    private var captureJob: Job? = null
-    private var projection: MediaProjection? = null
-    private var projectionCallback: MediaProjection.Callback? = null
-    private var imageReader: ImageReader? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var secondaryPresentation: RideNaviPresentation? = null
-    private var handlerThread: HandlerThread? = null
-    private var handler: Handler? = null
+    internal val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val sender = ScreencastSender()
+    internal var captureJob: Job? = null
+    internal var projection: MediaProjection? = null
+    internal var projectionCallback: MediaProjection.Callback? = null
+    internal var imageReader: ImageReader? = null
+    internal var virtualDisplay: VirtualDisplay? = null
+    internal var secondaryPresentation: RideNaviPresentation? = null
+    internal var handlerThread: HandlerThread? = null
+    internal var handler: Handler? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var captureBitmap: Bitmap? = null
-    private var rowBuffer: ByteArray? = null
-    private var rgbaBuffer: ByteBuffer? = null
-    private var prevRgba: ByteArray? = null
-    private var rgbaScratch: ByteArray? = null
-    private var preprocessPixels: IntArray? = null
-    private var preprocessScratch: IntArray? = null
+    internal var captureBitmap: Bitmap? = null
+    internal var rowBuffer: ByteArray? = null
+    internal var rgbaBuffer: ByteBuffer? = null
+    internal var prevRgba: ByteArray? = null
+    internal var rgbaScratch: ByteArray? = null
+    internal var preprocessPixels: IntArray? = null
+    internal var preprocessScratch: IntArray? = null
     @Volatile
-    private var config: ScreencastConfig? = null
-    private var statsWindowStartMs: Long = 0L
-    private var statsWindowFrames: Long = 0L
-    private var statsWindowBytes: Long = 0L
-    private var statsTotalFrames: Long = 0L
-    private var statsTotalBytes: Long = 0L
-    private var statsLastFrameBytes: Int = 0
-    private var statsWindowCopyMs: Long = 0L
-    private var statsWindowEncodeMs: Long = 0L
-    private var statsWindowSendMs: Long = 0L
-    private var statsWindowTotalMs: Long = 0L
-    private var statsWindowScaleMs: Long = 0L
-    private var statsWindowPreviewMs: Long = 0L
-    private var statsWindowPreprocessMs: Long = 0L
-    private var statsWindowRoiDiffMs: Long = 0L
-    private var statsWindowRoiCropMs: Long = 0L
-    private var statsWindowSamples: Long = 0L
-    private var statsWindowRoiAllowedSamples: Long = 0L
-    private var statsWindowRoiSourceFrames: Long = 0L
-    private var statsWindowFullSourceFrames: Long = 0L
-    private var statsWindowRoiTiles: Long = 0L
-    private var statsWindowRoiAreaPixels: Long = 0L
-    private var statsWindowNoChangeSkips: Long = 0L
-    private var statsWindowNoImageLoops: Long = 0L
-    private var statsSendFails: Long = 0L
+    internal var config: ScreencastConfig? = null
+    internal var statsWindowStartMs: Long = 0L
+    internal var statsWindowFrames: Long = 0L
+    internal var statsWindowBytes: Long = 0L
+    internal var statsTotalFrames: Long = 0L
+    internal var statsTotalBytes: Long = 0L
+    internal var statsLastFrameBytes: Int = 0
+    internal var statsWindowCopyMs: Long = 0L
+    internal var statsWindowEncodeMs: Long = 0L
+    internal var statsWindowSendMs: Long = 0L
+    internal var statsWindowTotalMs: Long = 0L
+    internal var statsWindowScaleMs: Long = 0L
+    internal var statsWindowPreviewMs: Long = 0L
+    internal var statsWindowPreprocessMs: Long = 0L
+    internal var statsWindowRoiDiffMs: Long = 0L
+    internal var statsWindowRoiCropMs: Long = 0L
+    internal var statsWindowSamples: Long = 0L
+    internal var statsWindowRoiAllowedSamples: Long = 0L
+    internal var statsWindowRoiSourceFrames: Long = 0L
+    internal var statsWindowFullSourceFrames: Long = 0L
+    internal var statsWindowRoiTiles: Long = 0L
+    internal var statsWindowRoiAreaPixels: Long = 0L
+    internal var statsWindowNoChangeSkips: Long = 0L
+    internal var statsWindowNoImageLoops: Long = 0L
+    internal var statsSendFails: Long = 0L
     private var adaptiveQuality: Int = 30
     private var budgetWarmupStartMs: Long = 0L
     private val budgetWarmupFrames = ArrayList<Int>(256)
@@ -95,14 +95,14 @@ class ScreenCaptureService : Service() {
     private var budgetLastRefillMs: Long = 0L
     private var budgetEstimatedFrameBytes: Double = 48_000.0
     private var qualityTuneCounter: Int = 0
-    private var previewLastPublishMs: Long = 0L
-    private var streamStartedMs: Long = 0L
-    private var firstFrameWatchdogJob: Job? = null
-    private var secondaryRetryUsed: Boolean = false
+    internal var previewLastPublishMs: Long = 0L
+    internal var streamStartedMs: Long = 0L
+    internal var firstFrameWatchdogJob: Job? = null
+    internal var secondaryRetryUsed: Boolean = false
     @Volatile
-    private var firstFrameSeen: Boolean = false
+    internal var firstFrameSeen: Boolean = false
     @Volatile
-    private var lastError: String? = null
+    internal var lastError: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
@@ -162,353 +162,11 @@ class ScreenCaptureService : Service() {
         super.onDestroy()
     }
 
-    private fun startProjectionCapture(resultCode: Int, data: Intent, cfg: ScreencastConfig) {
-        if (isCaptureActive()) {
-            updateConfig(cfg)
-            return
-        }
-        secondaryRetryUsed = false
-        config = cfg
-        resetAdaptiveBudget(cfg)
-        acquireWakeLock()
-        sender.start(cfg)
-        val projectionManager =
-            getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val mediaProjection = projectionManager.getMediaProjection(resultCode, data)
-        if (mediaProjection == null) {
-            stopSelfSafely()
-            return
-        }
-        projection = mediaProjection
-        val callback = object :  MediaProjection.Callback() {
-            override fun onStop() {
-                stopSelfSafely()
-            }
-        }
-        projectionCallback = callback
-        mediaProjection.registerCallback(callback, Handler(mainLooper))
-        try {
-            startCapturePipeline(cfg)
-        } catch (_: Throwable) {
-            stopSelfSafely()
-            return
-        }
-        ScreencastSession.setRunning(true)
-    }
-
-    private fun startSecondaryCapture(cfg: ScreencastConfig) {
-        if (isCaptureActive()) {
-            naviDiag("startSecondaryCapture update existing pipeline ${cfg.renderWidth}x${cfg.renderHeight}")
-            updateConfig(cfg)
-            return
-        }
-        naviDiag("startSecondaryCapture begin ${cfg.renderWidth}x${cfg.renderHeight} encode=${cfg.width}x${cfg.height}")
-        secondaryRetryUsed = false
-        config = cfg
-        resetAdaptiveBudget(cfg)
-        acquireWakeLock()
-        sender.start(cfg)
-        try {
-            startSecondaryCapturePipeline(cfg)
-        } catch (_: Throwable) {
-            naviDiag("startSecondaryCapture pipeline threw")
-            stopSelfSafely()
-            return
-        }
-        ScreencastSession.setRunning(true)
-        naviDiag("startSecondaryCapture running=true")
-    }
-
-    private fun updateConfig(cfg: ScreencastConfig) {
-        val previous = config
-        config = cfg
-        resetAdaptiveBudget(cfg)
-        sender.updateConfig(cfg)
-        val needsPipelineRestart = previous?.let {
-            it.captureMode != cfg.captureMode ||
-                it.displayWidth != cfg.displayWidth ||
-                it.displayHeight != cfg.displayHeight ||
-                it.renderWidth != cfg.renderWidth ||
-                it.renderHeight != cfg.renderHeight
-        } == true
-        if (!needsPipelineRestart) {
-            return
-        }
-        stopActivePipeline()
-        try {
-            when (cfg.captureMode) {
-                CaptureMode.MEDIA_PROJECTION -> {
-                    if (projection == null) {
-                        lastError = "projection_restart_unavailable"
-                        stopSelfSafely()
-                        return
-                    }
-                    startCapturePipeline(cfg)
-                }
-                CaptureMode.SECONDARY_NAV_DISPLAY -> startSecondaryCapturePipeline(cfg)
-            }
-        } catch (_: Throwable) {
-            stopSelfSafely()
-        }
-    }
-
-    private fun stopCapture() {
-        stopActivePipeline()
-        projectionCallback?.let { projection?.unregisterCallback(it) }
-        projectionCallback = null
-        projection?.stop()
-        projection = null
-        captureBitmap?.recycle()
-        captureBitmap = null
-        rowBuffer = null
-        rgbaBuffer = null
-        prevRgba = null
-        rgbaScratch = null
-        preprocessPixels = null
-        preprocessScratch = null
-        previewLastPublishMs = 0L
-        ScreencastSession.updatePreview(null)
-        releaseWakeLock()
-        sender.stop()
-        ScreencastSession.setRunning(false)
-    }
-
-    private fun stopActivePipeline() {
-        firstFrameWatchdogJob?.cancel()
-        firstFrameWatchdogJob = null
-        captureJob?.cancel()
-        captureJob = null
-        secondaryPresentation?.dismiss()
-        secondaryPresentation = null
-        imageReader?.close()
-        imageReader = null
-        virtualDisplay?.release()
-        virtualDisplay = null
-        handlerThread?.quitSafely()
-        handlerThread = null
-        handler = null
-    }
-
-    private fun stopSelfSafely() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    private fun startCapturePipeline(cfg: ScreencastConfig) {
-        stopActivePipeline()
-        resetCaptureStats(cfg)
-        val captureWidth = cfg.renderWidth
-        val captureHeight = cfg.renderHeight
-        val metrics = resources.displayMetrics
-        val densityDpi = metrics.densityDpi
-
-        handlerThread = HandlerThread("ScreenCapture").apply { start() }
-        handler = Handler(handlerThread!!.looper)
-        imageReader = ImageReader.newInstance(
-            captureWidth,
-            captureHeight,
-            PixelFormat.RGBA_8888,
-            4
-        )
-
-        virtualDisplay = projection?.createVirtualDisplay(
-            "GT-Screencast",
-            captureWidth,
-            captureHeight,
-            densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
-            null,
-            handler
-        )
-        startFrameLoop(cfg)
-    }
-
-    private fun startSecondaryCapturePipeline(cfg: ScreencastConfig) {
-        naviDiag("startSecondaryCapturePipeline begin")
-        stopActivePipeline()
-        resetCaptureStats(cfg)
-        if (!RideNaviSession.ensureInitialized(this)) {
-            naviDiag("startSecondaryCapturePipeline navi init failed")
-            error("secondary_navi_init_failed")
-        }
-        // 副屏投屏由 Service 驱动，创建 Presentation 前先按 APP 设置同步日夜地图状态。
-        RideNaviSession.syncDarkModeFromSettings(this)
-        val captureWidth = cfg.renderWidth
-        val captureHeight = cfg.renderHeight
-        val densityDpi = resources.displayMetrics.densityDpi
-
-        handlerThread = HandlerThread("SecondaryNaviCapture").apply { start() }
-        handler = Handler(handlerThread!!.looper)
-        imageReader = ImageReader.newInstance(
-            captureWidth,
-            captureHeight,
-            PixelFormat.RGBA_8888,
-            4
-        )
-        val displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        virtualDisplay = displayManager.createVirtualDisplay(
-            "GT-Secondary-Navi",
-            captureWidth,
-            captureHeight,
-            densityDpi,
-            imageReader?.surface,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION or
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-        )
-        val display = virtualDisplay?.display ?: error("secondary_display_missing")
-        naviDiag("startSecondaryCapturePipeline virtualDisplay displayId=${display.displayId}")
-        showSecondaryPresentation(display)
-        startFrameLoop(cfg)
-        startFirstFrameWatchdog(cfg)
-        naviDiag("startSecondaryCapturePipeline done")
-    }
-
-    private fun showSecondaryPresentation(display: Display) {
-        var lastFailure: Throwable? = null
-        val mainHandler = Handler(mainLooper)
-        fun attemptShow(attempt: Int) {
-            if (virtualDisplay?.display != display || secondaryPresentation != null) {
-                naviDiag(
-                    "showSecondaryPresentation skip attempt=${attempt + 1} " +
-                        "displayMatches=${virtualDisplay?.display == display} hasPresentation=${secondaryPresentation != null}"
-                )
-                return
-            }
-            naviDiag("showSecondaryPresentation attempt=${attempt + 1} displayId=${display.displayId}")
-            val presentation = RideNaviPresentation(this, display)
-            val shown = runCatching {
-                presentation.show()
-                true
-            }.onFailure { failure ->
-                lastFailure = failure
-                runCatching { presentation.dismiss() }
-                GtLog.w(TAG, "secondary presentation show failed attempt=${attempt + 1}", failure)
-            }.getOrDefault(false)
-            if (shown) {
-                secondaryPresentation = presentation
-                naviDiag("showSecondaryPresentation success displayId=${display.displayId}")
-                return
-            }
-            if (attempt < SECONDARY_PRESENTATION_SHOW_ATTEMPTS - 1) {
-                mainHandler.postDelayed(
-                    { attemptShow(attempt + 1) },
-                    SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS
-                )
-            } else {
-                lastError = "secondary_presentation_attach_failed:${lastFailure?.javaClass?.simpleName ?: "unknown"}"
-                naviDiag("showSecondaryPresentation failed final lastError=$lastError")
-                ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
-                stopSelfSafely()
-            }
-        }
-        mainHandler.post { attemptShow(0) }
-    }
-
-    private fun startFrameLoop(cfg: ScreencastConfig) {
-        captureJob = serviceScope.launch {
-            // 投屏发送只在外层做一次帧率限制；内层再次限速会把16fps错拍成约10fps。
-            val fpsLimit = cfg.fps.coerceAtMost(CAST_MAX_SEND_FPS)
-            val frameIntervalMs = if (fpsLimit <= 0) 0L else (1000 / max(1, fpsLimit)).toLong()
-            while (isActive) {
-                val start = SystemClock.elapsedRealtime()
-                val reader = imageReader
-                val image = try {
-                    reader?.acquireLatestImage()
-                } catch (t: Throwable) {
-                    lastError = t.javaClass.simpleName
-                    null
-                }
-                if (image != null) {
-                    try {
-                        processFrame(image)
-                    } catch (t: Throwable) {
-                        lastError = t.javaClass.simpleName
-                    } finally {
-                        image.close()
-                    }
-                } else {
-                    statsWindowNoImageLoops++
-                }
-                val end = SystemClock.elapsedRealtime()
-                maybePublishStats(end)
-                val elapsed = end - start
-                val delayMs = frameIntervalMs - elapsed
-                if (delayMs > 0) {
-                    delay(delayMs)
-                }
-            }
-        }
-    }
-
-    private fun startFirstFrameWatchdog(cfg: ScreencastConfig) {
-        if (cfg.captureMode != CaptureMode.SECONDARY_NAV_DISPLAY) return
-        firstFrameWatchdogJob?.cancel()
-        naviDiag("startFirstFrameWatchdog timeoutMs=$FIRST_FRAME_TIMEOUT_MS")
-        firstFrameWatchdogJob = serviceScope.launch {
-            delay(FIRST_FRAME_TIMEOUT_MS)
-            if (firstFrameSeen || statsTotalFrames > 0L) return@launch
-            if (!secondaryRetryUsed) {
-                secondaryRetryUsed = true
-                lastError = "first_frame_timeout_retry"
-                naviDiag("firstFrameWatchdog retry")
-                ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
-                runCatching { startSecondaryCapturePipeline(cfg) }
-                    .onFailure {
-                        lastError = "secondary_retry_failed:${it.javaClass.simpleName}"
-                        ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
-                        stopSelfSafely()
-                    }
-                return@launch
-            }
-            lastError = "first_frame_timeout:secondary_nav_display"
-            naviDiag("firstFrameWatchdog failed lastError=$lastError")
-            ScreencastSession.updateStats(ScreencastStats(lastError = lastError))
-            stopSelfSafely()
-        }
-    }
-
-    private fun resetCaptureStats(cfg: ScreencastConfig) {
-        captureJob?.cancel()
-        captureJob = null
-        statsWindowStartMs = 0L
-        statsWindowFrames = 0L
-        statsWindowBytes = 0L
-        statsWindowSamples = 0L
-        statsWindowCopyMs = 0L
-        statsWindowEncodeMs = 0L
-        statsWindowSendMs = 0L
-        statsWindowTotalMs = 0L
-        statsWindowScaleMs = 0L
-        statsWindowPreviewMs = 0L
-        statsWindowPreprocessMs = 0L
-        statsWindowRoiDiffMs = 0L
-        statsWindowRoiCropMs = 0L
-        statsWindowRoiAllowedSamples = 0L
-        statsWindowRoiSourceFrames = 0L
-        statsWindowFullSourceFrames = 0L
-        statsWindowRoiTiles = 0L
-        statsWindowRoiAreaPixels = 0L
-        statsWindowNoChangeSkips = 0L
-        statsWindowNoImageLoops = 0L
-        statsSendFails = 0L
-        statsTotalFrames = 0L
-        statsTotalBytes = 0L
-        statsLastFrameBytes = 0
-        lastError = null
-        previewLastPublishMs = 0L
-        streamStartedMs = SystemClock.elapsedRealtime()
-        firstFrameSeen = false
-        resetAdaptiveBudget(cfg)
-        ScreencastSession.updateStats(ScreencastStats())
-        ScreencastSession.updatePreview(null)
-    }
-
-    private fun isCaptureActive(): Boolean {
+    internal fun isCaptureActive(): Boolean {
         return captureJob != null || projection != null || virtualDisplay != null || secondaryPresentation != null
     }
 
-    private fun acquireWakeLock() {
+    internal fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) {
             return
         }
@@ -522,7 +180,7 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun releaseWakeLock() {
+    internal fun releaseWakeLock() {
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
@@ -531,7 +189,7 @@ class ScreenCaptureService : Service() {
         wakeLock = null
     }
 
-    private fun processFrame(image: Image) {
+    internal fun processFrame(image: Image) {
         val cfg = config ?: return
         if (!sender.tryAcquirePermit()) {
             return
@@ -788,7 +446,7 @@ class ScreenCaptureService : Service() {
         if (noChangeSkip) statsWindowNoChangeSkips++
     }
 
-    private fun maybePublishStats(nowMs: Long) {
+    internal fun maybePublishStats(nowMs: Long) {
         if (!ScreencastSession.running.value) return
         val startMs = statsWindowStartMs
         if (startMs == 0L) {
@@ -1063,7 +721,7 @@ class ScreenCaptureService : Service() {
         ScreencastSession.updatePreview(previewBytes)
     }
 
-    private fun resetAdaptiveBudget(cfg: ScreencastConfig) {
+    internal fun resetAdaptiveBudget(cfg: ScreencastConfig) {
         adaptiveQuality = cfg.jpegQuality.coerceIn(ADAPTIVE_QUALITY_MIN, ADAPTIVE_QUALITY_MAX)
         budgetWarmupStartMs = 0L
         budgetWarmupFrames.clear()
@@ -1180,14 +838,14 @@ class ScreenCaptureService : Service() {
         private const val BUDGET_TOKEN_BURST_SECONDS = 1.2
         private const val QUALITY_TUNE_INTERVAL_FRAMES = 4
         private const val ROI_SECONDARY_TILE_BUDGET_FACTOR = 0.55
-        private const val CAST_MAX_SEND_FPS = 24
+        internal const val CAST_MAX_SEND_FPS = 24
         private const val ROI_STARTUP_FULL_FRAME_MS = 3_000L
         private const val ROI_LOCAL_FALLBACK_ENABLE_MS = 3_500L
         private const val PREPROCESS_SHARPEN_THRESHOLD = 6
         private const val PREVIEW_PUBLISH_INTERVAL_MS = 1000L
-        private const val FIRST_FRAME_TIMEOUT_MS = 4_000L
-        private const val SECONDARY_PRESENTATION_SHOW_ATTEMPTS = 5
-        private const val SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS = 180L
+        internal const val FIRST_FRAME_TIMEOUT_MS = 4_000L
+        internal const val SECONDARY_PRESENTATION_SHOW_ATTEMPTS = 5
+        internal const val SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS = 180L
         // 预览只按每秒一帧发布，不参与投屏传输；提高尺寸和压缩质量，避免车控页状态窗口放大后模糊。
         private const val PREVIEW_WIDTH = 640
         private const val PREVIEW_HEIGHT = 384
@@ -1312,7 +970,7 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun naviDiag(message: String) {
+    internal fun naviDiag(message: String) {
         GtLog.i(NAVI_DIAG_TAG, "ScreenCaptureService $message")
     }
 }
