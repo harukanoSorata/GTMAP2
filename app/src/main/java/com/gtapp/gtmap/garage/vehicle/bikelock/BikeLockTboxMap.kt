@@ -82,6 +82,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -97,6 +98,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.painterResource
@@ -119,6 +121,7 @@ import com.amap.api.maps.MapView
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.MarkerOptions
 import com.amap.api.maps.model.MyLocationStyle
+import java.util.Locale
 import kotlin.math.roundToInt
 
 internal val BikeLockCardShape = RoundedCornerShape(18.dp)
@@ -179,55 +182,88 @@ internal fun TboxLocationMap(
     if (expanded) BackHandler { expanded = false }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mapView = remember { MapView(context).apply { onCreate(null) } }
+    // Do not construct AMap synchronously during the first composition: entering a
+    // vehicle container would otherwise block the main thread and look "stuck".
+    var mapView by remember { mutableStateOf<MapView?>(null) }
+    var renderedLocationKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        mapView = MapView(context).apply {
+            onCreate(null)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                onResume()
+            }
+        }
+    }
     DisposableEffect(lifecycleOwner, mapView) {
+        val view = mapView ?: return@DisposableEffect onDispose { }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                Lifecycle.Event.ON_RESUME -> view.onResume()
+                Lifecycle.Event.ON_PAUSE -> view.onPause()
+                Lifecycle.Event.ON_DESTROY -> runCatching { view.onDestroy() }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            // Release the surface when leaving the vehicle page. Reusing a destroyed
+            // MapView is what produced a black map after repeated garage <-> vehicle.
+            runCatching { view.onPause() }
+            runCatching { view.onDestroy() }
+        }
     }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(if (expanded) 520.dp else 190.dp)
             .clip(RoundedCornerShape(18.dp))
+            .background(if (darkMode) Color(0xFF1A1C20) else Color(0xFFE9EEF5))
     ) {
-        AndroidView(
-            factory = {
-                mapView.apply {
-                    setOnTouchListener { view, event ->
-                        when (event.actionMasked) {
-                            android.view.MotionEvent.ACTION_DOWN,
-                            android.view.MotionEvent.ACTION_MOVE,
-                            android.view.MotionEvent.ACTION_POINTER_DOWN ->
-                                view.parent?.requestDisallowInterceptTouchEvent(true)
-                            android.view.MotionEvent.ACTION_UP,
-                            android.view.MotionEvent.ACTION_CANCEL ->
-                                view.parent?.requestDisallowInterceptTouchEvent(false)
-                        }
-                        false
+        mapView?.let { map ->
+            AndroidView(
+                factory = { map },
+                modifier = Modifier.fillMaxSize().pointerInteropFilter { event ->
+                    // Map must win gestures inside the scrollable vehicle page.
+                    when (event.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN,
+                        android.view.MotionEvent.ACTION_MOVE,
+                        android.view.MotionEvent.ACTION_POINTER_DOWN ->
+                            map.parent?.requestDisallowInterceptTouchEvent(true)
+                        android.view.MotionEvent.ACTION_UP,
+                        android.view.MotionEvent.ACTION_CANCEL ->
+                            map.parent?.requestDisallowInterceptTouchEvent(false)
                     }
+                    false
+                },
+                update = { view ->
+                    val key = if (latitude != null && longitude != null) {
+                        "%.6f,%.6f".format(Locale.US, latitude, longitude)
+                    } else {
+                        null
+                    }
+                    if (key != renderedLocationKey) {
+                        renderedLocationKey = key
+                        view.map.clear()
+                        view.map.uiSettings.isZoomControlsEnabled = false
+                        if (latitude != null && longitude != null) {
+                            val gcj = wgs84ToGcj02(latitude, longitude)
+                            val point = LatLng(gcj.first, gcj.second)
+                            view.map.addMarker(MarkerOptions().position(point).title("TBOX 车辆位置"))
+                            view.map.moveCamera(CameraUpdateFactory.newLatLngZoom(point, 16f))
+                        }
+                    }
+                    view.map.mapType = if (darkMode) 3 else 1
                 }
-            },
-            modifier = Modifier.fillMaxSize(),
-            update = { view ->
-                view.map.clear()
-                view.map.uiSettings.isZoomControlsEnabled = false
-                if (latitude != null && longitude != null) {
-                    val gcj = wgs84ToGcj02(latitude, longitude)
-                    val point = LatLng(gcj.first, gcj.second)
-                    view.map.addMarker(MarkerOptions().position(point).title("TBOX 车辆位置"))
-                    view.map.moveCamera(CameraUpdateFactory.newLatLngZoom(point, 16f))
-                }
-                view.map.mapType = if (darkMode) 3 else 1
-            }
-        )
+            )
+        } ?: Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(22.dp),
+                color = HtmlReplicaColors.Primary,
+                strokeWidth = 2.dp,
+            )
+        }
         if (latitude == null || longitude == null) {
             Text(
                 text = if (refreshing) "正在查询车辆位置…" else "暂无车辆位置",

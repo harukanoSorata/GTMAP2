@@ -337,7 +337,11 @@ internal fun GarageDrawer(
                 .padding(top = 56.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)
         ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .clickable(onClick = onOpenUserProfile)
+                .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -359,6 +363,12 @@ internal fun GarageDrawer(
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowRight,
+                contentDescription = null,
+                tint = secondary,
+                modifier = Modifier.size(22.dp),
+            )
         }
 
         androidx.compose.material3.HorizontalDivider(
@@ -366,7 +376,6 @@ internal fun GarageDrawer(
             color = if (darkMode) Color(0xFF374151) else Color(0xFFE5E7EB)
         )
 
-        GarageDrawerRow(Icons.Default.Person, "账号资料", text, onOpenUserProfile, large = true)
         GarageDrawerRow(Icons.Default.Settings, "系统权限管理", text, onOpenPermissionManager, large = true)
         GarageDrawerRow(Icons.Default.Feedback, "联系在线客服", text, onOpenSupport, large = true)
 

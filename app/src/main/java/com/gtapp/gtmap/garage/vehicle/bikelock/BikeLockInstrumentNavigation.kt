@@ -82,6 +82,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -119,6 +120,7 @@ import com.amap.api.maps.MapView
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.MarkerOptions
 import com.amap.api.maps.model.MyLocationStyle
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -394,68 +396,90 @@ private fun InstrumentNavigationMap(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mapView = remember { MapView(context).apply { onCreate(null) } }
+    // Defer AMap creation until after the first frame; entering a vehicle container
+    // must not block the main thread on map initialization.
+    var mapView by remember { mutableStateOf<MapView?>(null) }
     var configured by remember { mutableStateOf(false) }
     var centeredLocationKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        mapView = MapView(context).apply {
+            onCreate(null)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                onResume()
+            }
+        }
+    }
     DisposableEffect(lifecycleOwner, mapView) {
+        val view = mapView ?: return@DisposableEffect onDispose { }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_RESUME -> view.onResume()
+                Lifecycle.Event.ON_PAUSE -> view.onPause()
+                Lifecycle.Event.ON_DESTROY -> runCatching { view.onDestroy() }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDestroy()
+            runCatching { view.onPause() }
+            runCatching { view.onDestroy() }
         }
     }
-    AndroidView(
-        factory = { mapView },
-        modifier = Modifier.fillMaxSize(),
-        update = { view ->
-            view.map.apply {
-                if (!configured) {
-                    AmapBrandingController.hideAuthorizedLogo(uiSettings, view, "vehicle_instrument_navigation_card")
-                    uiSettings.isZoomControlsEnabled = false
-                    uiSettings.isScrollGesturesEnabled = false
-                    uiSettings.isZoomGesturesEnabled = false
-                    uiSettings.isRotateGesturesEnabled = false
-                    uiSettings.isTiltGesturesEnabled = false
-                    mapType = AMap.MAP_TYPE_NORMAL
-                    myLocationStyle = MyLocationStyle().apply {
-                        myLocationType(MyLocationStyle.LOCATION_TYPE_LOCATION_ROTATE_NO_CENTER)
-                    }
-                    runCatching {
-                        isMyLocationEnabled = hasLocationPermission
-                        setOnMyLocationChangeListener { freshLocation ->
-                            val key = "%.6f,%.6f".format(freshLocation.latitude, freshLocation.longitude)
-                            if (key != centeredLocationKey) {
-                                moveCamera(
-                                    CameraUpdateFactory.newLatLngZoom(
-                                        LatLng(freshLocation.latitude, freshLocation.longitude),
-                                        16.5f
+    mapView?.let { map ->
+        AndroidView(
+            factory = { map },
+            modifier = Modifier.fillMaxSize(),
+            update = { view ->
+                view.map.apply {
+                    if (!configured) {
+                        AmapBrandingController.hideAuthorizedLogo(uiSettings, view, "vehicle_instrument_navigation_card")
+                        uiSettings.isZoomControlsEnabled = false
+                        uiSettings.isScrollGesturesEnabled = false
+                        uiSettings.isZoomGesturesEnabled = false
+                        uiSettings.isRotateGesturesEnabled = false
+                        uiSettings.isTiltGesturesEnabled = false
+                        mapType = AMap.MAP_TYPE_NORMAL
+                        myLocationStyle = MyLocationStyle().apply {
+                            myLocationType(MyLocationStyle.LOCATION_TYPE_LOCATION_ROTATE_NO_CENTER)
+                        }
+                        runCatching {
+                            isMyLocationEnabled = hasLocationPermission
+                            setOnMyLocationChangeListener { freshLocation ->
+                                val key = "%.6f,%.6f".format(Locale.US, freshLocation.latitude, freshLocation.longitude)
+                                if (key != centeredLocationKey) {
+                                    moveCamera(
+                                        CameraUpdateFactory.newLatLngZoom(
+                                            LatLng(freshLocation.latitude, freshLocation.longitude),
+                                            16.5f
+                                        )
                                     )
-                                )
-                                centeredLocationKey = key
+                                    centeredLocationKey = key
+                                }
                             }
                         }
+                        configured = true
                     }
-                    configured = true
-                }
-                if (hasLocationPermission) {
-                    runCatching { isMyLocationEnabled = true }
-                }
-                location?.let {
-                    val key = "%.6f,%.6f".format(it.latitude, it.longitude)
-                    if (key != centeredLocationKey) {
-                        moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude, it.longitude), 16.5f))
-                        centeredLocationKey = key
+                    if (hasLocationPermission) {
+                        runCatching { isMyLocationEnabled = true }
+                    }
+                    location?.let {
+                        val key = "%.6f,%.6f".format(Locale.US, it.latitude, it.longitude)
+                        if (key != centeredLocationKey) {
+                            moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(it.latitude, it.longitude), 16.5f))
+                            centeredLocationKey = key
+                        }
                     }
                 }
             }
-        }
-    )
+        )
+    } ?: Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(22.dp),
+            color = HtmlReplicaColors.Primary,
+            strokeWidth = 2.dp,
+        )
+    }
 }
 

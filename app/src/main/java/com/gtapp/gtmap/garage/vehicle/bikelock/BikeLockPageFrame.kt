@@ -486,6 +486,11 @@ internal fun BikeLockPageFrame(
                 args.hasInstrumentModule && !args.hasTboxModule -> "扫码绑定TBOX到当前车辆"
                 else -> "扫码绑定TBOX或投屏仪表到当前车辆"
             }
+            val moduleBindingTitle = when {
+                args.hasTboxModule && !args.hasInstrumentModule -> "绑定车辆仪表"
+                args.hasInstrumentModule && !args.hasTboxModule -> "绑定车辆 TBOX"
+                else -> "绑定车辆设备"
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -498,7 +503,7 @@ internal fun BikeLockPageFrame(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text("绑定车辆设备", color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(moduleBindingTitle, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     Text(
                         moduleBindingLabel,
                         color = subtitleColor,

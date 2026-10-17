@@ -1021,7 +1021,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     accountTitle = settingsAccountTitle(localAccountState),
                     accountSubtitle = garageAccountSubtitle(localAccountState),
                     vehicles = garageVehicles,
-                    onOpenUserProfile = { showUserProfile = true },
+                    onOpenUserProfile = {
+                        if (isAuthenticated) showUserProfile = true else showLoginModal = true
+                    },
                     onOpenPermissionManager = { showPermissionManager = true },
                     onOpenSupport = {
                         onShowPrompt(

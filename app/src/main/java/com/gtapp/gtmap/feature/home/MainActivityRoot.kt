@@ -78,9 +78,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -94,6 +96,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -180,6 +183,12 @@ internal fun MainActivity.MainActivityRoot() {
             val activity = host
             val hasLocationPermission = hasLocationPermissionState.value
             val mapView = rememberMapViewWithLifecycle()
+            val rootView = LocalView.current
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(activity.window, rootView)
+                controller.isAppearanceLightStatusBars = !darkModeEnabled
+                controller.isAppearanceLightNavigationBars = !darkModeEnabled
+            }
 
             var showGpsInfo by rememberSaveable {
                 mutableStateOf(SettingsStore.isShowGpsInfo(context))
