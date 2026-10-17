@@ -57,9 +57,9 @@ import kotlin.random.Random
 
 internal object DevicePairingCoordinator {
     private const val TAG = "GtPairing"
-    private const val DISCOVERY_PORT = 37022
+    internal const val DISCOVERY_PORT = 37022
     private const val CONTROL_PORT = 37023
-    private const val SOCKET_TIMEOUT_MS = 1000
+    internal const val SOCKET_TIMEOUT_MS = 1000
     private const val DISCOVERY_WAIT_TIMEOUT_MS = 7000L
     private const val LINK_UNSTABLE_TIMEOUT_MS = 3500L
     private const val LINK_LOST_TIMEOUT_MS = 7000L
@@ -67,7 +67,7 @@ private const val LAN_ONLINE_PROBE_INTERVAL_MS = 1000L
 private const val LAN_ONLINE_MISSING_UNSTABLE_MS = 3000L
 private const val LAN_ONLINE_MISSING_OFFLINE_MS = 8000L
 private const val BLE_RECOVERY_GRACE_MS = 5000L
-    private const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
+    internal const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
     private const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
@@ -98,7 +98,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     internal var reservation: WifiManager.LocalOnlyHotspotReservation? = null
 
     @Volatile
-    private var discoverySocket: DatagramSocket? = null
+    internal var discoverySocket: DatagramSocket? = null
 
     @Volatile
     private var controlSocket: DatagramSocket? = null
@@ -106,12 +106,12 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     @Volatile
     internal var bluetoothGatt: BluetoothGatt? = null
 
-    private var discoveryJob: Job? = null
+    internal var discoveryJob: Job? = null
     private var lanProbeJob: Job? = null
     private var knownTargetHealthJob: Job? = null
     internal var bleScanJob: Job? = null
     private var controlListenerJob: Job? = null
-    private var discoveryGenerationCounter = 0L
+    internal var discoveryGenerationCounter = 0L
     @Volatile
     internal var activeConnectionGeneration = 0L
     private var themeSeqCounter = 0L
@@ -123,23 +123,23 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     internal var expectedDeviceId: String? = null
     internal var expectedSessionToken: String? = null
     internal var suppressHotspotStoppedErrorUntilMillis = 0L
-    private var lastAutoReprovisionAtMillis = 0L
+    internal var lastAutoReprovisionAtMillis = 0L
     private var autoProvisioningActive = false
     private var autoProvisioningAttempt = 0
     private var autoProvisioningPayload: InstrumentPairingCode? = null
     private var autoProvisioningContext: Context? = null
     private var autoProvisioningRetryJob: Job? = null
-    private var autoRecoveryLaunchJob: Job? = null
+    internal var autoRecoveryLaunchJob: Job? = null
     internal var hotspotBandRetryCount = 0
     internal var hotspotStartRetryCount = 0
-    private var bleProvisionRetryCount = 0
+    internal var bleProvisionRetryCount = 0
     internal var bleProvisioningInFlight = false
     internal var lastBleProvisionAttemptAtMillis = 0L
     internal var lastHotspotReservationClosedAtMillis = 0L
 
     /** Formal device adapters keep persistence in Room/cloud. */
     @Volatile
-    private var legacyPersistenceEnabled = false
+    internal var legacyPersistenceEnabled = false
 
     @Volatile
     internal var activeBleScanCallback: ScanCallback? = null
@@ -1214,7 +1214,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         controlSocket = null
     }
 
-    private fun clearAutoProvisioning() {
+    internal fun clearAutoProvisioning() {
         autoProvisioningActive = false
         autoProvisioningAttempt = 0
         autoProvisioningPayload = null
@@ -1449,203 +1449,6 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
      * sources can contain the same device id, but only the vehicle record is
      * scoped to the card currently being activated.
      */
-    private fun startDiscoveryListener(
-        appContext: Context,
-        adapter: BluetoothAdapter,
-        payload: InstrumentPairingCode,
-        sessionToken: String,
-    ) {
-        stopDiscoveryListener()
-        val generation = activeConnectionGeneration
-        GtLog.i(TAG, "Start UDP discovery listener port=$DISCOVERY_PORT deviceId=${payload.deviceId}")
-        discoveryJob = scope.launch {
-            val startedAt = System.currentTimeMillis()
-            var acceptedOnce = false
-            var lastSeenAtMillis = 0L
-            var linkUnstableMarked = false
-            var lastRememberedStoreUpdateAtMillis = 0L
-            val socket = runCatching {
-                DatagramSocket(null).apply {
-                    reuseAddress = true
-                    soTimeout = SOCKET_TIMEOUT_MS
-                    bind(InetSocketAddress(DISCOVERY_PORT))
-                }
-            }.getOrElse { error ->
-                GtLog.w(TAG, "Discovery listener failed: ${error.message ?: error.javaClass.simpleName}")
-                _state.value = _state.value.copy(
-                    status = PairingStatus.Error,
-                    errorDetail = "无法监听投屏仪表发现包，请检查附近设备/本地网络权限后重试",
-                    phaseDetail = "无法监听投屏仪表发现包",
-                )
-                return@launch
-            }
-
-            discoverySocket = socket
-            val buffer = ByteArray(256)
-
-            while (isActive && generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
-                val packet = DatagramPacket(buffer, buffer.size)
-                val received = runCatching {
-                    socket.receive(packet)
-                    packet
-                }.getOrNull()
-                val now = System.currentTimeMillis()
-                if (received == null) {
-                    continue
-                }
-
-                val body = String(received.data, 0, received.length, Charsets.UTF_8)
-                GtLog.d(TAG, "Discovery packet from ${received.address.hostAddress}: $body")
-                val device = parseDiscoveryPacket(
-                    body = body,
-                    fallbackIp = received.address.hostAddress.orEmpty(),
-                    expectedDeviceId = payload.deviceId,
-                    expectedSessionToken = sessionToken,
-                ) ?: continue
-                if (generation != activeConnectionGeneration || expectedDeviceId != payload.deviceId || expectedSessionToken != sessionToken) {
-                    GtLog.d(TAG, "Ignoring stale discovery evidence deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
-                    continue
-                }
-                lastSeenAtMillis = now
-                if (!acceptedOnce) {
-                    acceptedOnce = true
-                    linkUnstableMarked = false
-                    lastRememberedStoreUpdateAtMillis = now
-                    discoveryGenerationCounter += 1
-                    clearAutoProvisioning()
-                    bleProvisionRetryCount = 0
-                    bleProvisioningInFlight = false
-                    stopActiveBleScan()
-                    GtLog.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
-                    val rememberedDevice = RememberedInstrumentDevice(
-                        deviceId = payload.deviceId,
-                        wifiMac = payload.wifiMac,
-                        bleMac = payload.bleMac,
-                        ip = device.ip,
-                        port = device.port,
-                        lastSeenAtMillis = now,
-                    )
-                    val remembered = if (legacyPersistenceEnabled) {
-                        InstrumentSessionDeviceCache.upsert(appContext, rememberedDevice)
-                    } else {
-                        listOf(rememberedDevice) + _state.value.rememberedDevices
-                            .filterNot { it.deviceId.equals(rememberedDevice.deviceId, ignoreCase = true) }
-                            .take(5)
-                    }
-                    _state.value = _state.value.copy(
-                        status = PairingStatus.DeviceReady,
-                        discoveredIp = device.ip,
-                        discoveredPort = device.port,
-                        discoveryGeneration = discoveryGenerationCounter,
-                        errorDetail = null,
-                        phaseDetail = "设备已接入热点，配网完成",
-                        deviceStatusText = "GTDISC 心跳正常",
-                        connectionRetryCount = 0,
-                        lastSeenAtMillis = now,
-                        rememberedDevices = remembered,
-                    )
-                    requestRemoteThemeStatus()
-                } else {
-                    val remembered = if (now - lastRememberedStoreUpdateAtMillis >= 30000L) {
-                        lastRememberedStoreUpdateAtMillis = now
-                        val rememberedDevice = RememberedInstrumentDevice(
-                            deviceId = payload.deviceId,
-                            wifiMac = payload.wifiMac,
-                            bleMac = payload.bleMac,
-                            ip = device.ip,
-                            port = device.port,
-                            lastSeenAtMillis = now,
-                        )
-                        if (legacyPersistenceEnabled) {
-                            InstrumentSessionDeviceCache.upsert(appContext, rememberedDevice)
-                        } else {
-                            listOf(rememberedDevice) + _state.value.rememberedDevices
-                                .filterNot { it.deviceId.equals(rememberedDevice.deviceId, ignoreCase = true) }
-                                .take(5)
-                        }
-                    } else {
-                        _state.value.rememberedDevices
-                    }
-                    if (_state.value.status != PairingStatus.DeviceReady || linkUnstableMarked) {
-                        linkUnstableMarked = false
-                        bleProvisionRetryCount = 0
-                        bleProvisioningInFlight = false
-                        stopActiveBleScan()
-                        _state.value = _state.value.copy(
-                            status = PairingStatus.DeviceReady,
-                            discoveredIp = device.ip,
-                            discoveredPort = device.port,
-                            errorDetail = null,
-                            phaseDetail = "设备心跳恢复",
-                            deviceStatusText = "GTDISC 心跳正常",
-                            connectionRetryCount = 0,
-                            lastSeenAtMillis = now,
-                            rememberedDevices = remembered,
-                        )
-                    } else {
-                        _state.value = _state.value.copy(
-                            discoveredIp = device.ip,
-                            discoveredPort = device.port,
-                            errorDetail = null,
-                            deviceStatusText = "GTDISC 心跳正常",
-                            connectionRetryCount = 0,
-                            lastSeenAtMillis = now,
-                            rememberedDevices = remembered,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun triggerAutoReprovision(
-        appContext: Context,
-        payload: InstrumentPairingCode,
-        detail: String,
-    ) {
-        if (autoRecoveryLaunchJob?.isActive == true ||
-            _state.value.status == PairingStatus.AutoReconnecting
-        ) {
-            GtLog.d(TAG, "Recovery already scheduled deviceId=${payload.deviceId}")
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastAutoReprovisionAtMillis < AUTO_REPROVISION_COOLDOWN_MS) {
-            _state.value = _state.value.copy(
-                status = PairingStatus.LinkUnstable,
-                phaseDetail = "$detail，等待冷却后重试",
-                connectionRetryCount = currentConnectionRetryCount(),
-            )
-            return
-        }
-        lastAutoReprovisionAtMillis = now
-        _state.value = _state.value.copy(
-            status = PairingStatus.AutoReconnecting,
-            phaseDetail = detail,
-            errorDetail = null,
-            connectionRetryCount = currentConnectionRetryCount(),
-        )
-        autoRecoveryLaunchJob = scope.launch {
-            try {
-                stopConnectionObservers()
-                delay(250)
-                hotspotBandRetryCount = 0
-                hotspotStartRetryCount = 0
-                bleProvisionRetryCount = 0
-                startInternal(appContext, payload, autoRecovery = true, forceNewHotspot = false)
-            } finally {
-                autoRecoveryLaunchJob = null
-            }
-        }
-    }
-
-    private fun stopDiscoveryListener() {
-        discoveryJob?.cancel()
-        discoveryJob = null
-        runCatching { discoverySocket?.close() }
-        discoverySocket = null
-    }
-
     internal fun stopGatt() {
         val gatt = bluetoothGatt
         bluetoothGatt = null
