@@ -83,3 +83,8 @@ internal object FormalDeviceModules {
     fun refreshTbox(): Job = tbox.refresh()
     fun unbindTbox(deviceId: String) = tbox.unbind(deviceId)
 }
+
+internal enum class FormalGarageRoute {
+    Garage,
+    Vehicle,
+}

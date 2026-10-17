@@ -173,3 +173,19 @@ data class VehicleMigrationFailureEntity(
     val error: String,
     val recordedAt: Long,
 )
+
+
+
+@Entity(tableName = "vehicle_pending_mutations")
+data class PendingVehicleMutationEntity(
+    @PrimaryKey val id: String,
+    val accountId: String,
+    val entityType: String,
+    val entityId: String,
+    val serverEntityId: String? = null,
+    val operation: String,
+    val payloadJson: String,
+    val happenedAtMs: Long,
+    val state: String = "PENDING",
+)
+
