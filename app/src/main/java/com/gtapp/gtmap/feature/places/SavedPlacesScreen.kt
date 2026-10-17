@@ -1,3 +1,8 @@
+/**
+ * 收藏地点（家/公司/常用）Compose 页面。
+ *
+ * 边界：Compose/UI feature；业务通过容器/服务注入。
+ */
 package com.gtapp.gtmap
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard

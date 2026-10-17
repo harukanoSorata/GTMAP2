@@ -1,3 +1,8 @@
+/**
+ * 投屏帧发送器（UDP/KCP）。
+ *
+ * 边界：投屏逻辑；采集与发送独立于 UI。
+ */
 package com.gtapp.gtmap.screencast
 
 import android.os.SystemClock

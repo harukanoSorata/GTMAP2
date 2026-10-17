@@ -1,3 +1,8 @@
+/**
+ * 第二地点/备选地图 View 宿主。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.content.Context

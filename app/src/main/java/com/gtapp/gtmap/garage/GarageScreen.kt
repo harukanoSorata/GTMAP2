@@ -1,3 +1,8 @@
+/**
+ * 车库列表、车辆卡片、添加设备与抽屉 UI。
+ *
+ * 边界：车库 UI/导航；不承载设备协议。
+ */
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.gtapp.gtmap.garage

@@ -1,3 +1,8 @@
+/**
+ * 车库 Compose ViewModel 与 UI 状态。
+ *
+ * 边界：车辆域数据/运行时；设备协议在 device 层。
+ */
 package com.gtapp.gtmap.vehicle.ui
 
 import com.gtapp.gtmap.vehicle.domain.VehicleAggregate

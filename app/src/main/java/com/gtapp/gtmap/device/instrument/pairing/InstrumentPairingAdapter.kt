@@ -1,3 +1,8 @@
+/**
+ * 仪表配对模块对外适配器与二维码解析。
+ *
+ * 边界：仪表设备域；禁止与车锁/TBOX 共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.instrument.pairing
 
 import android.content.Context

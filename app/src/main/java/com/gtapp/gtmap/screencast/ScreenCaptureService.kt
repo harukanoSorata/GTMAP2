@@ -1,3 +1,8 @@
+/**
+ * 投屏前台服务：采集、帧管线、ROI、会话与协议。
+ *
+ * 边界：投屏逻辑；采集与发送独立于 UI。
+ */
 package com.gtapp.gtmap.screencast
 
 import com.gtapp.gtmap.readConfig

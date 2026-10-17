@@ -1,3 +1,8 @@
+/**
+ * 连接状态、仪表配网对话框与扫描选项 UI。
+ *
+ * 边界：Compose/UI feature；业务通过容器/服务注入。
+ */
 package com.gtapp.gtmap
 
 import com.gtapp.gtmap.ui.component.FullScreenPanel

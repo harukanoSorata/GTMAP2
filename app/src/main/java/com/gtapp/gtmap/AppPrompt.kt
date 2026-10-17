@@ -1,3 +1,8 @@
+/**
+ * 全局提示/确认弹窗的 Compose UI 与状态模型。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.app.Dialog

@@ -1,3 +1,8 @@
+/**
+ * HTML 复刻主题色、字体与 Theme。
+ *
+ * 边界：共享 UI 组件/主题；不含业务逻辑。
+ */
 package com.gtapp.gtmap.ui.theme
 
 import androidx.compose.ui.graphics.Color

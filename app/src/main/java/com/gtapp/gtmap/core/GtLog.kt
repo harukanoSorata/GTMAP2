@@ -1,3 +1,8 @@
+/**
+ * 统一日志封装，屏蔽直接 Log 调用。
+ *
+ * 边界：通用基础设施；不含业务。
+ */
 package com.gtapp.gtmap.core
 
 import android.util.Log

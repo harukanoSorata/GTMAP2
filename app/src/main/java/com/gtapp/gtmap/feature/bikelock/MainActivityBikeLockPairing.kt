@@ -1,3 +1,8 @@
+/**
+ * MainActivity 的车锁配对扩展。
+ *
+ * 边界：Compose/UI feature；业务通过容器/服务注入。
+ */
 package com.gtapp.gtmap
 import android.Manifest
 import android.app.Activity

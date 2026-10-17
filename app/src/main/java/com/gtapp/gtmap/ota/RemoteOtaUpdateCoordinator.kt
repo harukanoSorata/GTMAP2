@@ -1,3 +1,8 @@
+/**
+ * 远端 OTA 清单、下载、校验、升级。
+ *
+ * 边界：OTA 更新流程；不直接操作设备连接。
+ */
 package com.gtapp.gtmap.ota
 
 import com.gtapp.gtmap.core.net.httpGetText

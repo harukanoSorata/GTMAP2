@@ -1,3 +1,8 @@
+/**
+ * 权限申请、检查、系统设置跳转与权限目录。
+ *
+ * 边界：Compose/UI feature；业务通过容器/服务注入。
+ */
 package com.gtapp.gtmap
 
 import android.Manifest

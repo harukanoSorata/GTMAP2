@@ -1,3 +1,8 @@
+/**
+ * TBOX 连接/模块运行时适配器。
+ *
+ * 边界：TBOX 设备域；禁止与车锁/仪表共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.tbox.connection
 
 import android.content.Context

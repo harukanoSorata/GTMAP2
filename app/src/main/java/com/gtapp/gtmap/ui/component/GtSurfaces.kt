@@ -1,3 +1,8 @@
+/**
+ * 共享 Compose 表面/卡片/标题组件。
+ *
+ * 边界：共享 UI 组件/主题；不含业务逻辑。
+ */
 package com.gtapp.gtmap.ui.component
 
 import androidx.compose.foundation.background

@@ -1,3 +1,8 @@
+/**
+ * 手机通话/媒体状态广播桥。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap.phone
 
 import android.app.Notification

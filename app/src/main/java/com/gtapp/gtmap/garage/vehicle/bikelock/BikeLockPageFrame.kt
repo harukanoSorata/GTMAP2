@@ -1,3 +1,8 @@
+/**
+ * 厂商车锁页统一框架。
+ *
+ * 边界：厂商车锁页；各厂商保持独立，DW 为基线。
+ */
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.gtapp.gtmap.garage.vehicle.bikelock

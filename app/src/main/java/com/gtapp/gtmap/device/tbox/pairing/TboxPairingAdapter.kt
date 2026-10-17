@@ -1,3 +1,8 @@
+/**
+ * TBOX 配对适配器与绑定码解析。
+ *
+ * 边界：TBOX 设备域；禁止与车锁/仪表共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.tbox.pairing
 
 import android.content.Context

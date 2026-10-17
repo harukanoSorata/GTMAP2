@@ -1,3 +1,8 @@
+/**
+ * 夜间模式表面边框/阴影样式。
+ *
+ * 边界：车库 UI/导航；不承载设备协议。
+ */
 package com.gtapp.gtmap.garage.ui
 
 import androidx.compose.ui.Modifier

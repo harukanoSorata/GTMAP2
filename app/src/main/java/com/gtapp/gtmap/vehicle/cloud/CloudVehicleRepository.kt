@@ -1,3 +1,8 @@
+/**
+ * 车辆云同步仓储与云 API。
+ *
+ * 边界：车辆域数据/运行时；设备协议在 device 层。
+ */
 package com.gtapp.gtmap.vehicle.cloud
 
 import android.content.Context

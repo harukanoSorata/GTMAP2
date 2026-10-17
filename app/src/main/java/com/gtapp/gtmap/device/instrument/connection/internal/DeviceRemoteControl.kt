@@ -1,3 +1,8 @@
+/**
+ * 仪表远端控制命令与显示模式。
+ *
+ * 边界：仪表设备域；禁止与车锁/TBOX 共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.instrument.connection.internal
 
 import android.annotation.SuppressLint

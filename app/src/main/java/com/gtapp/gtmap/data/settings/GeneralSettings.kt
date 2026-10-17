@@ -1,3 +1,8 @@
+/**
+ * 通用开关、权限请求标记与高级选项持久化。
+ *
+ * 边界：设置持久化；供业务层调用。
+ */
 package com.gtapp.gtmap.data.settings
 
 import android.content.Context

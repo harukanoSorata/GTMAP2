@@ -1,3 +1,8 @@
+/**
+ * App/设备 OTA 更新编排。
+ *
+ * 边界：OTA 更新流程；不直接操作设备连接。
+ */
 package com.gtapp.gtmap.ota
 
 import android.content.Context

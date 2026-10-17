@@ -1,3 +1,8 @@
+/**
+ * 车锁设置页组件。
+ *
+ * 边界：厂商车锁页；各厂商保持独立，DW 为基线。
+ */
 package com.gtapp.gtmap.garage.vehicle.bikelock
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import android.graphics.BitmapFactory

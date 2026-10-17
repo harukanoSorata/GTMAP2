@@ -1,3 +1,8 @@
+/**
+ * 二维码扫描 Activity 与相机预览。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.animation.ValueAnimator

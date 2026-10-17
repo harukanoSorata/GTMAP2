@@ -1,3 +1,8 @@
+/**
+ * 高德地图品牌元素/水印控制。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import com.gtapp.gtmap.core.GtLog

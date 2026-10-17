@@ -1,3 +1,8 @@
+/**
+ * 车辆与设备模块绑定/解绑服务。
+ *
+ * 边界：车辆域数据/运行时；设备协议在 device 层。
+ */
 package com.gtapp.gtmap.vehicle.data
 
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice

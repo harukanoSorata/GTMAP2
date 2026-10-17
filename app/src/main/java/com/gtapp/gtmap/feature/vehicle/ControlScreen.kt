@@ -1,3 +1,8 @@
+/**
+ * 车辆控制页与路线加载覆盖层 UI。
+ *
+ * 边界：Compose/UI feature；业务通过容器/服务注入。
+ */
 package com.gtapp.gtmap
 
 import com.gtapp.gtmap.ui.component.FullScreenPanel

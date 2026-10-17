@@ -1,3 +1,8 @@
+/**
+ * Application 入口，初始化日志与 AppContainer。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.app.Application

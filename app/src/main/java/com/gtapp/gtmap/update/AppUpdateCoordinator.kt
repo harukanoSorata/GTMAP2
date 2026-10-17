@@ -1,3 +1,8 @@
+/**
+ * App APK 更新检查、分片下载与安装。
+ *
+ * 边界：App 更新流程；不直接操作设备连接。
+ */
 package com.gtapp.gtmap.update
 
 import com.gtapp.gtmap.core.net.httpGetText

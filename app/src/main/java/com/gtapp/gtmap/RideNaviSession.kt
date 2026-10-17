@@ -1,3 +1,8 @@
+/**
+ * 导航会话、AMap 监听、视图挂载与 GPS 模拟。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.content.Context

@@ -1,3 +1,8 @@
+/**
+ * 设备通用连接/配对结果、错误、身份与载荷契约。
+ *
+ * 边界：仅通用设备契约；不含任何单端业务。
+ */
 package com.gtapp.gtmap.device.core
 
 import kotlinx.coroutines.flow.StateFlow

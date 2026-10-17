@@ -1,3 +1,8 @@
+/**
+ * TBOX HTTP API。
+ *
+ * 边界：TBOX 设备域；禁止与车锁/仪表共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.tbox.connection.internal
 
 import android.content.Context

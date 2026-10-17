@@ -1,3 +1,8 @@
+/**
+ * 车辆命名对话框。
+ *
+ * 边界：车库 UI/导航；不承载设备协议。
+ */
 package com.gtapp.gtmap.garage.vehicle
 
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors

@@ -1,8 +1,8 @@
 # GTMAP2 重构文档 · 索引
 
 > 建立日期：2026-10-17
-> 阶段：**第一阶段（只读勘察 + 文档）**
-> 代码状态：**尚未修改任何业务代码**；仅建立了本地 git 基线与本目录文档。
+> 阶段：**稳定 checkpoint（暂停重构）**
+> 代码状态：**97 个 Kotlin 文件 / 36,893 非空行（含文件头注释）**；`:app:compileDebugKotlin` 与 `:app:testDebugUnitTest` 均通过。
 > 适用读者：接手本项目的工程师、后续 AI 会话、产品/测试负责人。
 
 ---
@@ -57,6 +57,8 @@ git reset --hard baseline-2026-10-17
 | [`09-前端框架与体积性能选型.md`](09-前端框架与体积性能选型.md) | 为什么选 Jetpack 官方栈、APK 怎么从 156MB 降下来 | 9 |
 | [`10-代码量削减与标准化.md`](10-代码量削减与标准化.md) | 代码量浪费在哪、7 个削减杠杆、标准化/复用规范、分阶段执行 | 10 |
 | [`11-革命式重构架构.md`](11-革命式重构架构.md) | 垂直切片替换、文件级模块化规则、复用资产、功能可用性保障 | 11 |
+| [`12-文件索引.md`](12-文件索引.md) | 97 个 Kotlin 文件的职责、边界、非空行数 | 12 |
+| [`13-架构总览与边界.md`](13-架构总览与边界.md) | 停止点架构分层、三端隔离、数据流、债务与验证命令 | 13 |
 
 配套：
 
@@ -99,7 +101,7 @@ git reset --hard baseline-2026-10-17
 | 死代码 | 删除 18 个文件 + 35 个 UI 函数，约 **−4,006 行** |
 | 参考工程/服务端片段 | 已移入 `_attic/reference/`（不占 Android 构建） |
 
-> 截至 Batch 73（2026-10-17 晚）：**97 个 Kotlin 文件 / 36,418 非空行**（合并前 191 / 38,833）；`MainActivity` **378 行**，`RideNaviSession` **756 行**。已按设备域/feature 合并运行文件、模型与 UI 文件；Compose 状态宿主保留并写明原因；车锁、仪表、TBOX 三端实现保持隔离。**编译与单测均 BUILD SUCCESSFUL**。
+> 截至 Batch 73 + 文件注释（2026-10-17 晚）：**97 个 Kotlin 文件 / 36,893 非空行**，其中约 475 行为新增文件头注释；去掉注释后的代码量约 36,418 行（合并前 191 文件 / 38,833 行）。`MainActivity` **378 行**，`RideNaviSession` **756 行**。已按设备域/feature 合并运行文件、模型与 UI 文件；Compose 状态宿主保留并写明原因；车锁、仪表、TBOX 三端实现保持隔离。**编译与单测均 BUILD SUCCESSFUL**。
 
 ---
 
@@ -128,12 +130,13 @@ git reset --hard baseline-2026-10-17
 
 **尚未完成**：
 
-1. **宿主机构建验证**：用户确认暂不跑；`:app:compileDebugKotlin` + `:app:testDebugUnitTest` 仍是下一步的门禁。
+1. **宿主机构建验证**：已完成；`:app:compileDebugKotlin` 与 `:app:testDebugUnitTest` 在 Batch 73 + 文件注释后均通过。
 2. `$out/resources/app.asar`（62.3MB）被运行中的进程占用，暂未删除；进程退出后执行 `Remove-Item '$out' -Recurse -Force`。
 3. `_attic/secrets-2026-10-17/` 含 `auth_test.json` 等凭据，**请轮换并删除**；不要提交。
-4. `BcmControlChannelSelector`/`InstrumentDetailsMapper` 有测试引用，暂留。
+4. **APK 与真机回归尚未执行**：`assembleDebug` 未跑，BLE/仪表/TBOX/投屏/厂商页未做真机冒烟。
+5. `BcmControlChannelSelector`/`InstrumentDetailsMapper` 有测试引用，暂留。
 
-> 在没有跑通编译之前，不能宣称“重构后无编译错误”；死代码删除已做静态引用核对，但仍需宿主机编译确认。
+> 当前只能宣称“编译与单测通过”，不能宣称“功能全部回归通过”；真机矩阵见 `08`。
 
 ---
 

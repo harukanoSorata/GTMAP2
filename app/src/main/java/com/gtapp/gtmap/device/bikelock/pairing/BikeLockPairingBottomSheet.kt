@@ -1,3 +1,8 @@
+/**
+ * 车锁配对底部弹层 UI。
+ *
+ * 边界：车锁设备域；禁止与仪表/TBOX 共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.bikelock.pairing
 
 import android.annotation.SuppressLint

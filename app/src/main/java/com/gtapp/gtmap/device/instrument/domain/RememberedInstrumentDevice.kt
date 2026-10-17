@@ -1,3 +1,8 @@
+/**
+ * 已记住仪表设备的领域模型。
+ *
+ * 边界：仪表设备域；禁止与车锁/TBOX 共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.instrument.domain
 
 import com.gtapp.gtmap.device.core.DeviceIdentity

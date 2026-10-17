@@ -1,3 +1,8 @@
+/**
+ * 手动依赖注入容器，装配服务、协调器与仓储。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.content.Context

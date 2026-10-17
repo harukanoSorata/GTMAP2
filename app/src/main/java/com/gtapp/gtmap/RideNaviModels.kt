@@ -1,3 +1,8 @@
+/**
+ * 导航路线、状态与视图模型。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import com.amap.api.navi.model.AMapNaviLocation

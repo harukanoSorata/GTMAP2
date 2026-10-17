@@ -1,3 +1,8 @@
+/**
+ * 不同 Android 版本的 Wi-Fi 热点兼容层。
+ *
+ * 边界：仪表设备域；禁止与车锁/TBOX 共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.instrument.connection.internal
 
 import android.content.Context

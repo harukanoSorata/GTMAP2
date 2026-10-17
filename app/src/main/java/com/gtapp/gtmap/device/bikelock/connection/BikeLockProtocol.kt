@@ -1,3 +1,8 @@
+/**
+ * 车锁 BLE 协议常量、帧模型与解析。
+ *
+ * 边界：车锁设备域；禁止与仪表/TBOX 共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.bikelock.connection
 
 import java.nio.ByteBuffer

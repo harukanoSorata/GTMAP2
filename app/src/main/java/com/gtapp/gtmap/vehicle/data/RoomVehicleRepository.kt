@@ -1,3 +1,8 @@
+/**
+ * Room 车辆仓储与同步协调。
+ *
+ * 边界：车辆域数据/运行时；设备协议在 device 层。
+ */
 package com.gtapp.gtmap.vehicle.data
 
 import androidx.room.withTransaction

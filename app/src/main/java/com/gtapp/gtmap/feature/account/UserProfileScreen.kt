@@ -1,3 +1,8 @@
+/**
+ * 账号资料、登录、法律文档 Compose 页面。
+ *
+ * 边界：Compose/UI feature；业务通过容器/服务注入。
+ */
 package com.gtapp.gtmap
 
 import com.gtapp.gtmap.ui.component.FullScreenPanel

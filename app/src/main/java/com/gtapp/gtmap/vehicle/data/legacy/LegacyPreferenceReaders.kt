@@ -1,3 +1,8 @@
+/**
+ * 旧版本车辆偏好读取/迁移辅助。
+ *
+ * 边界：车辆域数据/运行时；设备协议在 device 层。
+ */
 package com.gtapp.gtmap.vehicle.data.legacy
 
 import android.content.Context

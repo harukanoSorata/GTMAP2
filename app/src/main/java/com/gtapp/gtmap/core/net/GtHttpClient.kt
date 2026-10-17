@@ -1,3 +1,8 @@
+/**
+ * HTTP 客户端与裸 GET/响应体读取。
+ *
+ * 边界：通用基础设施；不含业务。
+ */
 package com.gtapp.gtmap.core.net
 
 import com.gtapp.gtmap.BuildConfig

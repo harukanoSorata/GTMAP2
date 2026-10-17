@@ -1,3 +1,8 @@
+/**
+ * 本地账号状态、令牌与登录持久化。
+ *
+ * 边界：设置持久化；供业务层调用。
+ */
 package com.gtapp.gtmap.data.settings
 
 import android.content.Context

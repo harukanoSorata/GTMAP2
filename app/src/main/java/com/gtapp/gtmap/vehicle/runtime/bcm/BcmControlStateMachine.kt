@@ -1,3 +1,8 @@
+/**
+ * BCM 车身控制状态机、事件与存储。
+ *
+ * 边界：车辆域数据/运行时；设备协议在 device 层。
+ */
 package com.gtapp.gtmap.vehicle.runtime.bcm
 
 import com.gtapp.gtmap.vehicle.runtime.VehicleAction

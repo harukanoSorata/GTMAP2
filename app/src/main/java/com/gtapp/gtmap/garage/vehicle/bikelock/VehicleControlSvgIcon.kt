@@ -1,3 +1,8 @@
+/**
+ * 车辆控制 SVG/矢量图标。
+ *
+ * 边界：厂商车锁页；各厂商保持独立，DW 为基线。
+ */
 package com.gtapp.gtmap.garage.vehicle.bikelock
 
 import android.content.res.AssetManager

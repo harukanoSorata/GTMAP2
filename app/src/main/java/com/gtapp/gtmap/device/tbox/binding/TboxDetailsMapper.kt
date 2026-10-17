@@ -1,3 +1,8 @@
+/**
+ * TBOX 静态身份/详情映射。
+ *
+ * 边界：TBOX 设备域；禁止与车锁/仪表共享协议、适配器或状态机。
+ */
 package com.gtapp.gtmap.device.tbox.binding
 
 import com.gtapp.gtmap.device.core.DeviceIdentity

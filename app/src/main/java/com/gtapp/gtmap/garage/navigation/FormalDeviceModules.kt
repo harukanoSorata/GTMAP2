@@ -1,3 +1,8 @@
+/**
+ * 正式车库路由、设备模块与系统能力模型。
+ *
+ * 边界：车库 UI/导航；不承载设备协议。
+ */
 package com.gtapp.gtmap.garage.navigation
 
 import android.bluetooth.BluetoothDevice

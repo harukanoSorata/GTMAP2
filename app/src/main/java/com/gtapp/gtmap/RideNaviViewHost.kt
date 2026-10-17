@@ -1,3 +1,8 @@
+/**
+ * 导航主地图 View 的宿主与生命周期管理。
+ *
+ * 边界：应用入口/兼容层；不新增设备协议逻辑。
+ */
 package com.gtapp.gtmap
 
 import android.content.Context
