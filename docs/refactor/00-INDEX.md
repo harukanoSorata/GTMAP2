@@ -12,7 +12,7 @@
 1. **这个仓库不是“一个 Android 工程”**：Android App（唯一可构建部分）+ Go 服务端片段 + Vue 后台页面 + ESP32 固件参考 + 大量日志/构建产物混在同一目录。
 2. **Android 侧已经做过一轮“设备层/车辆层”模块化**（`device/*`、`vehicle/*` 包已存在），但 **UI 层仍是单体**：`HtmlReplicaUi.kt` 约 7.5k 行、`MainActivity.kt` 约 4.4k 行，仓库根 composable 直接创建 Repository/Coordinator，属于“前端与业务未分离”。
 3. **当前工作区有两个 P0 构建阻塞**：① 源码根被整体挪到了 `app/src/src/main`，而 Gradle 默认只认 `app/src/main`；② `CloudVehicleRepository.kt:305-306` 把 `hostIdentityUpdatedAt` 表达式重复写了两遍，导致 `TboxDetailsEntity` 构造参数多一个，Kotlin 无法编译。两者都必须在第二批第一步修复。
-4. **APK 体积的主要矛盾不是 UI 框架，而是高德导航 SDK 的原生库**：Debug APK 156.31 MB，其中 `jniLibs` 110.5 MB、AMap jar 19.8 MB。换 Flutter/RN 只会更大；正确方向是原生栈 + R8 + ABI 拆分/动态特性。
+4. **APK 体积的主要矛盾不是 UI 框架，而是高德导航 SDK 的原生库 + 内置 assets + dex**：Debug APK 156.31 MB，其中 `jniLibs` 110.5 MB、dex 压缩后 22.4 MB、assets 压缩后 18.9 MB（AMap jar 内置 assets 未压缩 24.75 MB）。换 Flutter/RN 只会更大；正确方向是原生栈 + ABI 拆分 + R8 + 清资源。
 5. **工作区曾有大量未提交的重构代码**（HEAD 只有 60 个旧文件，工作区有 192 个源文件），已通过 `refactor/baseline` 分支 + `baseline-2026-10-17` tag 完整保存。
 
 ---
@@ -78,7 +78,7 @@ git reset --hard baseline-2026-10-17
 | 手写 `HttpURLConnection` | **21 处引用** | 8 个文件 |
 | Debug APK | **156.31 MB** | `app/build/outputs/apk/debug/GT智行.apk` |
 | `jniLibs` | **110.5 MB** | AMap NAVI/neonui `.so`，两个 ABI |
-| AMap jar | **19.8 MB** | `app/libs/` |
+| AMap jar | **18.93 MB**（5.87MB class + 24.75MB assets） | `app/libs/`；assets 会进 APK |
 | 仓库垃圾（可删） | **约 1.0 GB** | 主要是 `app/build` 895MB + 根日志 65MB + `$out` 63MB |
 | 根目录 JVM 崩溃日志 | **113 个 / 65.3 MB** | 74 个 `hs_err_pid*` + 39 个 `replay_pid*` |
 
