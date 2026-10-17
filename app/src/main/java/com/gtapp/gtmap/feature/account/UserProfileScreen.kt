@@ -531,6 +531,7 @@ internal fun LoginModalReplica(
     darkMode: Boolean,
     initialPhone: String,
     onClose: () -> Unit,
+    allowClose: Boolean = true,
     onLogin: (String, String, (String?) -> Unit) -> Unit,
     onRegister: (String, String, String, String, (String?) -> Unit) -> Unit
 ) {
@@ -562,6 +563,7 @@ internal fun LoginModalReplica(
             .clip(RoundedCornerShape(28.dp))
             .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
             .nightSurfaceBorder(darkMode, RoundedCornerShape(28.dp))
+            .verticalScroll(rememberScrollState())
             .padding(24.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
@@ -690,17 +692,19 @@ internal fun LoginModalReplica(
                 fontWeight = FontWeight.Bold
             )
         }
-        Text(
-            text = "暂不登录",
-            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp)
-                .clickable { onClose() }
-                .padding(vertical = 8.dp)
-        )
+        if (allowClose) {
+            Text(
+                text = "暂不登录",
+                color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clickable { onClose() }
+                    .padding(vertical = 8.dp)
+            )
+        }
     }
 }
 

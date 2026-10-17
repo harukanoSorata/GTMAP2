@@ -91,6 +91,8 @@ interface VehicleRepository {
     suspend fun attachModule(vehicleId: String, module: VehicleModule)
     suspend fun detachModule(vehicleId: String, moduleId: String)
     suspend fun deleteVehicle(vehicleId: String)
+    /** Removes all locally cached vehicles/modules for an account (used on logout). */
+    suspend fun clearAccount(accountId: String) = Unit
     suspend fun selectVehicle(vehicleId: String)
     suspend fun selectVehicle(accountId: String, vehicleId: String)
     fun observeSelectedVehicle(accountId: String): kotlinx.coroutines.flow.Flow<String?>

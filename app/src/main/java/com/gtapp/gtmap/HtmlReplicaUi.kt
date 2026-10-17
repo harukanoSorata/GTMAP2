@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -543,6 +544,7 @@ internal fun SlideInOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .background(if (darkMode) Color(0xB2000000) else Color(0x99000000))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

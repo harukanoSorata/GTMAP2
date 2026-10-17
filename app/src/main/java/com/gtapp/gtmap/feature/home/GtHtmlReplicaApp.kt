@@ -363,8 +363,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val tboxPairingAdapter = appContainer.tboxPairingAdapter
     val vehicleRuntimeRouter = appContainer.vehicleRuntimeRouter
     val uiScope = rememberCoroutineScope()
-    // Signing out removes remote authorization only. The local garage remains
-    // in the account's stable scope so cached vehicles never disappear.
+    // Login is mandatory. Signing out clears this account's local garage; a later
+    // login re-pulls the authoritative snapshot from the cloud.
     val isAuthenticated = localAccountState.loggedIn
     val accountScope = AccountScopeResolver.resolveGarageScope(localAccountState)
     val garageState by garageViewModel.state.collectAsStateWithLifecycle()
@@ -465,7 +465,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             } else {
                 val error = session.exceptionOrNull()
                 if (error is GtSessionException && error.code in setOf("AUTH_REQUIRED", "TOKEN_EXPIRED", "ACCOUNT_SCOPE_MISMATCH")) {
+                    val expiredScope = accountScope
                     localAccountState = SettingsStore.logoutLocalAccount(context)
+                    uiScope.launch { runCatching { vehicleRepository.clearAccount(expiredScope) } }
                     onShowPrompt(
                         AppPromptState(
                             title = "登录状态已失效",
@@ -526,7 +528,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     // VehicleDeviceActivationCoordinator owns selected-vehicle activation.
     var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
     var showStreamStatus by rememberSaveable { mutableStateOf(false) }
-    var showLoginModal by rememberSaveable { mutableStateOf(false) }
+    var showLoginModal by rememberSaveable { mutableStateOf(!localAccountState.loggedIn) }
+    LaunchedEffect(isAuthenticated) {
+        if (!isAuthenticated) showLoginModal = true
+    }
     var renameTargetVehicle by remember { mutableStateOf<GarageVehicleUi?>(null) }
     var handledWifiBandPromptKey by remember { mutableStateOf("") }
     var showAdvancedWarning by rememberSaveable { mutableStateOf(false) }
@@ -798,7 +803,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         when {
             appPromptState != null -> onDismissAppPrompt()
             showAdvancedWarning -> showAdvancedWarning = false
-            showLoginModal -> showLoginModal = false
+            showLoginModal -> if (isAuthenticated) showLoginModal = false
             showStreamStatus -> showStreamStatus = false
             showAdvancedPanel -> showAdvancedPanel = false
             showPermissionManager -> showPermissionManager = false
@@ -1828,7 +1833,15 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                 accountState = localAccountState,
                 onOpenLogin = { showLoginModal = true },
                 onLogout = {
+                    val scopeToClear = accountScope
                     localAccountState = SettingsStore.logoutLocalAccount(context)
+                    showUserProfile = false
+                    showLoginModal = true
+                    // Logout intentionally clears this account's local garage. The next
+                    // login re-pulls the authoritative snapshot from the cloud.
+                    uiScope.launch {
+                        runCatching { vehicleRepository.clearAccount(scopeToClear) }
+                    }
                 },
                 experiencePlanEnabled = experiencePlanEnabled,
                 onExperiencePlanChange = { enabled ->
@@ -2002,14 +2015,16 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
 
         if (showLoginModal) {
+            BackHandler(enabled = !isAuthenticated) { }
             CenterModal(
                 darkMode = darkMode,
-                onDismiss = { showLoginModal = false }
+                onDismiss = { if (isAuthenticated) showLoginModal = false }
             ) {
                 LoginModalReplica(
                     darkMode = darkMode,
                     initialPhone = localAccountState.phone,
-                    onClose = { showLoginModal = false },
+                    onClose = { if (isAuthenticated) showLoginModal = false },
+                    allowClose = isAuthenticated,
                     onLogin = { phone, password, done ->
                         GtAccountApi.login(context, phone, password) { result ->
                             localAccountState = result.account

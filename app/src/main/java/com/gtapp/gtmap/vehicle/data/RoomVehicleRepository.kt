@@ -320,6 +320,14 @@ class RoomVehicleRepository(private val database: VehicleDatabase) : VehicleRepo
         }.forEach { dao.deletePendingMutation(it.id) }
     }
 
+    override suspend fun clearAccount(accountId: String) {
+        val normalized = VehicleIdentity.requireAccountId(accountId)
+        database.withTransaction {
+            dao.clearSelectedVehicle(normalized)
+            dao.deleteVehiclesForAccount(normalized)
+        }
+    }
+
     override suspend fun selectVehicle(accountId: String, vehicleId: String) {
         val normalizedAccountId = VehicleIdentity.requireAccountId(accountId)
         database.withTransaction {
