@@ -5,6 +5,7 @@ import com.gtapp.gtmap.device.instrument.pairing.InstrumentPairingCode
 import com.gtapp.gtmap.device.instrument.pairing.InstrumentQrCodeParser
 import com.gtapp.gtmap.device.tbox.pairing.TboxCodeParser
 import com.gtapp.gtmap.device.tbox.pairing.TboxIdentifier
+import java.util.Locale
 
 sealed interface DeviceConnectionResult {
     data class Connected(
@@ -98,3 +99,148 @@ fun parseScannedDeviceCode(raw: String?): ScannedDeviceCode {
     TboxCodeParser.parse(raw)?.let { return ScannedDeviceCode.Tbox(it) }
     return ScannedDeviceCode.Unknown
 }
+
+
+/** State emitted by a product connection source. */
+sealed interface DeviceConnectionState {
+    data object Disconnected : DeviceConnectionState
+
+    data class Connecting(
+        val target: DeviceConnectionTarget,
+        val startedAtMillis: Long,
+    ) : DeviceConnectionState
+
+    data class DiscoveringServices(
+        val target: DeviceConnectionTarget,
+    ) : DeviceConnectionState
+
+    data class Authenticating(
+        val target: DeviceConnectionTarget,
+    ) : DeviceConnectionState
+
+    data class Connected(
+        val target: DeviceConnectionTarget,
+        val connectedAtMillis: Long,
+        val lastSeenAtMillis: Long = connectedAtMillis,
+    ) : DeviceConnectionState
+
+    data class Reconnecting(
+        val target: DeviceConnectionTarget,
+        val attempt: Int,
+        val startedAtMillis: Long,
+    ) : DeviceConnectionState
+
+    data class Disconnecting(
+        val target: DeviceConnectionTarget,
+    ) : DeviceConnectionState
+
+    data class Failed(
+        val target: DeviceConnectionTarget?,
+        val error: DeviceError,
+    ) : DeviceConnectionState
+}
+
+
+/** Explicit target for a connection; no product may resolve a global active device here. */
+data class DeviceConnectionTarget(
+    val identity: DeviceIdentity,
+    val accountId: String? = null,
+    val vehicleId: String? = null,
+    val moduleId: String? = null,
+    val allowReconnect: Boolean = true,
+) {
+    init {
+        accountId?.let { require(it.isNotBlank()) { "accountId must not be blank" } }
+        vehicleId?.let { require(it.isNotBlank()) { "vehicleId must not be blank" } }
+        moduleId?.let { require(it.isNotBlank()) { "moduleId must not be blank" } }
+    }
+
+    fun requireVehicleScope(): DeviceConnectionTarget {
+        require(!vehicleId.isNullOrBlank()) { "vehicleId is required for a vehicle-scoped connection" }
+        require(!moduleId.isNullOrBlank()) { "moduleId is required for a vehicle-scoped connection" }
+        return this
+    }
+
+    fun normalized(): DeviceConnectionTarget = copy(
+        identity = identity.normalized(),
+        accountId = accountId?.trim()?.takeIf { it.isNotEmpty() },
+        vehicleId = vehicleId?.trim()?.takeIf { it.isNotEmpty() },
+        moduleId = moduleId?.trim()?.takeIf { it.isNotEmpty() },
+    )
+}
+
+
+
+/** Stable, non-secret identity information discovered from a physical device. */
+data class DeviceIdentity(
+    val type: DeviceType,
+    val hardwareKey: String,
+    val displayName: String? = null,
+    val modelCode: String? = null,
+    val serialNumber: String? = null,
+    val imei: String? = null,
+    val macAddress: String? = null,
+    val firmwareVersion: String? = null,
+) {
+    init {
+        require(type.isSupported) { "A supported device type is required" }
+        require(hardwareKey.isNotBlank()) { "hardwareKey must not be blank" }
+    }
+
+    /** Alias used by the TBOX API and existing device records. */
+    val moduleSn: String?
+        get() = serialNumber
+
+    /** Returns a copy with identifiers normalized for comparisons and persistence. */
+    fun normalized(): DeviceIdentity = copy(
+        hardwareKey = normalizeHardwareKey(hardwareKey),
+        displayName = displayName?.trim()?.takeIf { it.isNotEmpty() },
+        modelCode = modelCode?.trim()?.takeIf { it.isNotEmpty() },
+        serialNumber = serialNumber?.trim()?.takeIf { it.isNotEmpty() },
+        imei = imei?.trim()?.takeIf { it.isNotEmpty() },
+        macAddress = macAddress?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() },
+        firmwareVersion = firmwareVersion?.trim()?.takeIf { it.isNotEmpty() },
+    )
+
+    companion object {
+        fun normalizeHardwareKey(value: String): String =
+            value.trim().uppercase(Locale.ROOT)
+    }
+}
+
+
+/** State emitted by a product pairing source. It contains no UI-specific values. */
+sealed interface DevicePairingState {
+    data object Idle : DevicePairingState
+
+    data class Scanning(
+        val startedAtMillis: Long,
+    ) : DevicePairingState
+
+    data class Discovered(
+        val devices: List<DeviceIdentity>,
+        val updatedAtMillis: Long,
+    ) : DevicePairingState
+
+    data class Pairing(
+        val identity: DeviceIdentity,
+        val method: DevicePairingMethod,
+    ) : DevicePairingState
+
+    data class Verifying(
+        val identity: DeviceIdentity,
+    ) : DevicePairingState
+
+    data class Paired(
+        val identity: DeviceIdentity,
+        val method: DevicePairingMethod,
+        val pairedAtMillis: Long,
+    ) : DevicePairingState
+
+    data class Failed(
+        val error: DeviceError,
+    ) : DevicePairingState
+
+    data object Cancelled : DevicePairingState
+}
+

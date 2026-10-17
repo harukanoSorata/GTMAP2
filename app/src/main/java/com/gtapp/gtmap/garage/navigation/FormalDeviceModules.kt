@@ -15,6 +15,7 @@ import com.gtapp.gtmap.device.tbox.connection.internal.TboxUiState
 import com.gtapp.gtmap.device.tbox.pairing.TboxPairingAdapter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import com.gtapp.gtmap.ManagedPermissionType
 
 /**
  * System callback bridge for the formal navigation host.
@@ -88,3 +89,34 @@ internal enum class FormalGarageRoute {
     Garage,
     Vehicle,
 }
+
+
+
+internal enum class PairingReadinessAction {
+    None,
+    RequestRuntimePermissions,
+    RequestEnableBluetooth,
+    OpenBluetoothSettings,
+    OpenLocationSettings,
+    OpenWirelessSettings,
+    OpenAppPermissionSettings
+}
+
+internal data class PairingReadinessCheck(
+    val ready: Boolean,
+    val action: PairingReadinessAction = PairingReadinessAction.None,
+    val title: String = "",
+    val message: String = "",
+    val confirmLabel: String = "知道了",
+    val missingPermissions: List<String> = emptyList()
+)
+
+internal data class PairingFailureAdvice(
+    val title: String,
+    val message: String,
+    val action: PairingReadinessAction = PairingReadinessAction.None,
+    val confirmLabel: String = "知道了",
+    val dismissLabel: String? = null,
+    val permissionType: ManagedPermissionType? = null
+)
+
