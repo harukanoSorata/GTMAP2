@@ -1,7 +1,6 @@
 package com.gtapp.gtmap.device.bikelock.binding
 
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
-import com.gtapp.gtmap.device.bikelock.domain.BikeLockIdentitySnapshot
 import com.gtapp.gtmap.device.core.DeviceIdentity
 import com.gtapp.gtmap.device.core.DeviceType
 import java.util.Locale
@@ -30,3 +29,12 @@ object BikeLockDetailsMapper {
             confirmedAtMillis = device.identityConfirmedAt,
         )
 }
+
+data class BikeLockIdentitySnapshot(
+    val identity: DeviceIdentity,
+    val profile: String,
+    val vehicleBrand: String? = null,
+    val vehicleVersion: Int? = null,
+    val hostsUpVersion: Int? = null,
+    val confirmedAtMillis: Long = 0L,
+)

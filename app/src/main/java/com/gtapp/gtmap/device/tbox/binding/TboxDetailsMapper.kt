@@ -3,7 +3,6 @@ package com.gtapp.gtmap.device.tbox.binding
 import com.gtapp.gtmap.device.core.DeviceIdentity
 import com.gtapp.gtmap.device.core.DeviceType
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxDevice
-import com.gtapp.gtmap.device.tbox.domain.TboxIdentitySnapshot
 import java.util.Locale
 
 /** Maps a TBOX response into static module data; online state remains runtime-only. */
@@ -42,3 +41,18 @@ object TboxDetailsMapper {
         hostIdentityUpdatedAt = device.hostIdentityUpdatedAt,
     )
 }
+
+data class TboxIdentitySnapshot(
+    val identity: DeviceIdentity,
+    val serverDeviceId: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationUpdatedAt: Long? = null,
+    val hostProductCode: String? = null,
+    val hostModelCode: String? = null,
+    val hostVersionHigh: Int? = null,
+    val hostVersionLow: Int? = null,
+    val hostModuleVersion: Int? = null,
+    val hostFirmware: String? = null,
+    val hostIdentityUpdatedAt: Long? = null,
+)
