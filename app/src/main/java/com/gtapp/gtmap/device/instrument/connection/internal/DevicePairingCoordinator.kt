@@ -79,9 +79,6 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private const val TIME_SYNC_CONNECT_TIMEOUT_MS = 900
     private const val TIME_SYNC_READ_TIMEOUT_MS = 900
     private const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
-    private const val BLE_SCAN_WINDOW_MS = 6000L
-    private const val BLE_SCAN_PAUSE_MS = 1000L
-    private const val BLE_PROVISION_COOLDOWN_MS = 2000L
     private const val HOTSPOT_24G_MAX_RETRIES = 3
     private const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
     private const val HOTSPOT_START_MAX_RETRIES = 1
@@ -93,9 +90,9 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         "https://www.qq.com",
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val callbackHandler = Handler(Looper.getMainLooper())
-    private val _state = MutableStateFlow(PairingUiState())
+    internal val _state = MutableStateFlow(PairingUiState())
 
     @Volatile
     private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
@@ -112,19 +109,19 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var discoveryJob: Job? = null
     private var lanProbeJob: Job? = null
     private var knownTargetHealthJob: Job? = null
-    private var bleScanJob: Job? = null
+    internal var bleScanJob: Job? = null
     private var controlListenerJob: Job? = null
     private var discoveryGenerationCounter = 0L
     @Volatile
-    private var activeConnectionGeneration = 0L
+    internal var activeConnectionGeneration = 0L
     private var themeSeqCounter = 0L
     private var phoneMediaSeqCounter = 0L
     private var phoneCallSeqCounter = 0L
     private var timeSeqCounter = 0L
     private var lastTimeSyncTargetKey: String? = null
     private var lastTimeSyncAtMillis = 0L
-    private var expectedDeviceId: String? = null
-    private var expectedSessionToken: String? = null
+    internal var expectedDeviceId: String? = null
+    internal var expectedSessionToken: String? = null
     private var suppressHotspotStoppedErrorUntilMillis = 0L
     private var lastAutoReprovisionAtMillis = 0L
     private var autoProvisioningActive = false
@@ -136,8 +133,8 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var hotspotBandRetryCount = 0
     private var hotspotStartRetryCount = 0
     private var bleProvisionRetryCount = 0
-    private var bleProvisioningInFlight = false
-    private var lastBleProvisionAttemptAtMillis = 0L
+    internal var bleProvisioningInFlight = false
+    internal var lastBleProvisionAttemptAtMillis = 0L
     private var lastHotspotReservationClosedAtMillis = 0L
 
     /** Formal device adapters keep persistence in Room/cloud. */
@@ -145,12 +142,12 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var legacyPersistenceEnabled = false
 
     @Volatile
-    private var activeBleScanCallback: ScanCallback? = null
+    internal var activeBleScanCallback: ScanCallback? = null
 
     @Volatile
-    private var activeBleScanAdapter: BluetoothAdapter? = null
+    internal var activeBleScanAdapter: BluetoothAdapter? = null
 
-    private val serviceUuid: UUID = UUID.fromString("9d0a0001-7b4f-4ce6-9f7d-1d71b2b1a001")
+    internal val serviceUuid: UUID = UUID.fromString("9d0a0001-7b4f-4ce6-9f7d-1d71b2b1a001")
     private val provisionUuid: UUID = UUID.fromString("9d0a0002-7b4f-4ce6-9f7d-1d71b2b1a001")
     private val statusUuid: UUID = UUID.fromString("9d0a0003-7b4f-4ce6-9f7d-1d71b2b1a001")
 
@@ -1228,7 +1225,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         autoRecoveryLaunchJob = null
     }
 
-    private fun currentConnectionRetryCount(): Int {
+    internal fun currentConnectionRetryCount(): Int {
         val autoRetryCount = if (autoProvisioningActive) {
             (autoProvisioningAttempt - 1).coerceAtLeast(0)
         } else {
@@ -1425,218 +1422,6 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     }
 
     @SuppressLint("MissingPermission")
-    private fun startTargetBleScanLoop(
-        appContext: Context,
-        adapter: BluetoothAdapter,
-        payload: InstrumentPairingCode,
-        hotspotSsid: String,
-        hotspotPassword: String,
-        sessionToken: String,
-        initialDelayMs: Long = 0L,
-    ) {
-        stopTargetBleScanLoop()
-        val generation = activeConnectionGeneration
-        bleScanJob = scope.launch {
-            if (initialDelayMs > 0L) {
-                GtLog.i(TAG, "Delaying instrument BLE recovery scan by ${initialDelayMs}ms deviceId=${payload.deviceId} generation=$generation")
-                delay(initialDelayMs)
-            }
-            while (isActive && generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
-                if (_state.value.status == PairingStatus.DeviceReady) {
-                    stopActiveBleScan()
-                    delay(BLE_SCAN_PAUSE_MS)
-                    continue
-                }
-                if (bleProvisioningInFlight) {
-                    delay(300L)
-                    continue
-                }
-                if (BluetoothOperationGate.isBusy) {
-                    delay(250L)
-                    continue
-                }
-
-                val scanner = runCatching { adapter.bluetoothLeScanner }.getOrNull()
-                if (scanner == null) {
-                    _state.value = _state.value.copy(
-                        phaseDetail = "蓝牙扫描暂不可用，继续检测局域网设备",
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                    delay(BLE_SCAN_PAUSE_MS)
-                    continue
-                }
-
-                val scanCallback = object : ScanCallback() {
-                    override fun onScanResult(callbackType: Int, result: ScanResult) {
-                        handleTargetBleScanResult(
-                            appContext = appContext,
-                            adapter = adapter,
-                            payload = payload,
-                            hotspotSsid = hotspotSsid,
-                            hotspotPassword = hotspotPassword,
-                            sessionToken = sessionToken,
-                            generation = generation,
-                            result = result,
-                        )
-                    }
-
-                    override fun onBatchScanResults(results: MutableList<ScanResult>) {
-                        results.forEach { result ->
-                            handleTargetBleScanResult(
-                                appContext = appContext,
-                                adapter = adapter,
-                                payload = payload,
-                                hotspotSsid = hotspotSsid,
-                                hotspotPassword = hotspotPassword,
-                                sessionToken = sessionToken,
-                                generation = generation,
-                                result = result,
-                            )
-                        }
-                    }
-
-                    override fun onScanFailed(errorCode: Int) {
-                        GtLog.w(TAG, "BLE scan failed errorCode=$errorCode")
-                        activeBleScanCallback = null
-                        activeBleScanAdapter = null
-                        _state.value = _state.value.copy(
-                            phaseDetail = "蓝牙扫描失败（$errorCode），继续检测局域网设备",
-                            connectionRetryCount = currentConnectionRetryCount(),
-                        )
-                    }
-                }
-
-                activeBleScanAdapter = adapter
-                activeBleScanCallback = scanCallback
-                val started = runCatching {
-                    scanner.startScan(
-                        buildTargetBleScanFilters(payload),
-                        buildTargetBleScanSettings(),
-                        scanCallback,
-                    )
-                }.onFailure { error ->
-                    GtLog.w(TAG, "BLE scan start failed", error)
-                    activeBleScanCallback = null
-                    activeBleScanAdapter = null
-                    _state.value = _state.value.copy(
-                        phaseDetail = "蓝牙扫描启动失败，继续检测局域网设备",
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                }.isSuccess
-
-                if (started) {
-                    _state.value = _state.value.copy(
-                        phaseDetail = "正在检测局域网设备，并扫描仪表蓝牙",
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                    delay(BLE_SCAN_WINDOW_MS)
-                    stopActiveBleScan()
-                }
-                delay(BLE_SCAN_PAUSE_MS)
-            }
-            stopActiveBleScan()
-        }
-    }
-
-    private fun handleTargetBleScanResult(
-        appContext: Context,
-        adapter: BluetoothAdapter,
-        payload: InstrumentPairingCode,
-        hotspotSsid: String,
-        hotspotPassword: String,
-        sessionToken: String,
-        generation: Long = activeConnectionGeneration,
-        result: ScanResult,
-    ) {
-        if (!isTargetBleScanResult(payload, result) ||
-            generation != activeConnectionGeneration ||
-            expectedSessionToken != sessionToken ||
-            _state.value.status == PairingStatus.DeviceReady ||
-            bleProvisioningInFlight
-        ) {
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastBleProvisionAttemptAtMillis < BLE_PROVISION_COOLDOWN_MS) {
-            return
-        }
-        lastBleProvisionAttemptAtMillis = now
-        bleProvisioningInFlight = true
-        stopActiveBleScan()
-        val address = runCatching { result.device.address }.getOrNull().orEmpty()
-        GtLog.i(TAG, "Target BLE scan hit address=$address; start provisioning")
-        _state.value = _state.value.copy(
-            status = PairingStatus.ConnectingBluetooth,
-            phaseDetail = "已发现仪表蓝牙，正在连接并发送热点信息",
-            errorDetail = null,
-            deviceStatusText = "BLE 广播已发现",
-            connectionRetryCount = currentConnectionRetryCount(),
-        )
-        scope.launch {
-            BluetoothOperationGate.withConnectionStart {
-                provisionDeviceOverBle(
-                    appContext = appContext,
-                    adapter = adapter,
-                    payload = payload,
-                    hotspotSsid = hotspotSsid,
-                    hotspotPassword = hotspotPassword,
-                    sessionToken = sessionToken,
-                    generation = generation,
-                    scannedDevice = result.device,
-                )
-                withTimeoutOrNull(15_000L) {
-                    while (isActive && bleProvisioningInFlight) delay(50L)
-                } ?: run {
-                    GtLog.w(TAG, "BLE provisioning gate timeout deviceId=${payload.deviceId} generation=$generation")
-                    if (generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
-                        bleProvisioningInFlight = false
-                        stopGatt()
-                    }
-                }
-            }
-        }
-    }
-
-    private fun isTargetBleScanResult(payload: InstrumentPairingCode, result: ScanResult): Boolean {
-        val expectedAddress = payload.bleMac.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
-        val actualAddress = runCatching { result.device.address }.getOrNull()
-        if (expectedAddress != null) {
-            return actualAddress.equals(expectedAddress, ignoreCase = true)
-        }
-        return result.scanRecord?.serviceUuids?.any { it.uuid == serviceUuid } == true
-    }
-
-    private fun buildTargetBleScanFilters(payload: InstrumentPairingCode): List<ScanFilter> {
-        val expectedAddress = payload.bleMac.takeIf { BluetoothAdapter.checkBluetoothAddress(it) }
-        return if (expectedAddress != null) {
-            listOf(ScanFilter.Builder().setDeviceAddress(expectedAddress).build())
-        } else {
-            listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(serviceUuid)).build())
-        }
-    }
-
-    private fun buildTargetBleScanSettings(): ScanSettings {
-        return ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            .setReportDelay(0L)
-            .build()
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun stopActiveBleScan() {
-        val callback = activeBleScanCallback ?: return
-        val adapter = activeBleScanAdapter
-        activeBleScanCallback = null
-        activeBleScanAdapter = null
-        runCatching { adapter?.bluetoothLeScanner?.stopScan(callback) }
-    }
-
-    private fun stopTargetBleScanLoop() {
-        bleScanJob?.cancel()
-        bleScanJob = null
-        stopActiveBleScan()
-    }
-
     private fun stopConnectionObservers() {
         stopDiscoveryListener()
         lanProbeJob?.cancel()
@@ -1646,7 +1431,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         stopTargetBleScanLoop()
     }
 
-    private suspend fun provisionDeviceOverBle(
+    internal suspend fun provisionDeviceOverBle(
         appContext: Context,
         adapter: BluetoothAdapter,
         payload: InstrumentPairingCode,
@@ -2446,7 +2231,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         discoverySocket = null
     }
 
-    private fun stopGatt() {
+    internal fun stopGatt() {
         val gatt = bluetoothGatt
         bluetoothGatt = null
         runCatching { gatt?.disconnect() }
