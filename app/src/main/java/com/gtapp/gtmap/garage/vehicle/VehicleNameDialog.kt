@@ -1,5 +1,7 @@
 package com.gtapp.gtmap.garage.vehicle
 
+import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer

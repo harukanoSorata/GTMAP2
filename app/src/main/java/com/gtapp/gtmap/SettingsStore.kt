@@ -2,8 +2,10 @@ package com.gtapp.gtmap
 
 import android.content.Context
 import com.gtapp.gtmap.data.settings.AccountStore
-import com.gtapp.gtmap.data.settings.GT_PREFS_NAME
+import com.gtapp.gtmap.data.settings.CastSettings
+import com.gtapp.gtmap.data.settings.GeneralSettings
 import com.gtapp.gtmap.data.settings.PlaceSettings
+import com.gtapp.gtmap.data.settings.ThemeSettings
 import com.gtapp.gtmap.device.instrument.connection.internal.RemoteThemeMode
 import com.gtapp.gtmap.screencast.TransportMode
 
@@ -24,81 +26,26 @@ data class LocalAccountAuthResult(
 object SettingsStore {
     const val MAX_CAST_JPEG_QUALITY = 50
 
-    private const val PREFS_NAME = GT_PREFS_NAME
-    private const val KEY_DARK_MODE_ENABLED = "dark_mode_enabled"
-    private const val KEY_REMOTE_THEME_MODE = "remote_theme_mode"
-    private const val KEY_SHOW_GPS_INFO = "show_gps_info"
-    private const val KEY_PERMISSION_REQUESTED_PREFIX = "permission_requested_"
-    private const val KEY_ADVANCED_OPTIONS_UNLOCKED = "advanced_options_unlocked"
-    private const val KEY_SHOW_BIKE_LOCK_COMMUNICATION_LOGS = "show_bike_lock_communication_logs"
-    private const val KEY_EXPERIENCE_PLAN_ENABLED = "experience_plan_enabled"
-    private const val AMAP_NAVI_PREFS_NAME = "NAVI_STRATEGY"
-    private const val AMAP_NAVI_KEY_DAY_NIGHT_MODE = "DAY_NIGHT_MODE"
-    private const val AMAP_NAVI_MAP_STYLE_DAY = 1
-    private const val AMAP_NAVI_MAP_STYLE_NIGHT = 2
+    fun isDarkModeEnabled(context: Context): Boolean =
+        ThemeSettings.isDarkModeEnabled(context)
 
-    fun isDarkModeEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_DARK_MODE_ENABLED, false)
-    }
+    fun setDarkModeEnabled(context: Context, enabled: Boolean) =
+        ThemeSettings.setDarkModeEnabled(context, enabled)
 
-    fun setDarkModeEnabled(context: Context, enabled: Boolean) {
-        syncAmapNaviDayNightMode(context, enabled)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_DARK_MODE_ENABLED, enabled)
-            .putString(
-                KEY_REMOTE_THEME_MODE,
-                if (enabled) RemoteThemeMode.Night.wireValue else RemoteThemeMode.Day.wireValue
-            )
-            .apply()
-    }
+    fun getRemoteThemeMode(context: Context): RemoteThemeMode =
+        ThemeSettings.getRemoteThemeMode(context)
 
-    fun getRemoteThemeMode(context: Context): RemoteThemeMode {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return when (prefs.getString(KEY_REMOTE_THEME_MODE, null)) {
-            RemoteThemeMode.Night.wireValue -> RemoteThemeMode.Night
-            RemoteThemeMode.Auto.wireValue -> RemoteThemeMode.Auto
-            RemoteThemeMode.Day.wireValue -> RemoteThemeMode.Day
-            else -> if (prefs.getBoolean(KEY_DARK_MODE_ENABLED, false)) {
-                RemoteThemeMode.Night
-            } else {
-                RemoteThemeMode.Day
-            }
-        }
-    }
+    fun setRemoteThemeMode(context: Context, mode: RemoteThemeMode, effectiveNight: Boolean) =
+        ThemeSettings.setRemoteThemeMode(context, mode, effectiveNight)
 
-    fun setRemoteThemeMode(context: Context, mode: RemoteThemeMode, effectiveNight: Boolean) {
-        syncAmapNaviDayNightMode(context, effectiveNight)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_REMOTE_THEME_MODE, mode.wireValue)
-            .putBoolean(KEY_DARK_MODE_ENABLED, effectiveNight)
-            .apply()
-    }
+    fun syncAmapNaviDayNightMode(context: Context, enabled: Boolean) =
+        ThemeSettings.syncAmapNaviDayNightMode(context, enabled)
 
-    fun syncAmapNaviDayNightMode(context: Context, enabled: Boolean) {
-        // 高德导航 SDK 初始化 AMapNaviView 时会读取这组内部偏好并覆盖传入的 ViewOptions。
-        context.getSharedPreferences(AMAP_NAVI_PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putInt(
-                AMAP_NAVI_KEY_DAY_NIGHT_MODE,
-                if (enabled) AMAP_NAVI_MAP_STYLE_NIGHT else AMAP_NAVI_MAP_STYLE_DAY
-            )
-            .apply()
-    }
+    fun isShowGpsInfo(context: Context): Boolean =
+        GeneralSettings.isShowGpsInfo(context)
 
-    fun isShowGpsInfo(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_SHOW_GPS_INFO, false)
-    }
-
-    fun setShowGpsInfo(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_SHOW_GPS_INFO, enabled)
-            .apply()
-    }
+    fun setShowGpsInfo(context: Context, enabled: Boolean) =
+        GeneralSettings.setShowGpsInfo(context, enabled)
 
     fun isCastEnabled(context: Context) : Boolean = CastSettings.isCastEnabled(context)
     fun setCastEnabled(context: Context, enabled: Boolean) = CastSettings.setCastEnabled(context, enabled)
@@ -136,21 +83,11 @@ object SettingsStore {
     fun defaultPortForTransport(mode: TransportMode) : Int = CastSettings.defaultPortForTransport(mode)
     fun normalizeCastTargetPort(port: Int, mode: TransportMode) : Int = CastSettings.normalizeCastTargetPort(port, mode)
 
-    fun hasRequestedPermission(context: Context, permission: String): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(permissionRequestKey(permission), false)
-    }
+    fun hasRequestedPermission(context: Context, permission: String): Boolean =
+        GeneralSettings.hasRequestedPermission(context, permission)
 
-    fun markPermissionRequested(context: Context, permission: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(permissionRequestKey(permission), true)
-            .apply()
-    }
-
-    private fun permissionRequestKey(permission: String): String {
-        return KEY_PERMISSION_REQUESTED_PREFIX + permission.replace('.', '_')
-    }
+    fun markPermissionRequested(context: Context, permission: String) =
+        GeneralSettings.markPermissionRequested(context, permission)
 
     fun getHomePlace(context: Context): SearchResultItem? =
         PlaceSettings.getHomePlace(context)
@@ -170,41 +107,23 @@ object SettingsStore {
     fun setFrequentPlaces(context: Context, items: List<SearchResultItem>) =
         PlaceSettings.setFrequentPlaces(context, items)
 
-    fun isAdvancedOptionsUnlocked(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ADVANCED_OPTIONS_UNLOCKED, false)
-    }
+    fun isAdvancedOptionsUnlocked(context: Context): Boolean =
+        GeneralSettings.isAdvancedOptionsUnlocked(context)
 
-    fun setAdvancedOptionsUnlocked(context: Context, unlocked: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_ADVANCED_OPTIONS_UNLOCKED, unlocked)
-            .apply()
-    }
+    fun setAdvancedOptionsUnlocked(context: Context, unlocked: Boolean) =
+        GeneralSettings.setAdvancedOptionsUnlocked(context, unlocked)
 
-    fun isBikeLockCommunicationLogsEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_SHOW_BIKE_LOCK_COMMUNICATION_LOGS, false)
-    }
+    fun isBikeLockCommunicationLogsEnabled(context: Context): Boolean =
+        GeneralSettings.isBikeLockCommunicationLogsEnabled(context)
 
-    fun setBikeLockCommunicationLogsEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_SHOW_BIKE_LOCK_COMMUNICATION_LOGS, enabled)
-            .apply()
-    }
+    fun setBikeLockCommunicationLogsEnabled(context: Context, enabled: Boolean) =
+        GeneralSettings.setBikeLockCommunicationLogsEnabled(context, enabled)
 
-    fun isExperiencePlanEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_EXPERIENCE_PLAN_ENABLED, true)
-    }
+    fun isExperiencePlanEnabled(context: Context): Boolean =
+        GeneralSettings.isExperiencePlanEnabled(context)
 
-    fun setExperiencePlanEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_EXPERIENCE_PLAN_ENABLED, enabled)
-            .apply()
-    }
+    fun setExperiencePlanEnabled(context: Context, enabled: Boolean) =
+        GeneralSettings.setExperiencePlanEnabled(context, enabled)
 
     fun getLocalAccountState(context: Context): LocalAccountState =
         AccountStore.getLocalAccountState(context)

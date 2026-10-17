@@ -1,5 +1,7 @@
 package com.gtapp.gtmap.garage.vehicle.bikelock
 
+import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth

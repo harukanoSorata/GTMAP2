@@ -1,5 +1,7 @@
 package com.gtapp.gtmap.garage.vehicle.bikelock
 
+import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
+
 import android.graphics.BitmapFactory
 import android.location.Location
 import androidx.activity.compose.BackHandler
