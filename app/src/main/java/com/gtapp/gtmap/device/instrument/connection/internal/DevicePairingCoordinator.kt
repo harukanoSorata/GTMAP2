@@ -78,24 +78,24 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private const val TIME_SYNC_REPEAT_DELAY_MS = 80L
     private const val TIME_SYNC_CONNECT_TIMEOUT_MS = 900
     private const val TIME_SYNC_READ_TIMEOUT_MS = 900
-    private const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
-    private const val HOTSPOT_24G_MAX_RETRIES = 3
-    private const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
-    private const val HOTSPOT_START_MAX_RETRIES = 1
-    private const val HOTSPOT_RELEASE_COOLDOWN_API_26_32_MS = 1200L
-    private const val HOTSPOT_RELEASE_COOLDOWN_API_33_35_MS = 1800L
-    private const val HOTSPOT_RELEASE_COOLDOWN_API_36_PLUS_MS = 2200L
+    internal const val BLE_STATUS_READ_TIMEOUT_MS = 1000L
+    internal const val HOTSPOT_24G_MAX_RETRIES = 3
+    internal const val HOTSPOT_24G_RETRY_DELAY_MS = 600L
+    internal const val HOTSPOT_START_MAX_RETRIES = 1
+    internal const val HOTSPOT_RELEASE_COOLDOWN_API_26_32_MS = 1200L
+    internal const val HOTSPOT_RELEASE_COOLDOWN_API_33_35_MS = 1800L
+    internal const val HOTSPOT_RELEASE_COOLDOWN_API_36_PLUS_MS = 2200L
     private val TIME_SYNC_HTTPS_URLS = listOf(
         "https://www.baidu.com",
         "https://www.qq.com",
     )
 
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val callbackHandler = Handler(Looper.getMainLooper())
+    internal val callbackHandler = Handler(Looper.getMainLooper())
     internal val _state = MutableStateFlow(PairingUiState())
 
     @Volatile
-    private var reservation: WifiManager.LocalOnlyHotspotReservation? = null
+    internal var reservation: WifiManager.LocalOnlyHotspotReservation? = null
 
     @Volatile
     private var discoverySocket: DatagramSocket? = null
@@ -104,7 +104,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var controlSocket: DatagramSocket? = null
 
     @Volatile
-    private var bluetoothGatt: BluetoothGatt? = null
+    internal var bluetoothGatt: BluetoothGatt? = null
 
     private var discoveryJob: Job? = null
     private var lanProbeJob: Job? = null
@@ -122,7 +122,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var lastTimeSyncAtMillis = 0L
     internal var expectedDeviceId: String? = null
     internal var expectedSessionToken: String? = null
-    private var suppressHotspotStoppedErrorUntilMillis = 0L
+    internal var suppressHotspotStoppedErrorUntilMillis = 0L
     private var lastAutoReprovisionAtMillis = 0L
     private var autoProvisioningActive = false
     private var autoProvisioningAttempt = 0
@@ -130,12 +130,12 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var autoProvisioningContext: Context? = null
     private var autoProvisioningRetryJob: Job? = null
     private var autoRecoveryLaunchJob: Job? = null
-    private var hotspotBandRetryCount = 0
-    private var hotspotStartRetryCount = 0
+    internal var hotspotBandRetryCount = 0
+    internal var hotspotStartRetryCount = 0
     private var bleProvisionRetryCount = 0
     internal var bleProvisioningInFlight = false
     internal var lastBleProvisionAttemptAtMillis = 0L
-    private var lastHotspotReservationClosedAtMillis = 0L
+    internal var lastHotspotReservationClosedAtMillis = 0L
 
     /** Formal device adapters keep persistence in Room/cloud. */
     @Volatile
@@ -148,8 +148,8 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     internal var activeBleScanAdapter: BluetoothAdapter? = null
 
     internal val serviceUuid: UUID = UUID.fromString("9d0a0001-7b4f-4ce6-9f7d-1d71b2b1a001")
-    private val provisionUuid: UUID = UUID.fromString("9d0a0002-7b4f-4ce6-9f7d-1d71b2b1a001")
-    private val statusUuid: UUID = UUID.fromString("9d0a0003-7b4f-4ce6-9f7d-1d71b2b1a001")
+    internal val provisionUuid: UUID = UUID.fromString("9d0a0002-7b4f-4ce6-9f7d-1d71b2b1a001")
+    internal val statusUuid: UUID = UUID.fromString("9d0a0003-7b4f-4ce6-9f7d-1d71b2b1a001")
 
     val state: StateFlow<PairingUiState> = _state.asStateFlow()
 
@@ -929,7 +929,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         sendTimeSyncToDevice(device.ip, reason = "device_ready")
     }
 
-    private fun startInternal(
+    internal fun startInternal(
         context: Context,
         payload: InstrumentPairingCode,
         autoRecovery: Boolean,
@@ -1422,7 +1422,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     }
 
     @SuppressLint("MissingPermission")
-    private fun stopConnectionObservers() {
+    internal fun stopConnectionObservers() {
         stopDiscoveryListener()
         lanProbeJob?.cancel()
         lanProbeJob = null
@@ -1431,592 +1431,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         stopTargetBleScanLoop()
     }
 
-    internal suspend fun provisionDeviceOverBle(
-        appContext: Context,
-        adapter: BluetoothAdapter,
-        payload: InstrumentPairingCode,
-        hotspotSsid: String,
-        hotspotPassword: String,
-        sessionToken: String,
-        generation: Long,
-        scannedDevice: BluetoothDevice? = null,
-    ) {
-        val device = scannedDevice ?: runCatching { adapter.getRemoteDevice(payload.bleMac) }.getOrNull()
-        if (device == null) {
-            markBleProvisioningAttemptFailed(payload, "无法识别仪表蓝牙地址，请重新扫描仪表二维码")
-            return
-        }
-
-        val chunkSequence = buildProvisioningChunks(payload, hotspotSsid, hotspotPassword, sessionToken)
-        GtLog.i(TAG, "BLE provisioning connect mac=${payload.bleMac} chunks=${chunkSequence.size}")
-        var completed = false
-        var handoverExpected = false
-
-        val callback = object : BluetoothGattCallback() {
-            private var provisionCharacteristic: BluetoothGattCharacteristic? = null
-            private var nextChunkIndex = 0
-
-            private fun isCurrentAttempt(): Boolean =
-                generation == activeConnectionGeneration &&
-                    expectedDeviceId == payload.deviceId &&
-                    expectedSessionToken == sessionToken
-
-            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                if (!isCurrentAttempt()) {
-                    GtLog.d(TAG, "Ignoring stale BLE callback deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
-                    closeGatt(gatt)
-                    return
-                }
-                GtLog.d(TAG, "BLE connection status=$status newState=$newState handoverExpected=$handoverExpected")
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    if (handoverExpected) {
-                        markBleHandoverWaiting()
-                        closeGatt(gatt)
-                        return
-                    }
-                    handleProvisioningFailure(payload, "蓝牙连接仪表失败（状态码 $status）", gatt)
-                    return
-                }
-                if (newState == BluetoothGatt.STATE_CONNECTED) {
-                    bluetoothGatt = gatt
-                    GtLog.i(TAG, "BLE connected; discovering services")
-                    _state.value = _state.value.copy(
-                        status = PairingStatus.DiscoveringBluetoothService,
-                        errorDetail = null,
-                        phaseDetail = "BLE 已连接，正在发现配网服务",
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                    if (!gatt.discoverServices()) {
-                        handleProvisioningFailure(payload, "蓝牙服务发现启动失败", gatt)
-                    }
-                    return
-                }
-                if (!completed && newState == BluetoothGatt.STATE_DISCONNECTED) {
-                    if (handoverExpected) {
-                        markBleHandoverWaiting()
-                        closeGatt(gatt)
-                        return
-                    }
-                    handleProvisioningFailure(payload, "蓝牙在配网完成前断开", gatt)
-                }
-            }
-
-            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                if (!isCurrentAttempt()) {
-                    closeGatt(gatt)
-                    return
-                }
-                GtLog.d(TAG, "BLE services discovered status=$status")
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    handleProvisioningFailure(payload, "仪表蓝牙服务不可用（状态码 $status）", gatt)
-                    return
-                }
-                val service = gatt.getService(serviceUuid)
-                provisionCharacteristic = service?.getCharacteristic(provisionUuid)
-                if (provisionCharacteristic == null) {
-                    GtLog.w(TAG, "Provisioning characteristic not found")
-                    handleProvisioningFailure(payload, "未找到仪表配网通道", gatt)
-                    return
-                }
-                GtLog.i(TAG, "Provisioning characteristic found; writing chunks")
-                _state.value = _state.value.copy(
-                    status = PairingStatus.ProvisioningDevice,
-                    phaseDetail = "已发现配网服务，正在写入热点信息",
-                    errorDetail = null,
-                )
-                writeNextChunk(gatt)
-            }
-
-            @Deprecated("Deprecated in Android 13, kept for older devices")
-            override fun onCharacteristicRead(
-                gatt: BluetoothGatt,
-                characteristic: BluetoothGattCharacteristic,
-                status: Int,
-            ) {
-                if (!isCurrentAttempt()) return
-                if (characteristic.uuid == statusUuid && status == BluetoothGatt.GATT_SUCCESS) {
-                    updateDeviceStatus(characteristic.value)
-                }
-            }
-
-            override fun onCharacteristicRead(
-                gatt: BluetoothGatt,
-                characteristic: BluetoothGattCharacteristic,
-                value: ByteArray,
-                status: Int,
-            ) {
-                if (!isCurrentAttempt()) return
-                if (characteristic.uuid == statusUuid && status == BluetoothGatt.GATT_SUCCESS) {
-                    updateDeviceStatus(value)
-                }
-            }
-
-            override fun onCharacteristicWrite(
-                gatt: BluetoothGatt,
-                characteristic: BluetoothGattCharacteristic,
-                status: Int,
-            ) {
-                if (!isCurrentAttempt()) {
-                    closeGatt(gatt)
-                    return
-                }
-                if (characteristic.uuid != provisionUuid) {
-                    return
-                }
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    if (handoverExpected || _state.value.status == PairingStatus.DeviceReady) {
-                        GtLog.i(
-                            TAG,
-                            "Ignoring BLE write status=$status after Wi-Fi handover has started"
-                        )
-                        markBleHandoverWaiting()
-                        closeGatt(gatt)
-                        return
-                    }
-                    GtLog.w(TAG, "BLE write failed status=$status")
-                    handleProvisioningFailure(payload, "蓝牙写入配网数据失败（状态码 $status）", gatt)
-                    return
-                }
-                writeNextChunk(gatt)
-            }
-
-            private fun writeNextChunk(gatt: BluetoothGatt) {
-                val characteristic = provisionCharacteristic ?: run {
-                    handleProvisioningFailure(payload, "仪表配网通道已丢失", gatt)
-                    return
-                }
-                if (nextChunkIndex >= chunkSequence.size) {
-                    completed = true
-                    bleProvisioningInFlight = false
-                    markBleHandoverWaiting()
-                    stopGatt()
-                    return
-                }
-
-                val chunkText = chunkSequence[nextChunkIndex]
-                val chunk = chunkText.toByteArray(Charsets.UTF_8)
-                val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    gatt.writeCharacteristic(
-                        characteristic,
-                        chunk,
-                        BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    )
-                } else {
-                    characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    characteristic.value = chunk
-                    @Suppress("DEPRECATION")
-                    if (gatt.writeCharacteristic(characteristic)) {
-                        BluetoothStatusCodes.SUCCESS
-                    } else {
-                        BluetoothStatusCodes.ERROR_UNKNOWN
-                    }
-                }
-
-                if (result != BluetoothStatusCodes.SUCCESS) {
-                    GtLog.w(TAG, "BLE write request rejected result=$result index=$nextChunkIndex")
-                    handleProvisioningFailure(payload, "手机系统拒绝发送蓝牙配网数据（状态码 $result）", gatt)
-                    return
-                }
-                val sentIndex = nextChunkIndex + 1
-                nextChunkIndex += 1
-                if (chunkText == "END") {
-                    handoverExpected = true
-                    GtLog.i(TAG, "BLE provisioning END written; waiting for ESP32 Wi-Fi handover")
-                    _state.value = _state.value.copy(
-                        status = PairingStatus.BluetoothHandover,
-                        phaseDetail = "配网信息已写入，等待投屏仪表关闭蓝牙并连接无线网络",
-                        errorDetail = null,
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                } else {
-                    GtLog.d(TAG, "BLE provisioning chunk written $sentIndex/${chunkSequence.size}")
-                    _state.value = _state.value.copy(
-                        status = PairingStatus.ProvisioningDevice,
-                        phaseDetail = "正在写入配网数据 $sentIndex/${chunkSequence.size}",
-                        errorDetail = null,
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                }
-            }
-        }
-
-        val gatt = connectGattCompat(appContext, device, callback)
-        if (gatt == null) {
-            bleProvisioningInFlight = false
-            emitError(payload, "无法打开蓝牙连接通道")
-            return
-        }
-        bluetoothGatt = gatt
-    }
-
-    private fun markBleHandoverWaiting() {
-        bleProvisioningInFlight = false
-        if (_state.value.status == PairingStatus.DeviceReady) {
-            GtLog.d(TAG, "Handover wait ignored because device is already ready")
-            return
-        }
-        GtLog.i(TAG, "Waiting for ESP32 Wi-Fi discovery packet")
-        _state.value = _state.value.copy(
-            status = PairingStatus.WaitingForDevice,
-            phaseDetail = "投屏仪表已接收配网信息，正在连接手机热点并等待发现包",
-            errorDetail = null,
-            connectionRetryCount = currentConnectionRetryCount(),
-        )
-    }
-
-    private fun readDeviceStatusAfterHandover(
-        appContext: Context,
-        adapter: BluetoothAdapter,
-        payload: InstrumentPairingCode,
-        fallbackDetail: String,
-    ) {
-        val device = runCatching { adapter.getRemoteDevice(payload.bleMac) }.getOrNull()
-        if (device == null) {
-            GtLog.w(TAG, "Unable to resolve BLE device while reading handover status")
-            emitError(payload, fallbackDetail)
-            return
-        }
-        GtLog.i(TAG, "Discovery timed out; reconnect BLE to read ESP32 status")
-
-        var finished = false
-        var statusGatt: BluetoothGatt? = null
-        fun finish(detail: String) {
-            if (finished) {
-                return
-            }
-            finished = true
-            runCatching { statusGatt?.disconnect() }
-            runCatching { statusGatt?.close() }
-            if (bluetoothGatt === statusGatt) {
-                bluetoothGatt = null
-            }
-            GtLog.w(TAG, "Handover status read finished: $detail")
-            emitError(payload, detail)
-        }
-
-        scope.launch {
-            delay(BLE_STATUS_READ_TIMEOUT_MS)
-            if (!finished) {
-                finish(fallbackDetail)
-            }
-        }
-
-        val callback = object : BluetoothGattCallback() {
-            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-                if (finished) {
-                    return
-                }
-                GtLog.d(TAG, "Status BLE connection status=$status newState=$newState")
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    finish(fallbackDetail)
-                    return
-                }
-                if (newState == BluetoothGatt.STATE_CONNECTED) {
-                    statusGatt = gatt
-                    bluetoothGatt = gatt
-                    _state.value = _state.value.copy(
-                        status = PairingStatus.WaitingForDevice,
-                        phaseDetail = "已重新连接 BLE，正在读取投屏仪表配网状态",
-                    )
-                    if (!gatt.discoverServices()) {
-                        finish(fallbackDetail)
-                    }
-                    return
-                }
-                if (newState == BluetoothGatt.STATE_DISCONNECTED) {
-                    finish(fallbackDetail)
-                }
-            }
-
-            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-                if (finished) {
-                    return
-                }
-                GtLog.d(TAG, "Status BLE services discovered status=$status")
-                if (status != BluetoothGatt.GATT_SUCCESS) {
-                    finish(fallbackDetail)
-                    return
-                }
-                val characteristic = gatt.getService(serviceUuid)?.getCharacteristic(statusUuid)
-                if (characteristic == null) {
-                    GtLog.w(TAG, "Status characteristic not found after handover timeout")
-                    finish(fallbackDetail)
-                    return
-                }
-                if (!gatt.readCharacteristic(characteristic)) {
-                    finish(fallbackDetail)
-                }
-            }
-
-            @Deprecated("Deprecated in Android 13, kept for older devices")
-            override fun onCharacteristicRead(
-                gatt: BluetoothGatt,
-                characteristic: BluetoothGattCharacteristic,
-                status: Int,
-            ) {
-                if (characteristic.uuid == statusUuid && status == BluetoothGatt.GATT_SUCCESS) {
-                    finishWithDeviceStatus(payload, characteristic.value, fallbackDetail)
-                } else {
-                    finish(fallbackDetail)
-                }
-            }
-
-            override fun onCharacteristicRead(
-                gatt: BluetoothGatt,
-                characteristic: BluetoothGattCharacteristic,
-                value: ByteArray,
-                status: Int,
-            ) {
-                if (characteristic.uuid == statusUuid && status == BluetoothGatt.GATT_SUCCESS) {
-                    finishWithDeviceStatus(payload, value, fallbackDetail)
-                } else {
-                    finish(fallbackDetail)
-                }
-            }
-
-            private fun finishWithDeviceStatus(
-                payload: InstrumentPairingCode,
-                value: ByteArray,
-                fallbackDetail: String,
-            ) {
-                val parsed = updateDeviceStatus(value)
-                val deviceDetail = parsed?.toHandoverFailureText(fallbackDetail)
-                if (parsed?.isBleFallbackAfterHandover() == true) {
-                    _state.value = _state.value.copy(
-                        phaseDetail = "投屏仪表已回到蓝牙，但没有发出无线网络发现包",
-                        deviceStatusText = "投屏仪表已回到蓝牙，无线网络未接入",
-                        connectionRetryCount = currentConnectionRetryCount(),
-                    )
-                }
-                finish(deviceDetail ?: fallbackDetail)
-            }
-        }
-
-        statusGatt = connectGattCompat(appContext, device, callback)
-        if (statusGatt == null) {
-            emitError(payload, fallbackDetail)
-        } else {
-            bluetoothGatt = statusGatt
-        }
-    }
-
-    private fun updateDeviceStatus(value: ByteArray): DeviceProvisioningStatus? {
-        val raw = String(value, Charsets.UTF_8)
-        val parsed = parseDeviceStatus(raw) ?: run {
-            GtLog.w(TAG, "Unable to parse ESP32 status: $raw")
-            return null
-        }
-        GtLog.i(TAG, "ESP32 status state=${parsed.state} error=${parsed.error} detail=${parsed.detail}")
-        _state.value = _state.value.copy(
-            deviceStatusText = parsed.toUserFacingText(),
-            phaseDetail = parsed.toPhaseText(),
-        )
-        return parsed
-    }
-
-    private fun requestLocalOnlyHotspotStart(
-        payload: InstrumentPairingCode,
-        wifiManager: WifiManager,
-        callback: WifiManager.LocalOnlyHotspotCallback,
-        forcePlainStart: Boolean,
-    ) {
-        if (!isLocalOnlyHotspotSupported()) {
-            emitError(payload, unsupportedLocalOnlyHotspotText())
-            return
-        }
-        val sessionToken = expectedSessionToken
-        val delayMs = remainingHotspotReleaseDelayMs()
-        val startRequest = fun() {
-            if (expectedDeviceId != payload.deviceId || expectedSessionToken != sessionToken) {
-                GtLog.i(TAG, "Skip stale LocalOnlyHotspot start request for deviceId=${payload.deviceId}")
-                return
-            }
-            runCatching {
-                startLocalOnlyHotspotCompat(
-                    wifiManager = wifiManager,
-                    callback = callback,
-                    forcePlainStart = forcePlainStart,
-                )
-            }.onFailure { error ->
-                GtLog.w(TAG, "LocalOnlyHotspot start exception strategy=${hotspotStrategyName(forcePlainStart)}", error)
-                hotspotStartRetryCount = 0
-                emitError(payload, "手机本地热点启动异常，请关闭无线网络/系统热点后重试")
-            }
-        }
-
-        if (delayMs > 0L) {
-            GtLog.i(TAG, "Delay LocalOnlyHotspot start ${delayMs}ms for ${hotspotStrategyName(forcePlainStart)}")
-            _state.value = _state.value.copy(
-                phaseDetail = "等待系统释放热点资源，准备创建手机本地热点",
-            )
-            callbackHandler.postDelayed({ startRequest() }, delayMs)
-        } else {
-            startRequest()
-        }
-    }
-
-    private fun scheduleHotspotStartRetry(
-        payload: InstrumentPairingCode,
-        wifiManager: WifiManager,
-        callback: WifiManager.LocalOnlyHotspotCallback,
-        reason: Int,
-    ): Boolean {
-        if (!isRetryableHotspotStartFailure(reason)) {
-            return false
-        }
-        val nextRetry = hotspotStartRetryCount + 1
-        if (nextRetry > HOTSPOT_START_MAX_RETRIES) {
-            return false
-        }
-        hotspotStartRetryCount = nextRetry
-        val forcePlainStart = Build.VERSION.SDK_INT >= 36
-        val delayMs = hotspotReleaseCooldownMillis()
-        _state.value = _state.value.copy(
-            status = PairingStatus.StartingHotspot,
-            hotspotSsid = "",
-            hotspotPassword = "",
-            errorDetail = null,
-            phaseDetail = "手机本地热点启动失败，等待系统释放后重试 ($nextRetry/$HOTSPOT_START_MAX_RETRIES)",
-            deviceStatusText = null,
-            connectionRetryCount = currentConnectionRetryCount(),
-        )
-        GtLog.w(
-            TAG,
-            "Retry LocalOnlyHotspot start reason=$reason retry=$nextRetry/$HOTSPOT_START_MAX_RETRIES delay=${delayMs}ms strategy=${hotspotStrategyName(forcePlainStart)}"
-        )
-        val sessionToken = expectedSessionToken
-        callbackHandler.postDelayed(
-            {
-                if (expectedDeviceId == payload.deviceId && expectedSessionToken == sessionToken) {
-                    requestLocalOnlyHotspotStart(
-                        payload = payload,
-                        wifiManager = wifiManager,
-                        callback = callback,
-                        forcePlainStart = forcePlainStart,
-                    )
-                }
-            },
-            delayMs,
-        )
-        return true
-    }
-
-    @SuppressLint("NewApi")
-    private fun startLocalOnlyHotspotCompat(
-        wifiManager: WifiManager,
-        callback: WifiManager.LocalOnlyHotspotCallback,
-        forcePlainStart: Boolean,
-    ) {
-        if (Build.VERSION.SDK_INT >= 36 && !forcePlainStart) {
-            val channels = SparseIntArray().apply {
-                put(SoftApConfiguration.BAND_2GHZ, 0)
-            }
-            val config = SoftApConfiguration.Builder()
-                .setChannels(channels)
-                .build()
-            runCatching {
-                wifiManager.startLocalOnlyHotspotWithConfiguration(
-                    config,
-                    { command -> callbackHandler.post(command) },
-                    callback,
-                )
-            }.onSuccess {
-                GtLog.i(TAG, "LocalOnlyHotspot requested with 2.4GHz channel preference")
-                return
-            }.onFailure { error ->
-                GtLog.w(TAG, "2.4GHz LocalOnlyHotspot request failed, falling back: ${error.message}")
-            }
-        }
-        GtLog.i(TAG, "LocalOnlyHotspot requested with standard API strategy=${hotspotStrategyName(forcePlainStart)}")
-        wifiManager.startLocalOnlyHotspot(callback, callbackHandler)
-    }
-
-    private fun hotspotReleaseCooldownMillis(): Long {
-        return when {
-            Build.VERSION.SDK_INT >= 36 -> HOTSPOT_RELEASE_COOLDOWN_API_36_PLUS_MS
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> HOTSPOT_RELEASE_COOLDOWN_API_33_35_MS
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> HOTSPOT_RELEASE_COOLDOWN_API_26_32_MS
-            else -> 0L
-        }
-    }
-
-    private fun remainingHotspotReleaseDelayMs(): Long {
-        if (lastHotspotReservationClosedAtMillis <= 0L) {
-            return 0L
-        }
-        val elapsedMs = System.currentTimeMillis() - lastHotspotReservationClosedAtMillis
-        val cooldownMs = hotspotReleaseCooldownMillis()
-        return (cooldownMs - elapsedMs).coerceAtLeast(0L)
-    }
-
-    private fun localOnlyHotspotConfiguration(
-        reservation: WifiManager.LocalOnlyHotspotReservation,
-    ): Any? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return reservation.softApConfiguration
-        }
-        @Suppress("DEPRECATION")
-        return reflectNoArg(reservation, "getWifiConfiguration")
-    }
-
-    private fun handleNon24GHzHotspot(
-        appContext: Context,
-        payload: InstrumentPairingCode,
-        reservation: WifiManager.LocalOnlyHotspotReservation,
-        reason: String,
-        autoRecovery: Boolean,
-        generation: Long,
-    ) {
-        GtLog.w(TAG, "Rejecting non-2.4GHz LocalOnlyHotspot: $reason")
-        stopGatt()
-        stopConnectionObservers()
-        suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
-        lastHotspotReservationClosedAtMillis = System.currentTimeMillis()
-        runCatching { reservation.close() }
-        if (this@DevicePairingCoordinator.reservation === reservation) {
-            this@DevicePairingCoordinator.reservation = null
-        }
-
-        val nextRetry = hotspotBandRetryCount + 1
-        if (nextRetry <= HOTSPOT_24G_MAX_RETRIES) {
-            hotspotBandRetryCount = nextRetry
-            val retrySessionToken = expectedSessionToken
-            _state.value = _state.value.copy(
-                status = PairingStatus.StartingHotspot,
-                hotspotSsid = "",
-                hotspotPassword = "",
-                errorDetail = null,
-                phaseDetail = "手机创建了非 2.4GHz 热点，正在重建热点 ($nextRetry/$HOTSPOT_24G_MAX_RETRIES)",
-                deviceStatusText = null,
-                connectionRetryCount = currentConnectionRetryCount(),
-            )
-            callbackHandler.postDelayed(
-                {
-                    if (generation == activeConnectionGeneration &&
-                        expectedDeviceId == payload.deviceId &&
-                        expectedSessionToken == retrySessionToken
-                    ) {
-                        startInternal(
-                            context = appContext,
-                            payload = payload,
-                            autoRecovery = autoRecovery,
-                            forceNewHotspot = false,
-                        )
-                    }
-                },
-                maxOf(HOTSPOT_24G_RETRY_DELAY_MS, hotspotReleaseCooldownMillis()),
-            )
-            return
-        }
-
-        hotspotBandRetryCount = 0
-        emitError(
-            payload,
-            "手机创建了 5GHz/非 2.4GHz 本地热点，投屏仪表只支持 2.4GHz。请关闭手机无线网络/系统热点后重试，或在系统热点设置中固定 2.4GHz",
-        )
-    }
-
-    private fun connectGattCompat(
+    internal fun connectGattCompat(
         context: Context,
         device: BluetoothDevice,
         callback: BluetoothGattCallback,
@@ -2238,7 +1653,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         runCatching { gatt?.close() }
     }
 
-    private fun closeGatt(gatt: BluetoothGatt) {
+    internal fun closeGatt(gatt: BluetoothGatt) {
         runCatching { gatt.disconnect() }
         runCatching { gatt.close() }
         if (bluetoothGatt === gatt) {
@@ -2246,7 +1661,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         }
     }
 
-    private fun emitError(payload: InstrumentPairingCode, detail: String) {
+    internal fun emitError(payload: InstrumentPairingCode, detail: String) {
         val current = _state.value
         GtLog.w(TAG, "Provisioning error deviceId=${payload.deviceId}: $detail")
         _state.value = PairingUiState(
@@ -2268,7 +1683,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         scheduleAutoProvisioningRetry(payload, detail)
     }
 
-    private fun handleProvisioningFailure(
+    internal fun handleProvisioningFailure(
         payload: InstrumentPairingCode,
         detail: String,
         gatt: BluetoothGatt,
@@ -2282,7 +1697,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         markBleProvisioningAttemptFailed(payload, detail)
     }
 
-    private fun markBleProvisioningAttemptFailed(payload: InstrumentPairingCode, detail: String) {
+    internal fun markBleProvisioningAttemptFailed(payload: InstrumentPairingCode, detail: String) {
         bleProvisioningInFlight = false
         bleProvisionRetryCount += 1
         GtLog.w(TAG, "BLE provisioning attempt failed deviceId=${payload.deviceId}: $detail")
