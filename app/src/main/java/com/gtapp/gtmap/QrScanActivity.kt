@@ -248,7 +248,7 @@ class QrScanActivity : Activity() {
     }
 
     private fun buildManualInputButton(): Button = Button(this).apply {
-        text = "手动输入 IMEI"
+        text = getString(R.string.qr_manual_imei)
         textSize = 15f
         setTextColor(Color.parseColor("#111827"))
         isAllCaps = false

@@ -29,6 +29,7 @@
                 android:layout_height="40dp"
                 android:layout_marginBottom="18dp"
                 android:src="@android:drawable/ic_dialog_map"
+                android:contentDescription="@null"
                 app:tint="#DCE7F2" />
 
             <ProgressBar

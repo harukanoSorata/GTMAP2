@@ -82,7 +82,7 @@ class BikeLockPairingBottomSheet(
 
             when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
                 BluetoothDevice.BOND_BONDING -> {
-                    statusText.text = "正在配对 ${displayName(device.address)}，请确认系统提示。"
+                    context?.getString(R.string.bike_lock_pairing_in_progress, displayName(device.address))?.let { statusText.text = it }
                     renderDevices()
                 }
 
@@ -276,14 +276,14 @@ class BikeLockPairingBottomSheet(
         if (pairingAdapter.productState.value.savedDevices.any {
                 it.address.equals(device.address, ignoreCase = true)
             }) {
-            statusText.text = "${device.name} 已在车库，不能重复添加。"
+            context?.getString(R.string.bike_lock_already_in_garage, device.name)?.let { statusText.text = it }
             return
         }
         val bluetoothDevice = runCatching {
             context.getSystemService(BluetoothManager::class.java)?.adapter?.getRemoteDevice(device.address)
         }.getOrNull()
         if (bluetoothDevice == null) {
-            statusText.text = "无法获取设备，请重新扫描。"
+            context?.getString(R.string.bike_lock_device_unavailable)?.let { statusText.text = it }
             return
         }
         if (bluetoothDevice.bondState == BluetoothDevice.BOND_BONDED) {

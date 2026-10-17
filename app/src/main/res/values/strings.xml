@@ -146,4 +146,7 @@
     <string name="secondary_preview_image_desc">副屏导航预览</string>
     <string name="gps_label">GPS</string>
     <string name="time_zero">00:00:00</string>
-</resources>
+    <string name="bike_lock_pairing_in_progress">正在配对 %1$s，请确认系统提示。</string>
+    <string name="bike_lock_already_in_garage">%1$s 已在车库，不能重复添加。</string>
+    <string name="bike_lock_device_unavailable">无法获取设备，请重新扫描。</string>
+    <string name="qr_manual_imei">手动输入 IMEI</string></resources>
