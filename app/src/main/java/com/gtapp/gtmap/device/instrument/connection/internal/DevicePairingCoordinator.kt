@@ -2299,36 +2299,4 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         )
     }
 
-    private fun parseDiscoveryPacket(
-        body: String,
-        fallbackIp: String,
-        expectedDeviceId: String,
-        expectedSessionToken: String,
-    ): DiscoveredDevice? {
-        val trimmed = body.trim()
-        if (!trimmed.startsWith("GTDISC;")) {
-            return null
-        }
-
-        val values = trimmed
-            .split(';')
-            .drop(2)
-            .mapNotNull { part ->
-                val eq = part.indexOf('=')
-                if (eq <= 0 || eq >= part.lastIndex) {
-                    return@mapNotNull null
-                }
-                part.substring(0, eq) to part.substring(eq + 1)
-            }
-            .toMap()
-
-        if (values["device_id"] != expectedDeviceId || values["session"] != expectedSessionToken) {
-            return null
-        }
-
-        val ip = values["ip"]?.takeIf(::isValidIpv4) ?: fallbackIp.takeIf(::isValidIpv4) ?: return null
-        val port = values["port"]?.toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: ScreencastProtocol.UDP_DATA_PORT
-        return DiscoveredDevice(ip = ip, port = port)
-    }
 }
