@@ -58,7 +58,7 @@ import kotlin.random.Random
 internal object DevicePairingCoordinator {
     private const val TAG = "GtPairing"
     internal const val DISCOVERY_PORT = 37022
-    private const val CONTROL_PORT = 37023
+    internal const val CONTROL_PORT = 37023
     internal const val SOCKET_TIMEOUT_MS = 1000
     private const val DISCOVERY_WAIT_TIMEOUT_MS = 7000L
     private const val LINK_UNSTABLE_TIMEOUT_MS = 3500L
@@ -70,7 +70,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     internal const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
-    private const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
+    internal const val THEME_LOCAL_COMMAND_GUARD_MS = 1200L
     private const val MAP_ZOOM_X10_MIN = 141
     private const val MAP_ZOOM_X10_MAX = 205
     private const val TIME_SYNC_DEDUP_MS = 3000L
@@ -101,7 +101,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     internal var discoverySocket: DatagramSocket? = null
 
     @Volatile
-    private var controlSocket: DatagramSocket? = null
+    internal var controlSocket: DatagramSocket? = null
 
     @Volatile
     internal var bluetoothGatt: BluetoothGatt? = null
@@ -110,7 +110,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private var lanProbeJob: Job? = null
     private var knownTargetHealthJob: Job? = null
     internal var bleScanJob: Job? = null
-    private var controlListenerJob: Job? = null
+    internal var controlListenerJob: Job? = null
     internal var discoveryGenerationCounter = 0L
     @Volatile
     internal var activeConnectionGeneration = 0L
@@ -493,182 +493,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         legacyPersistenceEnabled = enabled
     }
 
-    private fun sendControlPayload(targetIp: String, payload: String) {
-        runCatching {
-            DatagramSocket().use { socket ->
-                val bytes = payload.toByteArray(Charsets.UTF_8)
-                socket.send(
-                    DatagramPacket(
-                        bytes,
-                        bytes.size,
-                        InetSocketAddress(targetIp, CONTROL_PORT)
-                    )
-                )
-            }
-        }.onFailure { error ->
-            GtLog.w(TAG, "send control failed: ${error.message ?: error.javaClass.simpleName}")
-        }
-    }
-
-    private fun ensureControlListenerStarted() {
-        if (controlListenerJob != null) {
-            return
-        }
-        controlListenerJob = scope.launch {
-            val socket = runCatching {
-                DatagramSocket(null).apply {
-                    reuseAddress = true
-                    soTimeout = SOCKET_TIMEOUT_MS
-                    bind(InetSocketAddress(CONTROL_PORT))
-                }
-            }.getOrElse { error ->
-                GtLog.w(TAG, "Control listener failed: ${error.message ?: error.javaClass.simpleName}")
-                controlListenerJob = null
-                return@launch
-            }
-            controlSocket = socket
-            GtLog.i(TAG, "Start UDP control listener port=$CONTROL_PORT")
-            val buffer = ByteArray(512)
-            while (isActive) {
-                val packet = DatagramPacket(buffer, buffer.size)
-                val received = try {
-                    socket.receive(packet)
-                    packet
-                } catch (error: Throwable) {
-                    if (socket.isClosed || !isActive) {
-                        break
-                    }
-                    if (error !is java.net.SocketTimeoutException) {
-                        GtLog.w(TAG, "Control receive failed: ${error.message ?: error.javaClass.simpleName}")
-                    }
-                    continue
-                }
-                val body = String(received.data, 0, received.length, Charsets.UTF_8)
-                handleControlPacket(body, received.address.hostAddress.orEmpty())
-            }
-            runCatching { socket.close() }
-            controlSocket = null
-            controlListenerJob = null
-        }
-    }
-
-    private fun handleControlPacket(body: String, sourceIp: String) {
-        if (body.startsWith("GTSTAT;1;")) {
-            handleRemoteThemeStatus(body)
-            return
-        }
-        if (!body.startsWith("GTCMD;1;")) {
-            return
-        }
-        val fields = parseControlFields(body)
-        if (!validateControlDevice(fields)) {
-            return
-        }
-        when (fields["cmd"]?.lowercase(Locale.US)) {
-            "status_get" -> {
-                sendLocalThemeStatus(sourceIp)
-                sendTimeSyncToDevice(sourceIp, reason = "status_get")
-            }
-            "time_get" -> {
-                val manual = fields["manual"] == "1" || fields["manual"]?.equals("true", ignoreCase = true) == true
-                sendTimeSyncToDevice(sourceIp, reason = "time_get", force = manual)
-            }
-            "theme" -> handleRemoteThemeCommand(fields)
-            "map_zoom_delta" -> handleRemoteMapZoomDeltaCommand(fields)
-        }
-    }
-
-    private fun handleRemoteThemeCommand(fields: Map<String, String>) {
-        val mode = parseRemoteThemeMode(fields["theme"]) ?: return
-        val effectiveNight = when (mode) {
-            RemoteThemeMode.Day -> false
-            RemoteThemeMode.Night -> true
-            RemoteThemeMode.Auto -> _state.value.remoteThemeStatus.effectiveNight
-        }
-        val seq = fields["seq"]?.toLongOrNull() ?: _state.value.remoteThemeStatus.seq
-        updateThemeStatus(
-            RemoteThemeStatus(
-                theme = mode,
-                effectiveNight = effectiveNight,
-                owner = fields["src"] ?: "esp32",
-                seq = seq,
-                lastUpdatedAtMillis = System.currentTimeMillis(),
-            )
-        )
-    }
-
-    private fun handleRemoteMapZoomDeltaCommand(fields: Map<String, String>) {
-        val deltaX10 = fields["delta_x10"]?.toIntOrNull()?.coerceIn(-10, 10) ?: return
-        if (deltaX10 == 0) {
-            return
-        }
-        val seq = fields["map_cmd_seq"]?.toLongOrNull() ?: (System.currentTimeMillis())
-        val source = fields["src"] ?: "esp32"
-        val current = _state.value.remoteMapZoomCommand
-        if (source == current.source && seq <= current.seq) {
-            return
-        }
-        _state.value = _state.value.copy(
-            remoteMapZoomCommand = RemoteMapZoomCommand(
-                deltaX10 = deltaX10,
-                seq = seq,
-                source = source,
-                lastUpdatedAtMillis = System.currentTimeMillis(),
-            )
-        )
-    }
-
-    private fun handleRemoteThemeStatus(body: String) {
-        val fields = parseControlFields(body)
-        if (!validateControlDevice(fields)) {
-            return
-        }
-        updateDeviceFirmwareInfo(fields)
-        val mode = parseRemoteThemeMode(fields["theme"]) ?: return
-        val effectiveNight = when (fields["effective"]?.lowercase(Locale.US)) {
-            "night", "dark" -> true
-            "day", "light" -> false
-            else -> mode == RemoteThemeMode.Night
-        }
-        val seq = fields["seq"]?.toLongOrNull() ?: _state.value.remoteThemeStatus.seq
-        val now = System.currentTimeMillis()
-        updateRemoteMapZoomStatus(fields, now)
-        val current = _state.value.remoteThemeStatus
-        if (current.owner == "phone" &&
-            now - current.lastUpdatedAtMillis < THEME_LOCAL_COMMAND_GUARD_MS &&
-            mode != current.theme) {
-            GtLog.i(TAG, "Ignore stale theme status theme=${mode.wireValue} after local ${current.theme.wireValue}")
-            return
-        }
-        updateThemeStatus(
-            RemoteThemeStatus(
-                theme = mode,
-                effectiveNight = effectiveNight,
-                owner = fields["owner"] ?: "esp32",
-                seq = seq,
-                lastUpdatedAtMillis = now,
-            )
-        )
-    }
-
-    private fun sendLocalThemeStatus(targetIp: String) {
-        val snapshot = _state.value
-        val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: return
-        val status = snapshot.remoteThemeStatus
-        val effective = if (status.effectiveNight) "night" else "day"
-        val payload =
-            "GTSTAT;1;device_id=$deviceId;theme=${status.theme.wireValue};effective=$effective;owner=${status.owner};seq=${status.seq}"
-        scope.launch {
-            sendControlPayload(targetIp, payload)
-        }
-    }
-
-    private data class PhoneTimeSnapshot(
-        val epochMillis: Long,
-        val source: String,
-    )
-
-    private fun sendTimeSyncToDevice(targetIp: String, reason: String, force: Boolean = false): Boolean {
+    internal fun sendTimeSyncToDevice(targetIp: String, reason: String, force: Boolean = false): Boolean {
         val ip = targetIp.takeIf(::isValidIpv4) ?: return false
         val snapshot = _state.value
         val deviceId = resolveControlDeviceId(snapshot, ip) ?: return false
@@ -739,11 +564,11 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         return PhoneTimeSnapshot(System.currentTimeMillis(), "system")
     }
 
-    private fun updateThemeStatus(status: RemoteThemeStatus) {
+    internal fun updateThemeStatus(status: RemoteThemeStatus) {
         _state.value = _state.value.copy(remoteThemeStatus = status)
     }
 
-    private fun updateRemoteMapZoomStatus(fields: Map<String, String>, now: Long) {
+    internal fun updateRemoteMapZoomStatus(fields: Map<String, String>, now: Long) {
         val zoomX10 = fields["map_zoom_x10"]
             ?.toIntOrNull()
             ?.coerceIn(MAP_ZOOM_X10_MIN, MAP_ZOOM_X10_MAX)
@@ -786,7 +611,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             ?: snapshot.rememberedDevices.firstOrNull()
     }
 
-    private fun updateDeviceFirmwareInfo(fields: Map<String, String>) {
+    internal fun updateDeviceFirmwareInfo(fields: Map<String, String>) {
         _state.value = _state.value.copy(
             deviceFirmwareVersion = parseDeviceFirmwareVersion(fields),
             deviceFirmwareBuild = parseDeviceFirmwareBuild(fields),
@@ -795,7 +620,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         )
     }
 
-    private fun validateControlDevice(fields: Map<String, String>): Boolean {
+    internal fun validateControlDevice(fields: Map<String, String>): Boolean {
         val expected = _state.value.deviceId.takeIf { it.isNotBlank() } ?: return false
         return fields["device_id"] == expected
     }
