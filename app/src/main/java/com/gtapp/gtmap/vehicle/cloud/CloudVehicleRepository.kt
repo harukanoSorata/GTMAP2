@@ -303,7 +303,6 @@ class CloudVehicleRepository(
                         details.optIntOrNull("hostModuleVersion") ?: module.optIntOrNull("hostModuleVersion"),
                         details.optString("hostFirmware", module.optString("hostFirmware")).takeIf { it.isNotBlank() },
                         details.optTimestampOrNull("hostIdentityUpdatedAt") ?: module.optTimestampOrNull("hostIdentityUpdatedAt"),
-details.optTimestampOrNull("hostIdentityUpdatedAt") ?: module.optTimestampOrNull("hostIdentityUpdatedAt"),
                         details.optTimestampOrNull("statusUpdatedAt") ?: module.optTimestampOrNull("statusUpdatedAt"),
                         details.optString("statusSource", module.optString("statusSource")).takeIf { it.isNotBlank() },
                         details.optBooleanOrNull("poweredOn") ?: module.optBooleanOrNull("poweredOn"),
