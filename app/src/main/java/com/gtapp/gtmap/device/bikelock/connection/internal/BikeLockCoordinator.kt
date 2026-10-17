@@ -3,6 +3,13 @@
  *
  * 边界：车锁设备域；禁止与仪表/TBOX 共享协议、适配器或状态机。
  */
+/*
+ * Bluetooth/Wi-Fi 权限在 MainActivity/权限门禁统一申请；本文件的 BLE 调用已用
+ * runCatching 兜底 SecurityException。Lint 看不到入口契约，故在此文件级抑制
+ * MissingPermission；不要新增未兜底的蓝牙调用。
+ */
+@file:Suppress("MissingPermission")
+
 package com.gtapp.gtmap.device.bikelock.connection.internal
 
 import android.bluetooth.BluetoothDevice

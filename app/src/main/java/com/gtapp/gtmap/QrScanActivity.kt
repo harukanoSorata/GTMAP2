@@ -381,6 +381,21 @@ class ScanCanvasOverlayView(context: Context) : View(context) {
         style = Paint.Style.FILL
     }
 
+    // 扫描光效的 Shader 只随尺寸变化创建；onDraw 每帧只做 translate，避免 GC 抖动
+    private var auraDownShader: LinearGradient? = null
+    private var auraUpShader: LinearGradient? = null
+    private var lineShader: LinearGradient? = null
+    private var lineShaderWidth = -1f
+    private val auraGradientColors = intArrayOf(Color.TRANSPARENT, Color.parseColor("#180A69F6"))
+    private val lineGradientColors = intArrayOf(
+        Color.TRANSPARENT,
+        Color.parseColor("#990A69F6"),
+        Color.parseColor("#60A5FA"),
+        Color.parseColor("#990A69F6"),
+        Color.TRANSPARENT,
+    )
+    private val lineGradientStops = floatArrayOf(0f, 0.2f, 0.5f, 0.8f, 1f)
+
     fun startScanAnimation() {
         if (scanAnimator?.isRunning == true) return
 
@@ -470,40 +485,43 @@ class ScanCanvasOverlayView(context: Context) : View(context) {
         // 极简微弱光晕（仅 10dp 高度，极低不透明度，透亮无杂质）
         val auraHeight = dp(10f)
         val auraTop = if (isMovingDown) currentLaserY - auraHeight else currentLaserY
-        val auraBottom = if (isMovingDown) currentLaserY else currentLaserY + auraHeight
-        laserAuraPaint.shader = LinearGradient(
-            scanBoxRect.centerX(), auraTop,
-            scanBoxRect.centerX(), auraBottom,
-            if (isMovingDown) {
-                intArrayOf(Color.TRANSPARENT, Color.parseColor("#180A69F6"))
-            } else {
-                intArrayOf(Color.parseColor("#180A69F6"), Color.TRANSPARENT)
-            },
-            null,
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRect(scanBoxRect.left + dp(8f), auraTop, scanBoxRect.right - dp(8f), auraBottom, laserAuraPaint)
+        if (auraDownShader == null) {
+            auraDownShader = LinearGradient(
+                0f, 0f, 0f, auraHeight,
+                auraGradientColors,
+                null,
+                Shader.TileMode.CLAMP,
+            )
+            auraUpShader = LinearGradient(
+                0f, 0f, 0f, auraHeight,
+                intArrayOf(auraGradientColors[1], auraGradientColors[0]),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        val auraWidth = (scanBoxRect.width() - dp(16f)).coerceAtLeast(0f)
+        laserAuraPaint.shader = if (isMovingDown) auraDownShader else auraUpShader
+        canvas.save()
+        canvas.translate(scanBoxRect.left + dp(8f), auraTop)
+        canvas.drawRect(0f, 0f, auraWidth, auraHeight, laserAuraPaint)
+        canvas.restore()
 
         // 极简纤细扫描线：两端优雅渐隐，中心点缀科技高亮
-        laserLinePaint.shader = LinearGradient(
-            scanBoxRect.left + dp(14f), currentLaserY,
-            scanBoxRect.right - dp(14f), currentLaserY,
-            intArrayOf(
-                Color.TRANSPARENT,
-                Color.parseColor("#990A69F6"),
-                Color.parseColor("#60A5FA"),
-                Color.parseColor("#990A69F6"),
-                Color.TRANSPARENT
-            ),
-            floatArrayOf(0f, 0.2f, 0.5f, 0.8f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        canvas.drawLine(
-            scanBoxRect.left + dp(14f), currentLaserY,
-            scanBoxRect.right - dp(14f), currentLaserY,
-            laserLinePaint
-        )
+        val lineWidth = (scanBoxRect.width() - dp(28f)).coerceAtLeast(1f)
+        if (lineShader == null || lineShaderWidth != lineWidth) {
+            lineShaderWidth = lineWidth
+            lineShader = LinearGradient(
+                0f, 0f, lineWidth, 0f,
+                lineGradientColors,
+                lineGradientStops,
+                Shader.TileMode.CLAMP,
+            )
+        }
+        laserLinePaint.shader = lineShader
+        canvas.save()
+        canvas.translate(scanBoxRect.left + dp(14f), currentLaserY)
+        canvas.drawLine(0f, 0f, lineWidth, 0f, laserLinePaint)
+        canvas.restore()
 
         canvas.restore()
     }

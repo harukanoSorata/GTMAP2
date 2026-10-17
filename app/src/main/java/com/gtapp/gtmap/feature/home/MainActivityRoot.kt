@@ -68,6 +68,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -255,15 +256,15 @@ internal fun MainActivity.MainActivityRoot() {
             var secondaryCastRequested by rememberSaveable {
                 mutableStateOf(SettingsStore.isCastEnabled(context))
             }
-            val sessionRunning by ScreencastSession.running.collectAsState()
-            val sessionStats by ScreencastSession.stats.collectAsState()
-            val rideNaviState by RideNaviSession.uiState.collectAsState()
-            val rideDisplayState by RideNaviSession.displayState.collectAsState()
-            val pairingState by FormalDeviceModules.instrumentState.collectAsState()
-            val bikeLockState by FormalDeviceModules.bikeLockState.collectAsState()
-            val otaUpdateState by OtaUpdateCoordinator.state.collectAsState()
-            val remoteOtaState by RemoteOtaUpdateCoordinator.state.collectAsState()
-            val appUpdateState by AppUpdateCoordinator.state.collectAsState()
+            val sessionRunning by ScreencastSession.running.collectAsStateWithLifecycle()
+            val sessionStats by ScreencastSession.stats.collectAsStateWithLifecycle()
+            val rideNaviState by RideNaviSession.uiState.collectAsStateWithLifecycle()
+            val rideDisplayState by RideNaviSession.displayState.collectAsStateWithLifecycle()
+            val pairingState by FormalDeviceModules.instrumentState.collectAsStateWithLifecycle()
+            val bikeLockState by FormalDeviceModules.bikeLockState.collectAsStateWithLifecycle()
+            val otaUpdateState by OtaUpdateCoordinator.state.collectAsStateWithLifecycle()
+            val remoteOtaState by RemoteOtaUpdateCoordinator.state.collectAsStateWithLifecycle()
+            val appUpdateState by AppUpdateCoordinator.state.collectAsStateWithLifecycle()
             val mainScope = rememberCoroutineScope()
             val instrumentPairingAdapter = remember(context) { InstrumentPairingAdapter(context) }
             val tboxPairingAdapter = remember(context) { TboxPairingAdapter(context) }
@@ -858,7 +859,7 @@ internal fun MainActivity.MainActivityRoot() {
                 activity.buildManagedPermissionItems()
             }
             // 始终订阅最新预览帧，避免副屏控制弹窗打开时错过首帧而长期停留在占位文案。
-            val previewJpegState = ScreencastSession.previewJpeg.collectAsState()
+            val previewJpegState = ScreencastSession.previewJpeg.collectAsStateWithLifecycle()
             val previewJpeg = previewJpegState.value
             val previewImage by produceState<ImageBitmap?>(
                 initialValue = null,

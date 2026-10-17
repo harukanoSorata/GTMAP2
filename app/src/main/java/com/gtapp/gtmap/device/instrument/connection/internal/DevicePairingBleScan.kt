@@ -3,6 +3,13 @@
  *
  * 边界：仪表设备域；禁止与车锁/TBOX 共享协议、适配器或状态机。
  */
+/*
+ * Bluetooth/Wi-Fi 权限在 MainActivity/权限门禁统一申请；本文件的 BLE 调用已用
+ * runCatching 兜底 SecurityException。Lint 看不到入口契约，故在此文件级抑制
+ * MissingPermission；不要新增未兜底的蓝牙调用。
+ */
+@file:Suppress("MissingPermission")
+
 package com.gtapp.gtmap.device.instrument.connection.internal
 
 import android.annotation.SuppressLint
@@ -820,7 +827,9 @@ internal fun DevicePairingCoordinator.handleNon24GHzHotspot(
     stopConnectionObservers()
     suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
     lastHotspotReservationClosedAtMillis = System.currentTimeMillis()
-    runCatching { reservation.close() }
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        runCatching { reservation.close() }
+    }
     if (this.reservation === reservation) {
         this.reservation = null
     }

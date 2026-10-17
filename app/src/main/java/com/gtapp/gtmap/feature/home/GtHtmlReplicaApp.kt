@@ -129,6 +129,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -156,7 +157,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalConfiguration
@@ -366,11 +367,11 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     // in the account's stable scope so cached vehicles never disappear.
     val isAuthenticated = localAccountState.loggedIn
     val accountScope = AccountScopeResolver.resolveGarageScope(localAccountState)
-    val garageState by garageViewModel.state.collectAsState()
-    val tboxState by FormalDeviceModules.tboxState.collectAsState()
-    val bcmStates by vehicleSession.bcmState.states.collectAsState()
-    val vehicleRuntimeStates by vehicleSession.runtimeState.state.collectAsState()
-    val cloudSyncState by cloudVehicleRepository.state.collectAsState()
+    val garageState by garageViewModel.state.collectAsStateWithLifecycle()
+    val tboxState by FormalDeviceModules.tboxState.collectAsStateWithLifecycle()
+    val bcmStates by vehicleSession.bcmState.states.collectAsStateWithLifecycle()
+    val vehicleRuntimeStates by vehicleSession.runtimeState.state.collectAsStateWithLifecycle()
+    val cloudSyncState by cloudVehicleRepository.state.collectAsStateWithLifecycle()
     val cloudSyncing = cloudSyncState is CloudSyncState.Syncing
     LaunchedEffect(cloudSyncState) {
         val notice = (cloudSyncState as? CloudSyncState.Ready)?.notice

@@ -76,25 +76,25 @@ val Typography = Typography(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = HtmlReplicaColors.Primary,
+    onPrimary = Color.White,
+    secondary = HtmlReplicaColors.PrimaryDark,
+    tertiary = Color(0xFF2BC4A8),
+    background = HtmlReplicaColors.SurfaceDark,
+    surface = HtmlReplicaColors.CardDark,
+    onBackground = Color(0xFFE8EAED),
+    onSurface = Color(0xFFE8EAED),
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
+    primary = HtmlReplicaColors.Primary,
     onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    secondary = HtmlReplicaColors.PrimaryDark,
+    tertiary = Color(0xFF00897B),
+    background = HtmlReplicaColors.SurfaceLight,
+    surface = HtmlReplicaColors.CardLight,
+    onBackground = Color(0xFF111827),
+    onSurface = Color(0xFF111827),
 )
 
 @Composable

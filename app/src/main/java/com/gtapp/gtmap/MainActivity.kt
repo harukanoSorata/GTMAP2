@@ -6,6 +6,7 @@
 package com.gtapp.gtmap
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
@@ -207,6 +208,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission") // entry flow verifies BLUETOOTH_CONNECT before launch
     internal val bikeLockAssociationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode != Activity.RESULT_OK) {
@@ -233,7 +235,7 @@ class MainActivity : ComponentActivity() {
                 return@registerForActivityResult
             }
 
-            if (device.bondState == BluetoothDevice.BOND_BONDED) {
+            if (runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE) == BluetoothDevice.BOND_BONDED) {
                 FormalDeviceModules.importBondedBikeLock(lock)
                 FormalDeviceModules.connectSavedBikeLock(
                     FormalDeviceModules.bikeLockState.value.savedDevices.firstOrNull {
@@ -245,7 +247,7 @@ class MainActivity : ComponentActivity() {
 
             pendingBikeLockBondAddress = device.address
             val bondRequested = runCatching { device.createBond() }.getOrDefault(false)
-            if (!bondRequested && device.bondState == BluetoothDevice.BOND_BONDED) {
+            if (!bondRequested && runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE) == BluetoothDevice.BOND_BONDED) {
                 pendingBikeLockBondAddress = null
                 FormalDeviceModules.importBondedBikeLock(lock)
                 FormalDeviceModules.connectSavedBikeLock(
@@ -253,7 +255,7 @@ class MainActivity : ComponentActivity() {
                         it.address.equals(lock.address, ignoreCase = true)
                     } ?: return@registerForActivityResult
                 )
-            } else if (!bondRequested && device.bondState != BluetoothDevice.BOND_BONDING) {
+            } else if (!bondRequested && runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE) != BluetoothDevice.BOND_BONDING) {
                 pendingBikeLockBondAddress = null
                 awaitingBikeLockSystemPairing = false
                 showPrompt(

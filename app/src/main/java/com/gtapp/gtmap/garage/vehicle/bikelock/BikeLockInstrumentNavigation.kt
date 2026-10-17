@@ -96,7 +96,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.painterResource
@@ -265,7 +265,10 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp)
                             ) {
-                                items(args.instrumentSearchResults) { item ->
+                                items(
+                                    items = args.instrumentSearchResults,
+                                    key = { it.address.ifBlank { "${it.name}:${it.lat}:${it.lng}" } },
+                                ) { item ->
                                     val isSelected = item == args.selectedInstrumentDestination
                                     Row(
                                         modifier = Modifier
