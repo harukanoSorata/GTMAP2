@@ -2348,131 +2348,6 @@ internal fun SmallActionChip(
     }
 }
 
-@Composable
-internal fun PreviewWindowReplica(
-    darkMode: Boolean,
-    previewImage: ImageBitmap?,
-    sessionRunning: Boolean,
-    sessionStats: ScreencastStats,
-    showGpsOverlay: Boolean,
-    gpsOverlayText: String,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(164.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFE5E7EB))
-    ) {
-        DottedPatternBackdrop(
-            darkMode = darkMode,
-            dotAlpha = 0.14f,
-            spacing = 15.dp
-        )
-        if (previewImage != null) {
-            Image(
-                bitmap = previewImage,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Color(0xCC111827))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Cast,
-                    contentDescription = null,
-                    tint = Color(0xFF86EFAC),
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = projectionStatusText(sessionRunning, sessionStats),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(if (darkMode) Color(0xFF111827) else Color(0xFFF8FAFC)),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.Cast,
-                        contentDescription = null,
-                        tint = if (sessionRunning) Color(0xFF2563EB) else Color(0xFF64748B),
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Text(
-                        text = if (sessionRunning) "副屏投屏连接中" else "画面投屏就绪",
-                        color = if (darkMode) Color.White else Color(0xFF1E293B),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                    Text(
-                        text = projectionStatusDetail(sessionRunning, sessionStats),
-                        color = if (darkMode) Color(0xFFCBD5E1) else Color(0xFF64748B),
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-            }
-        }
-        if (showGpsOverlay) {
-            Text(
-                text = gpsOverlayText,
-                color = Color(0xFF4ADE80),
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
-                modifier = Modifier
-                    .padding(12.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xB3000000))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            )
-        }
-    }
-}
-
-private fun projectionStatusText(
-    sessionRunning: Boolean,
-    stats: ScreencastStats
-): String {
-    if (!sessionRunning) return "副屏未启动"
-    stats.lastError?.takeIf { it.isNotBlank() }?.let { return "投屏异常：$it" }
-    return if (stats.totalFrames > 0L) {
-        "副屏投屏中 · ${"%.1f".format(stats.fps)} FPS · ${"%.0f".format(stats.kbps)} kbps"
-    } else {
-        "副屏投屏中 · 等待首帧"
-    }
-}
-
-private fun projectionStatusDetail(
-    sessionRunning: Boolean,
-    stats: ScreencastStats
-): String {
-    if (!sessionRunning) return "启动副屏导航后，这里会显示实时画面"
-    stats.lastError?.takeIf { it.isNotBlank() }?.let { return it }
-    return if (stats.totalFrames > 0L) {
-        "已发送 ${stats.totalFrames} 帧，画面状态正常"
-    } else {
-        "正在等待副屏首帧，请稍候"
-    }
-}
 
 private fun settingsAccountTitle(accountState: LocalAccountState): String {
     return if (accountState.loggedIn && accountState.username.isNotBlank()) {
@@ -3131,7 +3006,7 @@ private fun AdvancedWarningModalReplica(
 }
 
 @Composable
-private fun DottedPatternBackdrop(
+internal fun DottedPatternBackdrop(
     darkMode: Boolean,
     dotAlpha: Float,
     spacing: androidx.compose.ui.unit.Dp
