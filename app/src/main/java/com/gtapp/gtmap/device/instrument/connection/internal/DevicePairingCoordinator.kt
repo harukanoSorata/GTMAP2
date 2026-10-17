@@ -2328,14 +2328,6 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         wifiManager.startLocalOnlyHotspot(callback, callbackHandler)
     }
 
-    private fun isLocalOnlyHotspotSupported(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-    }
-
-    private fun unsupportedLocalOnlyHotspotText(): String {
-        return "当前手机系统版本过低，APP 本地热点配网需要 Android 8.0 或更高版本"
-    }
-
     private fun hotspotReleaseCooldownMillis(): Long {
         return when {
             Build.VERSION.SDK_INT >= 36 -> HOTSPOT_RELEASE_COOLDOWN_API_36_PLUS_MS
@@ -2362,28 +2354,6 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         }
         @Suppress("DEPRECATION")
         return reflectNoArg(reservation, "getWifiConfiguration")
-    }
-
-    private fun hotspotConfigSsid(config: Any?): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && config is SoftApConfiguration) {
-            return config.ssid.orEmpty()
-        }
-        @Suppress("DEPRECATION")
-        if (config is WifiConfiguration) {
-            return unquoteWifiValue(config.SSID)
-        }
-        return reflectNoArg(config ?: return "", "getSsid")?.toString().orEmpty()
-    }
-
-    private fun hotspotConfigPassphrase(config: Any?): String {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && config is SoftApConfiguration) {
-            return config.passphrase.orEmpty()
-        }
-        @Suppress("DEPRECATION")
-        if (config is WifiConfiguration) {
-            return unquoteWifiValue(config.preSharedKey)
-        }
-        return reflectNoArg(config ?: return "", "getPassphrase")?.toString().orEmpty()
     }
 
     private fun handleNon24GHzHotspot(
@@ -2520,104 +2490,6 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             return "当前小米/红米手机正在连接无线网络，系统可能把本地热点切到 5GHz。请先关闭手机无线网络后再配网"
         }
         return null
-    }
-
-    @Suppress("DEPRECATION")
-    private fun currentWifiFrequencyMhz(
-        context: Context,
-        capabilities: NetworkCapabilities,
-    ): Int {
-        val fromTransportInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            (capabilities.transportInfo as? WifiInfo)?.frequency ?: 0
-        } else {
-            0
-        }
-        if (fromTransportInfo > 0) {
-            return fromTransportInfo
-        }
-        val wifiManager = context.applicationContext.getSystemService(WifiManager::class.java)
-            ?: return 0
-        return runCatching { wifiManager.connectionInfo?.frequency ?: 0 }.getOrDefault(0)
-    }
-
-    private fun isXiaomiLikeDevice(): Boolean {
-        val vendor = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL}".lowercase(Locale.US)
-        return "xiaomi" in vendor || "redmi" in vendor || "poco" in vendor
-    }
-
-    private fun describeSoftApConfiguration(config: Any?): String {
-        if (config == null) {
-            return "config=unavailable"
-        }
-        val parts = listOfNotNull(
-            reflectNoArg(config, "getSecurityType")?.let { "security=$it" },
-            reflectNoArg(config, "getBand")?.let { "band=$it" },
-            reflectNoArg(config, "getChannel")?.let { "channel=$it" },
-            reflectNoArg(config, "getChannels")?.let { "channels=${describeChannels(it)}" },
-        )
-        return if (parts.isEmpty()) {
-            "config=limited"
-        } else {
-            parts.joinToString(prefix = "config[", separator = " ", postfix = "]")
-        }
-    }
-
-    private fun reflectNoArg(target: Any, methodName: String): Any? {
-        return runCatching {
-            target.javaClass.methods
-                .firstOrNull { it.name == methodName && it.parameterTypes.isEmpty() }
-                ?.invoke(target)
-        }.getOrNull()
-    }
-
-    private fun reflectIntField(target: Any, fieldName: String): Int? {
-        return runCatching {
-            val field = target.javaClass.fields.firstOrNull { it.name == fieldName }
-                ?: target.javaClass.declaredFields.firstOrNull { it.name == fieldName }
-                ?: return@runCatching null
-            field.isAccessible = true
-            field.get(target) as? Int
-        }.getOrNull()
-    }
-
-    private fun describeChannels(value: Any): String {
-        if (value is SparseIntArray) {
-            return buildString {
-                append("{")
-                for (index in 0 until value.size()) {
-                    if (index > 0) {
-                        append(",")
-                    }
-                    append(value.keyAt(index))
-                    append("=")
-                    append(value.valueAt(index))
-                }
-                append("}")
-            }
-        }
-        return value.toString()
-    }
-
-    private fun isUserHotspotEnabled(context: Context): Boolean {
-        val wifiManager = context.applicationContext.getSystemService(WifiManager::class.java)
-            ?: return false
-        val enabled = runCatching {
-            val method = wifiManager.javaClass.methods.firstOrNull {
-                it.name == "isWifiApEnabled" && it.parameterTypes.isEmpty()
-            } ?: return@runCatching false
-            method.invoke(wifiManager) as? Boolean ?: false
-        }.getOrDefault(false)
-        if (enabled) {
-            return true
-        }
-
-        val apState = runCatching {
-            val method = wifiManager.javaClass.methods.firstOrNull {
-                it.name == "getWifiApState" && it.parameterTypes.isEmpty()
-            } ?: return@runCatching null
-            method.invoke(wifiManager) as? Int
-        }.getOrNull()
-        return apState == 12 || apState == 13
     }
 
     private fun connectGattCompat(
