@@ -102,7 +102,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.gtapp.gtmap.HtmlReplicaColors
 import com.gtapp.gtmap.SearchResultItem
 import com.gtapp.gtmap.AmapBrandingController
 import com.gtapp.gtmap.garage.ui.nightSurfaceBorder
@@ -452,4 +451,3 @@ private fun InstrumentNavigationMap(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)

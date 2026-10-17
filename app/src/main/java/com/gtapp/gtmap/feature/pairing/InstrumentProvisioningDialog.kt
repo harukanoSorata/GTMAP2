@@ -230,6 +230,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 
+@Composable
 internal fun InstrumentProvisioningDialog(
     darkMode: Boolean,
     pairingState: PairingUiState,

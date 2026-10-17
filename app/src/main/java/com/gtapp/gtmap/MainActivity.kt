@@ -151,7 +151,7 @@ import kotlin.math.roundToInt
 internal const val ENABLE_PAIRING_FAILURE_ERROR_PROMPTS = false
 internal const val ENABLE_PAIRING_CONNECTED_PROMPTS = false
 
-private typealias ConnectedWifiBand = SystemCapabilityInspector.WifiBand
+internal typealias ConnectedWifiBand = SystemCapabilityInspector.WifiBand
 
 class MainActivity : ComponentActivity() {
     internal val hasLocationPermissionState = mutableStateOf(false)

@@ -1,5 +1,6 @@
 package com.gtapp.gtmap.screencast
 
+import com.gtapp.gtmap.readConfig
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -1227,6 +1228,28 @@ class ScreenCaptureService : Service() {
                 // Common on Android 12+/OneUI when starting FGS is disallowed in current state.
                 ScreencastSession.setRunning(false)
                 ScreencastSession.updateStats(
+                    ScreencastStats(lastError = "start_fgs:${t.javaClass.simpleName}")
+                )
+            }
+        }
+
+        fun start(context: Context, config: ScreencastConfig) {
+            val intent = Intent(context, ScreenCaptureService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_TARGET_IP, config.targetIp)
+                putExtra(EXTRA_TARGET_PORT, config.targetPort)
+                putExtra(EXTRA_FPS, config.fps)
+                putExtra(EXTRA_QUALITY, config.jpegQuality)
+                putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
+                putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
+                putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
+                putExtra(EXTRA_ENCODE_WIDTH, config.width)
+                putExtra(EXTRA_ENCODE_HEIGHT, config.height)
+                putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
+                putExtra(EXTRA_TRANSPORT, config.transport.name)
+                putExtra(EXTRA_ROI_ENABLED, false)
+                putExtra(EXTRA_ROI_BLOCK_W, config.roiBlockWidth)
+                putExtra(EXTRA_ROI_BLOCK_H, config.roiBlockHeight)
                 putExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, config.preprocessPosterizeStep)
                 putExtra(EXTRA_PREPROCESS_CONTRAST_PERCENT, config.preprocessContrastPercent)
                 putExtra(EXTRA_PREPROCESS_SATURATION_PERCENT, config.preprocessSaturationPercent)

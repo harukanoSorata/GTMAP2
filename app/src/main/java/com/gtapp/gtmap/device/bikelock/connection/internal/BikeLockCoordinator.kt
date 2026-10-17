@@ -27,9 +27,9 @@ import com.gtapp.gtmap.device.bikelock.connection.*
 
 internal object BikeLockCoordinator {
     internal var initialized = false
-    private lateinit var context: Context
+    internal lateinit var context: Context
     private lateinit var client: BikeLockGattClient
-    private lateinit var store: BikeLockSessionDeviceCache
+    internal lateinit var store: BikeLockSessionDeviceCache
     internal var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var scanJob: Job? = null
     internal var identityRefreshJob: Job? = null
@@ -573,7 +573,7 @@ internal object BikeLockCoordinator {
         }
     }
 
-    private suspend fun ensureBonded(device: BluetoothDevice): Boolean {
+    internal suspend fun ensureBonded(device: BluetoothDevice): Boolean {
         if (device.bondState == BluetoothDevice.BOND_BONDED) return true
         return suspendCancellableCoroutine { continuation ->
             val receiver = object : android.content.BroadcastReceiver() {
@@ -638,7 +638,7 @@ internal object BikeLockCoordinator {
         return if (stored == null) device else device.copy(name = stored.name, profile = stored.profile)
     }
 
-    private suspend fun connectGattFast(
+    internal suspend fun connectGattFast(
         device: BluetoothDevice,
         reconnecting: Boolean = false
     ): BikeLockGattClient.Session {

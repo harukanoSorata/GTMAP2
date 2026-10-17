@@ -1,5 +1,6 @@
 package com.gtapp.gtmap.device.instrument.connection.internal
 
+import android.annotation.SuppressLint
 import android.net.wifi.SoftApConfiguration
 import android.net.wifi.WifiManager
 import android.os.Build

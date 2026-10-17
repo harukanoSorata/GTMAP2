@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.amap.api.maps.MapView
 
+@Composable
 internal fun rememberMapViewWithLifecycle(): MapView {
     val context = androidx.compose.ui.platform.LocalContext.current
     val mapView = remember { MapView(context).apply { onCreate(null) } }

@@ -18,4 +18,3 @@ internal fun buildPairingScanOptions(
     }
 }
 
-@Composable

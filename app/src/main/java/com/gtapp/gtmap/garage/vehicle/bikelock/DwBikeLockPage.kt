@@ -62,7 +62,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.scale
 
-import com.gtapp.gtmap.HtmlReplicaColors
 import com.gtapp.gtmap.garage.ui.nightSurfaceBorder
 
 @Composable

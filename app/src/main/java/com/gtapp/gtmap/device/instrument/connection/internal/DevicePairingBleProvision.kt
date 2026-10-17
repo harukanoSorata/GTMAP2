@@ -598,8 +598,8 @@ internal fun DevicePairingCoordinator.handleNon24GHzHotspot(
     suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
     lastHotspotReservationClosedAtMillis = System.currentTimeMillis()
     runCatching { reservation.close() }
-    if (this@DevicePairingCoordinator.reservation === reservation) {
-        this@DevicePairingCoordinator.reservation = null
+    if (this.reservation === reservation) {
+        this.reservation = null
     }
 
     val nextRetry = hotspotBandRetryCount + 1

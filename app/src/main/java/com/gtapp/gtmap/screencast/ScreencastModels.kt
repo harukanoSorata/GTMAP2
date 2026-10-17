@@ -2,6 +2,8 @@ package com.gtapp.gtmap.screencast
 
 import android.content.Intent
 import android.os.Build
+import kotlin.math.max
+import kotlin.math.min
 
 internal data class RoiTile(
         val x: Int,
