@@ -1,0 +1,354 @@
+package com.gtapp.gtmap.device.tbox.connection.internal
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import com.gtapp.gtmap.SettingsStore
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+enum class TboxStatus { Idle, Loading, Querying, Online, Offline, CommandPending, Error }
+
+data class TboxUiState(
+    val devices: List<TboxDevice> = emptyList(),
+    val status: TboxStatus = TboxStatus.Idle,
+    val lastCommand: TboxCommandResult? = null,
+    val error: String? = null,
+    val doorsLocked: Boolean? = null,
+    val poweredOn: Boolean? = null,
+    val tailgateOpen: Boolean? = null,
+    val statusUpdatedAt: Long? = null,
+    val communicationLogs: List<String> = emptyList(),
+    val isLocationRefreshing: Boolean = false,
+)
+
+internal object TboxCoordinator {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mutableState = MutableStateFlow(TboxUiState())
+    // The device has one MQTT command stream. Serialize APP submissions so a
+    // reconnect cannot release a burst of stale commands at once.
+    private val commandMutex = Mutex()
+    // A binding response is authoritative for the operation that initiated it.
+    // Serializing binds also prevents one request from overwriting another's UI state.
+    private val bindingMutex = Mutex()
+    val state: StateFlow<TboxUiState> = mutableState.asStateFlow()
+    private var context: Context? = null
+    @Volatile private var accountGeneration: Long = 0L
+    @Volatile private var deviceListGeneration: Long = 0L
+
+    fun initialize(value: Context) {
+        if (context != null) return
+        context = value.applicationContext
+        mutableState.value = TboxUiState()
+        if (!SettingsStore.getRemoteToken(context!!).isNullOrBlank()) refresh()
+    }
+
+    fun refresh(): Job {
+        val ctx = context ?: return Job().apply { complete() }
+        if (SettingsStore.getRemoteToken(ctx).isNullOrBlank()) {
+            mutableState.value = TboxUiState()
+            return Job().apply { complete() }
+        }
+        val requestGeneration = accountGeneration
+        val requestListGeneration = deviceListGeneration
+        return scope.launch(Dispatchers.IO) {
+            runCatching { TboxApi.list(ctx) }.onSuccess { devices ->
+                if (requestGeneration != accountGeneration || requestListGeneration != deviceListGeneration) return@onSuccess
+                mutableState.value = uiStateFromDevices(devices)
+            }.onFailure { error ->
+                if (requestGeneration == accountGeneration) {
+                    mutableState.value = mutableState.value.copy(status = TboxStatus.Error, error = error.message ?: "TBOX 加载失败")
+                }
+            }
+        }
+    }
+
+    /** Clears the previous account's in-memory devices before loading the new account. */
+    fun resetForAccount() {
+        accountGeneration += 1L
+        deviceListGeneration += 1L
+        mutableState.value = TboxUiState()
+        context?.let { if (!SettingsStore.getRemoteToken(it).isNullOrBlank()) refresh() }
+    }
+
+    fun bind(imei: String) {
+        if (context == null) return
+        scope.launch { bindAwait(imei) }
+    }
+
+    /**
+     * Binds one IMEI and returns that request's result directly.
+     *
+     * Callers must not infer success from a later list refresh: refreshes may be
+     * delayed or may have started before this binding was committed.
+     */
+    suspend fun bindAwait(imei: String): Result<TboxDevice> {
+        val ctx = context ?: return Result.failure(IllegalStateException("TBOX 尚未初始化"))
+        val requestGeneration = accountGeneration
+        deviceListGeneration += 1L
+        mutableState.value = mutableState.value.copy(status = TboxStatus.Loading, error = null)
+
+        return withContext(Dispatchers.IO) {
+            bindingMutex.withLock {
+                val result = runCatching { TboxApi.bind(ctx, imei) }
+                if (requestGeneration != accountGeneration) {
+                    return@withLock Result.failure(IllegalStateException("账号已切换，TBOX 绑定已取消"))
+                }
+                result.onSuccess { device ->
+                    val devices = (mutableState.value.devices.filterNot { it.id == device.id } + device)
+                    mutableState.value = mutableState.value.copy(
+                        devices = devices,
+                        status = if (device.online) TboxStatus.Online else TboxStatus.Offline,
+                        error = null,
+                    )
+                    refresh()
+                }.onFailure { error ->
+                    mutableState.value = mutableState.value.copy(
+                        status = TboxStatus.Error,
+                        error = error.message ?: "绑定失败",
+                    )
+                }
+                result
+            }
+        }
+    }
+
+    fun unbind(deviceId: String) {
+        val ctx = context ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching { TboxApi.unbind(ctx, deviceId) }
+                .onSuccess {
+                    deviceListGeneration += 1L
+                    refresh()
+                }
+                .onFailure { error ->
+                    mutableState.value = mutableState.value.copy(status = TboxStatus.Error, error = error.message ?: "解绑失败")
+                }
+        }
+    }
+
+    /** Sends a command to an explicit server device. The legacy send() remains for old screens. */
+    fun sendToDevice(deviceId: String, method: String, params: org.json.JSONObject = org.json.JSONObject()): Job {
+        val ctx = context ?: return Job().apply { complete() }
+        val device = mutableState.value.devices.firstOrNull { it.id == deviceId }
+            ?: return Job().apply { complete() }
+        return scope.launch(Dispatchers.IO) {
+            sendToDeviceAwait(device.id, method, params)
+        }
+    }
+
+    /** Executes a command and completes only after the server/device reply. */
+    suspend fun sendToDeviceAwait(
+        deviceId: String,
+        method: String,
+        params: org.json.JSONObject = org.json.JSONObject(),
+    ): Result<TboxCommandResult> = runCatching {
+        val ctx = context ?: error("TBOX 尚未初始化")
+        val device = mutableState.value.devices.firstOrNull { it.id == deviceId }
+        commandMutex.withLock {
+            val result = runCatching {
+                    val submitted = TboxApi.command(ctx, deviceId, method, params)
+                    require(submitted.commandId.isNotBlank()) { "服务器未返回命令编号" }
+                    updateForDevice(deviceId) { it.copy(
+                        status = TboxStatus.CommandPending,
+                        lastCommand = submitted,
+                        error = null,
+                        communicationLogs = (mutableState.value.communicationLogs + "${params.optString("action").ifBlank { method }}: 命令已发送，等待回执").takeLast(40)
+                    ) }
+                    var result = submitted
+                    for (attempt in 0 until 10) {
+                        delay(200L)
+                        result = TboxApi.commandStatus(ctx, submitted.commandId)
+                        if (result.status.lowercase() in TERMINAL_STATUSES) break
+                    }
+                    result
+                }.onSuccess { result ->
+                    val action = params.optString("action").ifBlank { method }
+                    val data = result.data
+                    val success = result.status.lowercase() in SUCCESS_STATUSES
+                    val next = mutableState.value.copy(
+                        status = if (success) TboxStatus.Online else TboxStatus.Error,
+                        lastCommand = result,
+                        error = if (success) null else result.message.ifBlank { "TBOX 命令未成功" },
+                        communicationLogs = (mutableState.value.communicationLogs + "$action: ${if (success) "收到执行回执" else "回执失败（${result.message.ifBlank { result.status }}）"}").takeLast(40)
+                    )
+                    updateForDevice(deviceId) { applyVehicleState(next, action, data) }
+                }.onFailure { error -> updateForDevice(deviceId) { it.copy(status = TboxStatus.Error, error = error.message ?: "命令下发失败") } }
+            result.getOrThrow()
+        }
+    }
+
+    /** Location query scoped to one vehicle's TBOX module. */
+    fun refreshLocationForDevice(deviceId: String): Job {
+        if (context == null || mutableState.value.devices.none { it.id == deviceId }) {
+            return Job().apply { complete() }
+        }
+        return scope.launch(Dispatchers.IO) {
+            refreshLocationForDeviceAwait(deviceId)
+        }
+    }
+
+    /**
+     * Reads the location currently held by the server. A device query is only
+     * issued when the server has no valid position yet, so a normal refresh
+     * does not unnecessarily wait for an MQTT round trip.
+     */
+    suspend fun refreshLocationForDeviceAwait(deviceId: String): Result<TboxDevice> {
+        return runCatching {
+            val ctx = context ?: error("TBOX 尚未初始化")
+            val device = mutableState.value.devices.firstOrNull { it.id == deviceId }
+            updateForDevice(deviceId) { it.copy(isLocationRefreshing = true, error = null) }
+            val serverDevice = withContext(Dispatchers.IO) { TboxApi.detail(ctx, deviceId) }
+            if (serverDevice.latitude != null && serverDevice.longitude != null) {
+                val updated = (device ?: serverDevice).copy(
+                    online = serverDevice.online,
+                    lastMessageAt = serverDevice.lastMessageAt ?: device?.lastMessageAt,
+                    latitude = serverDevice.latitude,
+                    longitude = serverDevice.longitude,
+                    // A client receive time is not a device measurement time.
+                    // Preserve the previous timestamp when the server has no
+                    // authoritative timestamp yet.
+                    locationUpdatedAt = serverDevice.locationUpdatedAt ?: device?.locationUpdatedAt,
+                )
+                val devices = mutableState.value.devices.map { if (it.id == updated.id) updated else it }
+                mutableState.value = mutableState.value.copy(devices = devices, error = null)
+                return@runCatching updated
+            }
+            val result = withContext(Dispatchers.IO) {
+                val submitted = TboxApi.command(ctx, deviceId, "getLocation")
+                require(submitted.commandId.isNotBlank()) { "服务器未返回位置查询编号" }
+                var result = submitted
+                for (attempt in 0 until 10) {
+                    delay(250L)
+                    result = TboxApi.commandStatus(ctx, submitted.commandId)
+                    if (result.status.lowercase() in setOf("success", "succeeded", "completed", "failed", "timeout")) break
+                }
+                result
+            }
+            val location = result.data?.optJSONObject("location") ?: result.data
+            val latitude = location?.doubleValue("latitude") ?: location?.doubleValue("lat")
+            val longitude = location?.doubleValue("longitude") ?: location?.doubleValue("lng") ?: location?.doubleValue("lon")
+            check(latitude != null && longitude != null) { "TBOX 未返回有效位置" }
+            val updatedAt = parseTimestamp(
+                result.data?.opt("updatedAt")
+                    ?: result.data?.optJSONObject("location")?.opt("updatedAt")
+            )
+            val updated = (device ?: serverDevice).copy(
+                latitude = latitude,
+                longitude = longitude,
+                locationUpdatedAt = updatedAt ?: device?.locationUpdatedAt ?: serverDevice.locationUpdatedAt,
+            )
+            val devices = mutableState.value.devices.map { if (it.id == updated.id) updated else it }
+            mutableState.value = mutableState.value.copy(devices = devices, error = null, lastCommand = result)
+            updated
+        }.onFailure { error ->
+            updateForDevice(deviceId) { it.copy(error = error.message ?: "位置查询失败") }
+        }.also {
+            updateForDevice(deviceId) { it.copy(isLocationRefreshing = false) }
+        }
+    }
+
+    /** Explicit vehicle-targeted operations must not overwrite another active vehicle's UI state. */
+    fun updateVehicleState(deviceId: String, data: org.json.JSONObject) {
+        updateForDevice(deviceId) {
+            applyVehicleState(it, "queryhoststatus", data).copy(status = TboxStatus.Online, error = null)
+        }
+    }
+
+    private fun updateForDevice(deviceId: String, transform: (TboxUiState) -> TboxUiState) {
+        if (mutableState.value.devices.any { it.id.equals(deviceId, ignoreCase = true) }) {
+            mutableState.value = transform(mutableState.value)
+        }
+    }
+
+    private fun org.json.JSONObject.doubleValue(key: String): Double? = if (has(key) && !isNull(key)) optDouble(key).takeIf { it.isFinite() } else null
+
+    private fun parseTimestamp(value: Any?): Long? {
+        when (value) {
+            is Number -> return value.toLong().let { if (kotlin.math.abs(it) < 100_000_000_000L) it * 1000L else it }
+            is String -> {
+                val text = value.trim()
+                if (text.isEmpty()) return null
+                text.toLongOrNull()?.let { return if (kotlin.math.abs(it) < 100_000_000_000L) it * 1000L else it }
+                val patterns = listOf(
+                    "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+                    "yyyy-MM-dd'T'HH:mm:ssXXX",
+                    "yyyy-MM-dd HH:mm:ssXXX",
+                )
+                for (pattern in patterns) {
+                    val parsed = runCatching {
+                        SimpleDateFormat(pattern, Locale.US).apply {
+                            isLenient = false
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }.parse(text)?.time
+                    }.getOrNull()
+                    if (parsed != null) return parsed
+                }
+            }
+        }
+        return null
+    }
+
+        private fun uiStateFromDevices(devices: List<TboxDevice>): TboxUiState {
+        val latest = devices.filter { it.statusUpdatedAt != null }
+            .maxByOrNull { it.statusUpdatedAt ?: 0L }
+            ?: devices.lastOrNull()
+        return TboxUiState(
+            devices = devices,
+            status = if (devices.any(TboxDevice::online)) TboxStatus.Online else TboxStatus.Offline,
+            doorsLocked = latest?.doorsLocked,
+            poweredOn = latest?.poweredOn,
+            tailgateOpen = latest?.tailgateOpen,
+            statusUpdatedAt = latest?.statusUpdatedAt,
+        )
+    }
+
+    private fun applyVehicleState(state: TboxUiState, action: String, data: org.json.JSONObject?): TboxUiState {
+        val parsed = data?.optJSONObject("parsedHostReport")
+        val source = parsed ?: data?.optJSONObject("vehicleState") ?: data?.optJSONObject("state") ?: data
+        val incomingTime = data?.opt("statusUpdatedAt")?.let(::parseTimestamp)
+            ?: data?.opt("updatedAt")?.let(::parseTimestamp)
+        if (incomingTime != null && state.statusUpdatedAt != null && incomingTime < state.statusUpdatedAt!!) {
+            return state
+        }
+        var next = state
+        source?.optBooleanValue("doorsLocked")?.let { next = next.copy(doorsLocked = it) }
+        source?.optBooleanValue("locked")?.let { next = next.copy(doorsLocked = it) }
+        source?.optBooleanValue("lockOpened")?.let { next = next.copy(doorsLocked = !it) }
+        source?.optBooleanValue("poweredOn")?.let { next = next.copy(poweredOn = it) }
+        source?.optBooleanValue("powerOn")?.let { next = next.copy(poweredOn = it) }
+        source?.optBooleanValue("tailgateOpen")?.let { next = next.copy(tailgateOpen = it) }
+        if (next.poweredOn != state.poweredOn || next.doorsLocked != state.doorsLocked || next.tailgateOpen != state.tailgateOpen) {
+            next = next.copy(statusUpdatedAt = incomingTime ?: System.currentTimeMillis())
+        }
+        return when (action.lowercase()) {
+            "lock" -> next.copy(doorsLocked = true, statusUpdatedAt = System.currentTimeMillis())
+            "unlock" -> next.copy(doorsLocked = false, statusUpdatedAt = System.currentTimeMillis())
+            "poweron" -> next.copy(poweredOn = true, statusUpdatedAt = System.currentTimeMillis())
+            "poweroff" -> next.copy(poweredOn = false, statusUpdatedAt = System.currentTimeMillis())
+            "opentrunk" -> next.copy(tailgateOpen = true, statusUpdatedAt = System.currentTimeMillis())
+            else -> next
+        }
+    }
+private fun org.json.JSONObject.optBooleanValue(key: String): Boolean? =
+        if (!has(key) || isNull(key)) null else when (val value = opt(key)) {
+            is Boolean -> value
+            is Number -> value.toInt() != 0
+            is String -> value.equals("true", true) || value == "1"
+            else -> null
+        }
+
+    private val TERMINAL_STATUSES = setOf("success", "succeeded", "completed", "accepted", "failed", "timeout", "error")
+    private val SUCCESS_STATUSES = setOf("success", "succeeded", "completed", "accepted")
+}

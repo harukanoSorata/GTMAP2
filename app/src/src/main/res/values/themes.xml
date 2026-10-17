@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.GTMAP" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <style name="GTMAP_BottomSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/gt_bottom_sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/gt_bottom_sheet_exit</item>
+    </style>
+</resources>

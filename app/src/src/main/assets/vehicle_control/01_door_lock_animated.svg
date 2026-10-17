@@ -1,0 +1,22 @@
+<!-- 1. 车门闭锁/解锁 SVG (开锁只需为 svg 标签添加 unlocked 类名) -->
+<svg class="lock-icon" viewBox="0 0 600 600" width="60" height="60" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    .lock-icon { transition: color 0.3s ease; color: #ef4444; }
+    .lock-icon.unlocked { color: #2563eb; }
+    .lock-icon .morph-shackle {
+      transform-origin: 300px 200px;
+      transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .lock-icon.unlocked .morph-shackle {
+      transform: translateY(-50px) rotate(-18deg);
+    }
+  </style>
+  <g fill="currentColor">
+    <g class="morph-shackle">
+      <path d="M 210 270 L 210 200 Q 210 110, 300 110 Q 390 110, 390 200 L 390 270" stroke="currentColor" stroke-width="48" stroke-linecap="round" fill="none" />
+    </g>
+    <rect x="150" y="250" width="300" height="230" rx="48" ry="48" />
+    <circle cx="300" cy="345" r="28" fill="#ffffff" />
+    <path d="M 286 350 L 314 350 L 322 420 Q 322 428, 314 428 L 286 428 Q 278 428, 278 420 Z" fill="#ffffff" />
+  </g>
+</svg>

@@ -1,27 +1,70 @@
+# ---------------------------------------------------------------------------
+# GTMAP2 · local-first repository
+# Keep source/docs in git; keep build outputs, logs, vendor binaries and
+# scratch piles out of git. See docs/refactor/01-现状架构与构建基线.md.
+# ---------------------------------------------------------------------------
+
 # Compiled class file
 *.class
 
-# Log file
+# Logs / JVM crash dumps
 *.log
+hs_err_pid*
+replay_pid*
+*.hprof
 
-# BlueJ files
-*.ctxt
-
-# Mobile Tools for Java (J2ME)
-.mtj.tmp/
-
-# Package Files #
-*.jar
+# Package files (do not ignore gradle-wrapper.jar; it is force-added)
 *.war
 *.nar
 *.ear
-*.zip
 *.tar.gz
 *.rar
 
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
-hs_err_pid*
-replay_pid*
-
-# Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
+# Kotlin / Gradle / IDE
 .kotlin/
+.gradle/
+.gt-gradle-home/
+.gt-gradle-dist/
+.idea/
+.vscode/
+captures/
+.cxx/
+
+# Android build outputs
+build/
+**/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.idsig
+
+# OS / editor metadata
+.DS_Store
+**/.DS_Store
+Thumbs.db
+*.iml
+
+# Local machine config / secrets
+local.properties
+*_token.txt
+auth_*.json
+probe_login.json
+
+# Scratch / legacy piles (kept on disk, catalogued in docs/refactor)
+_attic/
+old/
+tmp/
+tmp-xlsx/
+$out/
+logs/
+_ext_compare/
+gt_drive_esp32s3/
+.tmp_kcp/
+.tmp_kcp_src/
+.workbuddy/
+
+# Large vendor SDK binaries: kept locally and backed up outside git
+app/libs/*.jar
+app/libs/*.aar
+app/_sdk_backup_v10/

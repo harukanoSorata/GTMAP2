@@ -1,0 +1,44 @@
+package com.gtapp.gtmap.device.tbox.binding
+
+import com.gtapp.gtmap.device.core.DeviceIdentity
+import com.gtapp.gtmap.device.core.DeviceType
+import com.gtapp.gtmap.device.tbox.connection.internal.TboxDevice
+import com.gtapp.gtmap.device.tbox.domain.TboxIdentitySnapshot
+import java.util.Locale
+
+/** Maps a TBOX response into static module data; online state remains runtime-only. */
+object TboxDetailsMapper {
+    fun toIdentity(device: TboxDevice): DeviceIdentity {
+        val id = device.id.trim().uppercase(Locale.ROOT)
+        val sn = device.moduleSn.trim().uppercase(Locale.ROOT)
+        val imei = device.imei.trim()
+        val hardwareKey = when {
+            imei.isNotBlank() -> "TBOX_IMEI:$imei"
+            id.isNotBlank() -> "TBOX_ID:$id"
+            sn.isNotBlank() -> "TBOX_SN:$sn"
+            else -> error("TBOX device has no stable identifier")
+        }
+        return DeviceIdentity(
+            type = DeviceType.TBOX,
+            hardwareKey = hardwareKey,
+            displayName = device.displayName,
+            serialNumber = sn.takeIf { it.isNotBlank() },
+            imei = imei.takeIf { it.isNotBlank() },
+        ).normalized()
+    }
+
+    fun toSnapshot(device: TboxDevice): TboxIdentitySnapshot = TboxIdentitySnapshot(
+        identity = toIdentity(device),
+        serverDeviceId = device.id.takeIf { it.isNotBlank() },
+        latitude = device.latitude,
+        longitude = device.longitude,
+        locationUpdatedAt = device.locationUpdatedAt,
+        hostProductCode = device.hostProductCode,
+        hostModelCode = device.hostModelCode,
+        hostVersionHigh = device.hostVersionHigh,
+        hostVersionLow = device.hostVersionLow,
+        hostModuleVersion = device.hostModuleVersion,
+        hostFirmware = device.hostFirmware,
+        hostIdentityUpdatedAt = device.hostIdentityUpdatedAt,
+    )
+}

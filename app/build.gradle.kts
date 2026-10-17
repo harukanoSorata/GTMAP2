@@ -8,6 +8,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
 }
 
 val localProperties = Properties().apply {
@@ -22,6 +23,9 @@ val amapApiKey: String = (project.findProperty("AMAP_API_KEY") as String?)
     ?: ""
 
 val resolvedAmapApiKey = if (amapApiKey.isBlank()) "MISSING_AMAP_API_KEY" else amapApiKey
+val gtApiBaseUrl = (project.findProperty("GT_API_BASE_URL") as String?)
+    ?: localProperties.getProperty("gt.api.base.url")
+    ?: "http://124.222.196.154:8080"
 val appBuildVersionFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
 val appBuildVersionOverride = (project.findProperty("APP_BUILD_VERSION_OVERRIDE") as String?)
     ?.takeIf { it.matches(Regex("\\d{12}")) }
@@ -46,6 +50,7 @@ android {
         versionName = appBuildVersion
 
         buildConfigField("String", "APP_BUILD_VERSION", "\"$appBuildVersion\"")
+        buildConfigField("String", "GT_API_BASE_URL", "\"$gtApiBaseUrl\"")
         resValue("string", "amap_api_key", resolvedAmapApiKey)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -95,9 +100,14 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("com.vanniktech:android-image-cropper:4.6.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("com.github.l42111996:kcp-base:1.6")
     // Local AMap SDK (place AAR/JARs under app/libs)
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))

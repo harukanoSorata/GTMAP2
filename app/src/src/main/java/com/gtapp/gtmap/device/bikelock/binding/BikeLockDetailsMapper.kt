@@ -1,0 +1,32 @@
+package com.gtapp.gtmap.device.bikelock.binding
+
+import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
+import com.gtapp.gtmap.device.bikelock.domain.BikeLockIdentitySnapshot
+import com.gtapp.gtmap.device.core.DeviceIdentity
+import com.gtapp.gtmap.device.core.DeviceType
+import java.util.Locale
+
+/** Maps legacy BLE records to static data without opening a connection or writing storage. */
+object BikeLockDetailsMapper {
+    fun toIdentity(device: BikeLockSavedDevice): DeviceIdentity {
+        val address = device.address.trim().uppercase(Locale.ROOT)
+        require(address.isNotBlank()) { "bike-lock address must not be blank" }
+        return DeviceIdentity(
+            type = DeviceType.BIKE_LOCK,
+            hardwareKey = "BIKE_LOCK:$address",
+            displayName = device.name,
+            modelCode = device.vehicleModelCode,
+            macAddress = address,
+        ).normalized()
+    }
+
+    fun toSnapshot(device: BikeLockSavedDevice): BikeLockIdentitySnapshot =
+        BikeLockIdentitySnapshot(
+            identity = toIdentity(device),
+            profile = device.profile.name,
+            vehicleBrand = device.vehicleBrand,
+            vehicleVersion = device.vehicleVersion,
+            hostsUpVersion = device.vehicleHostsUpVersion,
+            confirmedAtMillis = device.identityConfirmedAt,
+        )
+}

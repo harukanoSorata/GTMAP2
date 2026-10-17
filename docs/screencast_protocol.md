@@ -1,13 +1,13 @@
 # GTMap Screencast Protocol v1 (UDP)
 
 This document defines the first version of the LAN screencast protocol
-from Android (sender) to ESP32-S3 (receiver). It is optimized for a
+from Android (sender) to the display dashboard (receiver). It is optimized for a
 480x320 display, low latency, and simple decoding. It supports delta
 updates with tile-based compression.
 
 ## Goals
 - UDP transport over LAN, no connection setup required.
-- Simple decoder on ESP32-S3.
+- Simple decoder on the display dashboard.
 - 8-bit pixels, low bandwidth, 10-15 fps initial target.
 - Delta updates with tile granularity.
 - Extensible for future higher FPS and RGB/8080 displays.
@@ -19,7 +19,7 @@ updates with tile-based compression.
 
 ## Roles
 - Sender: Android app (renders map, scales, compresses, sends).
-- Receiver: ESP32-S3 (receives, decodes, paints to display).
+- Receiver: display dashboard (receives, decodes, paints to display).
 
 ## Transport
 - UDP unicast on LAN.
@@ -67,7 +67,7 @@ All fields are little-endian.
 ### Tile record boundary rule (v1)
 - Each UDP packet payload must contain only whole TileRecord items.
 - A TileRecord must not be split across packets.
-- This keeps the ESP32 receiver simple (no cross-packet reassembly).
+- This keeps the display dashboard receiver simple (no cross-packet reassembly).
 
 ### PacketHeaderV1 (18 bytes)
 ```
@@ -131,7 +131,7 @@ Control messages can be added on port 37021 for:
 
 ## Discovery (v1 optional)
 - Android broadcasts `GT_DSC_1` to UDP port 37021.
-- ESP32 replies with `GT_DSC_ACK,<data_port>,<name>,<width>,<height>` to the sender.
+- The display dashboard replies with `GT_DSC_ACK,<data_port>,<name>,<width>,<height>` to the sender.
 - Sender uses the packet source IP as the device IP.
 
 ## Speed Test (v1 optional)
@@ -142,7 +142,7 @@ Commands:
 - `GT_SPD_DOWN,<duration_ms>,<payload_bytes>`
 - `GT_SPD_STOP`
 
-Data packets (from sender or ESP32):
+Data packets (from sender or display dashboard):
 - Prefix `GT_SPD_DATA` followed by raw payload bytes.
 
 Responses:

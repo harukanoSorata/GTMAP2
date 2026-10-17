@@ -1,0 +1,15 @@
+<!-- 2. 整车电源 SVG (启动只需为 svg 标签添加 powered-on 类名) -->
+<svg class="power-icon" viewBox="0 0 600 600" width="60" height="60" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    .power-icon { transition: color 0.3s ease; color: #ef4444; }
+    .power-icon.powered-on { color: #10b981; }
+    .power-icon .morph-power-bar { transition: transform 0.35s ease; }
+    .power-icon .morph-power-ring { transform-origin: 300px 280px; transition: transform 0.35s ease; }
+    .power-icon.powered-on .morph-power-bar { transform: translateY(25px); }
+    .power-icon.powered-on .morph-power-ring { transform: scale(1.08); }
+  </style>
+  <g fill="none" stroke="currentColor" stroke-linecap="round">
+    <path class="morph-power-ring" d="M 180 230 A 180 180 0 1 0 420 230" stroke-width="48" fill="none" />
+    <line class="morph-power-bar" x1="300" y1="100" x2="300" y2="280" stroke-width="48" />
+  </g>
+</svg>

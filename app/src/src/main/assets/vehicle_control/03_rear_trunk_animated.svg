@@ -1,0 +1,41 @@
+<!-- 3. 后备箱 SVG (开启只需为 svg 标签添加 trunk-open 类名) -->
+<svg class="trunk-icon" viewBox="0 0 600 600" width="60" height="60" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    .trunk-icon { transition: color 0.3s ease; color: #1e293b; }
+    .trunk-icon.trunk-open { color: #2563eb; }
+    .trunk-icon .morph-trunk-lid {
+      transform-origin: 300px 162px;
+      transform: translateY(120px) scaleY(0.85);
+      transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 0.35s ease;
+    }
+    .trunk-icon .morph-strut { opacity: 0; transition: all 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
+    .trunk-icon .morph-cavity { opacity: 0; transition: opacity 0.4s ease; }
+    .trunk-icon.trunk-open .morph-trunk-lid { transform: translateY(0px) scaleY(1); }
+    .trunk-icon.trunk-open .morph-strut { opacity: 1; }
+    .trunk-icon.trunk-open .morph-cavity { opacity: 1; }
+  </style>
+  <g fill="currentColor">
+    <rect x="115" y="520" width="85" height="35" rx="12" ry="12" />
+    <rect x="400" y="520" width="85" height="35" rx="12" ry="12" />
+    <path d="M 180 155 Q 170 155, 164 163 L 65 296 Q 58 304, 58 316 L 58 482 Q 58 500, 78 500 L 522 500 Q 542 500, 542 482 L 542 316 Q 542 304, 535 296 L 436 163 Q 430 155, 420 155 Z" />
+    <rect x="66" y="320" width="36" height="82" rx="12" ry="12" fill="#ffffff" />
+    <rect x="498" y="320" width="36" height="82" rx="12" ry="12" fill="#ffffff" />
+    <rect x="66" y="445" width="468" height="12" rx="6" fill="#ffffff" />
+    <path d="M 192 500 L 206 469 Q 210 460, 222 460 L 378 460 Q 390 460, 394 469 L 408 500 Z" fill="#ffffff" />
+    <g class="morph-cavity">
+      <path d="M 186 182 L 126 398 Q 120 412, 134 412 L 466 412 Q 480 412, 474 398 L 414 182 Q 410 174, 398 174 L 202 174 Q 190 174, 186 182 Z" fill="#ffffff" />
+      <path d="M 148 288 Q 146 292, 144 298 L 133 358 Q 131 364, 137 364 L 463 364 Q 469 364, 467 358 L 456 298 Q 454 292, 452 288 Z" fill="currentColor" />
+    </g>
+    <g class="morph-strut">
+      <line x1="172" y1="88" x2="162" y2="210" stroke="#ffffff" stroke-width="10" stroke-linecap="round" />
+      <line x1="172" y1="88" x2="162" y2="210" stroke="currentColor" stroke-width="4" stroke-linecap="round" />
+      <line x1="428" y1="88" x2="438" y2="210" stroke="#ffffff" stroke-width="10" stroke-linecap="round" />
+      <line x1="428" y1="88" x2="438" y2="210" stroke="currentColor" stroke-width="4" stroke-linecap="round" />
+    </g>
+    <g class="morph-trunk-lid">
+      <path d="M 184 152 Q 172 152, 167 140 L 149 72 Q 144 50, 166 44 Q 225 32, 300 32 Q 375 32, 434 44 Q 456 50, 451 72 L 433 140 Q 428 152, 416 152 Z" fill="currentColor" />
+      <path d="M 188 140 Q 178 140, 174 130 L 161 72 Q 157 56, 172 52 Q 225 43, 300 43 Q 375 43, 428 52 Q 443 56, 439 72 L 426 130 Q 422 140, 412 140 Z" fill="#ffffff" />
+      <path d="M 193 131 Q 185 131, 182 123 L 171 74 Q 168 63, 180 60 Q 225 52, 300 52 Q 375 52, 420 60 Q 432 63, 429 74 L 418 123 Q 415 131, 407 131 Z" fill="currentColor" />
+    </g>
+  </g>
+</svg>

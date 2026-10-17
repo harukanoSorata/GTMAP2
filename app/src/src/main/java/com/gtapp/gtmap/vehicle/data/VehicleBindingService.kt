@@ -1,0 +1,457 @@
+package com.gtapp.gtmap.vehicle.data
+
+import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
+import com.gtapp.gtmap.device.instrument.domain.RememberedInstrumentDevice
+import com.gtapp.gtmap.device.tbox.connection.internal.TboxDevice
+import com.gtapp.gtmap.vehicle.domain.AddDeviceContext
+import com.gtapp.gtmap.vehicle.domain.BindingState
+import com.gtapp.gtmap.vehicle.domain.Vehicle
+import com.gtapp.gtmap.vehicle.domain.VehicleIdentity
+import com.gtapp.gtmap.vehicle.domain.VehicleHostIdentity
+import com.gtapp.gtmap.vehicle.domain.VehicleModule
+import com.gtapp.gtmap.vehicle.domain.VehicleModuleType
+import com.gtapp.gtmap.vehicle.cloud.CloudModulePayload
+import com.gtapp.gtmap.vehicle.cloud.CloudVehicleRepository
+import java.util.UUID
+import org.json.JSONObject
+import kotlinx.coroutines.flow.firstOrNull
+
+/** The persisted vehicle affected by a binding operation. */
+data class VehicleBindingOutcome(
+    val vehicle: Vehicle,
+    val createdVehicle: Boolean,
+)
+
+/** Converts a verified legacy device result into a Room vehicle/module relation. */
+class VehicleBindingService(
+    private val repository: RoomVehicleRepository,
+    private val cloudRepository: CloudVehicleRepository? = null,
+) {
+    suspend fun syncBikeLock(accountScope: String, vehicleId: String, device: BikeLockSavedDevice) {
+        check(repository.observeVehicle(vehicleId).firstOrNull()?.vehicle?.accountId == accountScope) { "车辆不属于当前账号" }
+        val module = repository.findModuleByHardwareKey(accountScope, "BIKE_LOCK:${device.address.trim().uppercase()}") ?: return
+        check(module.vehicleId == vehicleId) { "蓝牙车锁不属于当前车辆" }
+        device.vehicleModelCode?.trim()?.takeIf { it.isNotEmpty() }?.let { model ->
+            repository.updateModuleIdentity(module.id, model, profileKeyForModel(model))
+        }
+        repository.syncBikeLockDetails(module.id, BikeLockDetailsEntity(
+            moduleId = module.id,
+            address = device.address,
+            profile = device.profile.name,
+            vehicleModelCode = device.vehicleModelCode,
+            vehicleBrand = device.vehicleBrand,
+            vehicleVersion = device.vehicleVersion,
+            vehicleHostsUpVersion = device.vehicleHostsUpVersion,
+            vehiclePageKey = device.vehiclePageKey,
+            vehicleImageAsset = device.vehicleImageAsset,
+            systemBonded = device.systemBonded,
+            identityConfirmedAt = device.identityConfirmedAt,
+            lastSuccessfulConnectionAt = device.lastSuccessfulConnectionAt,
+            lastSelectedAt = device.lastSelectedAt,
+        ))
+    }
+
+    suspend fun syncTbox(accountScope: String, vehicleId: String, device: TboxDevice) {
+        check(repository.observeVehicle(vehicleId).firstOrNull()?.vehicle?.accountId == accountScope) { "车辆不属于当前账号" }
+        val keys = buildList {
+            device.imei.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_IMEI:$it") }
+            device.id.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_ID:${it.uppercase()}") }
+            device.moduleSn.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_SN:${it.uppercase()}") }
+        }
+        if (keys.isEmpty()) return
+        var module: com.gtapp.gtmap.vehicle.domain.VehicleModule? = null
+        for (key in keys) {
+            module = repository.findModuleByHardwareKey(accountScope, key)
+            if (module != null) break
+        }
+        val resolvedModule = module ?: return
+        check(resolvedModule.vehicleId == vehicleId) { "TBOX 不属于当前车辆" }
+        device.modelCode?.trim()?.takeIf { it.isNotEmpty() }?.let { model ->
+            repository.updateModuleIdentity(resolvedModule.id, model, profileKeyForModel(model))
+        }
+        repository.syncTboxDetails(
+            resolvedModule.id,
+            TboxDetailsEntity(
+                moduleId = resolvedModule.id,
+                serverDeviceId = device.id,
+                moduleSn = device.moduleSn.takeIf { it.isNotBlank() },
+                imei = device.imei.takeIf { it.isNotBlank() },
+                latitude = device.latitude,
+                longitude = device.longitude,
+                locationUpdatedAt = device.locationUpdatedAt,
+                hostProductCode = device.hostProductCode,
+                hostModelCode = device.hostModelCode,
+                hostVersionHigh = device.hostVersionHigh,
+                hostVersionLow = device.hostVersionLow,
+                hostModuleVersion = device.hostModuleVersion,
+                hostFirmware = device.hostFirmware,
+                hostIdentityUpdatedAt = device.hostIdentityUpdatedAt,
+                statusUpdatedAt = device.statusUpdatedAt,
+                statusSource = device.statusSource,
+                poweredOn = device.poweredOn,
+                doorsLocked = device.doorsLocked,
+                tailgateOpen = device.tailgateOpen,            )
+        )
+    }
+
+    suspend fun syncInstrument(accountScope: String, vehicleId: String, device: RememberedInstrumentDevice) {
+        check(repository.observeVehicle(vehicleId).firstOrNull()?.vehicle?.accountId == accountScope) { "车辆不属于当前账号" }
+        val module = repository.findModuleByHardwareKey(accountScope, "INSTRUMENT:${device.deviceId.trim().uppercase()}") ?: return
+        check(module.vehicleId == vehicleId) { "投屏仪表不属于当前车辆" }
+        device.modelCode?.trim()?.takeIf { it.isNotEmpty() }?.let { model ->
+            repository.updateModuleIdentity(module.id, model, profileKeyForModel(model))
+        }
+        repository.syncInstrumentDetails(module.id, InstrumentDetailsEntity(
+            moduleId = module.id,
+            deviceId = device.deviceId,
+            wifiMac = device.wifiMac.takeIf { it.isNotBlank() },
+            bleMac = device.bleMac.takeIf { it.isNotBlank() },
+            ip = device.ip,
+            port = device.port,
+            firmwareVersion = null,
+            lastSeenAt = device.lastSeenAtMillis,
+            modelCode = device.modelCode,
+        ))
+    }
+
+    suspend fun bindBikeLock(
+        accountScope: String,
+        context: AddDeviceContext,
+        device: BikeLockSavedDevice,
+        publishToCloud: Boolean = true,
+    ): VehicleBindingOutcome {
+        if (context is AddDeviceContext.AttachToVehicle) {
+            validateHostCompatibility(context.vehicleId, VehicleHostIdentity.fromBikeLock(device))
+        }
+        val key = "BIKE_LOCK:${device.address.trim().uppercase()}"
+        repository.findModuleByHardwareKey(accountScope, key)?.let { existing ->
+            if (context is AddDeviceContext.AttachToVehicle && existing.vehicleId != context.vehicleId) {
+                throw VehicleBindingException("该蓝牙车锁已绑定到当前账号的其他车辆，不能重复添加")
+            }
+            val profileKey = device.vehicleModelCode?.let(::profileKeyForModel)
+            if (device.vehicleModelCode != null || profileKey != null) {
+                repository.updateModuleIdentity(existing.id, device.vehicleModelCode, profileKey)
+            }
+            // The module already owns a local vehicle relation. Keep this
+            // operation idempotent and let the normal cloud sync publish it;
+            // never create a second cloud vehicle for the same hardware.
+            return existingBindingOutcome(existing.vehicleId)
+        }
+        val details = BikeLockDetailsEntity(
+            moduleId = "pending",
+            address = device.address,
+            profile = device.profile.name,
+            vehicleModelCode = device.vehicleModelCode,
+            vehicleBrand = device.vehicleBrand,
+            vehicleVersion = device.vehicleVersion,
+            vehicleHostsUpVersion = device.vehicleHostsUpVersion,
+            vehiclePageKey = device.vehiclePageKey,
+            vehicleImageAsset = device.vehicleImageAsset,
+            systemBonded = device.systemBonded,
+            identityConfirmedAt = device.identityConfirmedAt,
+            lastSuccessfulConnectionAt = device.lastSuccessfulConnectionAt,
+            lastSelectedAt = device.lastSelectedAt,
+        )
+        return bind(
+            accountScope,
+            context,
+            VehicleModuleType.BIKE_LOCK,
+            key,
+            device.name,
+            device.vehicleModelCode,
+            ModuleDetails.BikeLock(details),
+            profileKey = device.vehicleModelCode?.let(::profileKeyForModel),
+            publishToCloud = publishToCloud,
+        )
+    }
+
+    suspend fun bindTbox(
+        accountScope: String,
+        context: AddDeviceContext,
+        device: TboxDevice,
+        publishToCloud: Boolean = true,
+    ): VehicleBindingOutcome {
+        // TBOX is server-owned hardware. A local garage scope can survive logout,
+        // but it must not be used to create a new TBOX relation without auth.
+        if (!publishToCloud || accountScope == VehicleIdentity.GUEST_ACCOUNT_ID) {
+            throw VehicleBindingException("绑定 TBOX 前需要先注册或登录账号")
+        }
+        val cloud = cloudRepository
+            ?: throw VehicleBindingException("TBOX 云端绑定服务不可用")
+        val keys = buildList {
+            device.imei.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_IMEI:$it") }
+            device.id.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_ID:${it.uppercase()}") }
+            device.moduleSn.trim().takeIf { it.isNotEmpty() }?.let { add("TBOX_SN:${it.uppercase()}") }
+        }
+        val key = keys.firstOrNull()
+            ?: throw VehicleBindingException("TBOX 缺少有效设备标识")
+        if (context is AddDeviceContext.AttachToVehicle) {
+            validateHostCompatibility(context.vehicleId, VehicleHostIdentity.fromTbox(device))
+        }
+        val existing = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
+        existing?.let {
+            if (context is AddDeviceContext.AttachToVehicle && existing.vehicleId != context.vehicleId) {
+                throw VehicleBindingException("该 TBOX 已绑定到当前账号的其他车辆，不能重复添加")
+            }
+            val syncResult = cloud.sync(accountScope)
+            val freshModule = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
+            val persisted = freshModule?.serverModuleId?.isNotBlank() == true
+            if (!persisted) {
+                throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "TBOX 云端绑定未完成，请确认设备未被其他账号绑定")
+            }
+            val freshVehicle = freshModule?.vehicleId?.let { repository.vehicleForId(it) }
+                ?: throw VehicleBindingException("TBOX 云端车辆未生成")
+            return VehicleBindingOutcome(freshVehicle, createdVehicle = false)
+        }
+
+        // After a remote bind, an earlier failed sync may already have created
+        // the server vehicle/module. Prefer that server-owned relation instead
+        // of creating a duplicate local container.
+        cloud.sync(accountScope).getOrThrow()
+        keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }?.let { precreated ->
+            val precreatedVehicle = precreated.vehicleId?.let { repository.vehicleForId(it) }
+            if (precreated.serverModuleId?.isNotBlank() == true &&
+                precreatedVehicle?.serverVehicleId?.isNotBlank() == true
+            ) {
+                return VehicleBindingOutcome(precreatedVehicle, createdVehicle = context is AddDeviceContext.CreateVehicle)
+            }
+        }
+        val detailsJson = JSONObject().apply {
+            put("serverDeviceId", device.id)
+            device.moduleSn.takeIf { it.isNotBlank() }?.let { put("moduleSn", it) }
+            device.imei.takeIf { it.isNotBlank() }?.let { put("imei", it) }
+            put("latitude", device.latitude)
+            put("longitude", device.longitude)
+            put("locationUpdatedAt", device.locationUpdatedAt)
+            device.hostProductCode?.let { put("hostProductCode", it) }
+            device.hostModelCode?.let { put("hostModelCode", it) }
+            device.hostVersionHigh?.let { put("hostVersionHigh", it) }
+            device.hostVersionLow?.let { put("hostVersionLow", it) }
+            device.hostModuleVersion?.let { put("hostModuleVersion", it) }
+            device.hostFirmware?.let { put("hostFirmware", it) }
+            device.hostIdentityUpdatedAt?.let { put("hostIdentityUpdatedAt", it) }
+        }
+        val payload = CloudModulePayload(
+            type = VehicleModuleType.TBOX,
+            hardwareKey = key,
+            displayName = device.displayName,
+            modelCode = device.modelCode,
+            moduleSn = device.moduleSn.takeIf { it.isNotBlank() },
+            imei = device.imei.takeIf { it.isNotBlank() },
+            details = detailsJson,
+        )
+        when (context) {
+            AddDeviceContext.CreateVehicle -> cloud.createVehicleWithModule(accountScope, payload).getOrThrow()
+            is AddDeviceContext.AttachToVehicle -> {
+                var serverVehicleId = repository.vehicleForId(context.vehicleId)?.serverVehicleId
+                if (serverVehicleId.isNullOrBlank()) {
+                    cloud.sync(accountScope).getOrThrow()
+                    serverVehicleId = repository.vehicleForId(context.vehicleId)?.serverVehicleId
+                }
+                if (serverVehicleId.isNullOrBlank()) {
+                    throw VehicleBindingException("当前车辆尚未同步到云端，请刷新后重试")
+                }
+                cloud.attachModule(accountScope, serverVehicleId, payload).getOrThrow()
+            }
+        }
+        val freshModule = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
+        val freshVehicle = freshModule?.vehicleId?.let { repository.vehicleForId(it) }
+        if (freshModule?.serverModuleId.isNullOrBlank() || freshVehicle?.serverVehicleId.isNullOrBlank()) {
+            throw VehicleBindingException("TBOX 云端建档后未取得服务器模块标识")
+        }
+        return VehicleBindingOutcome(freshVehicle!!, createdVehicle = context is AddDeviceContext.CreateVehicle)
+    }
+
+    /** Detaches only the TBOX module owned by the explicit vehicle. */
+    suspend fun unbindTbox(
+        accountScope: String,
+        vehicleId: String,
+        moduleId: String,
+        publishToCloud: Boolean,
+    ): Boolean {
+        val aggregate = repository.observeVehicle(vehicleId).firstOrNull()
+            ?: throw VehicleBindingException("未找到当前车辆")
+        if (aggregate.vehicle.accountId != accountScope) {
+            throw VehicleBindingException("车辆不属于当前账号")
+        }
+        val module = aggregate.modules.firstOrNull {
+            it.id == moduleId && it.type == VehicleModuleType.TBOX
+        } ?: throw VehicleBindingException("当前车辆未绑定 TBOX")
+
+        return detachAndPruneEmptyVehicle(accountScope, aggregate, module, publishToCloud)
+    }
+
+    suspend fun bindInstrument(
+        accountScope: String,
+        context: AddDeviceContext,
+        device: RememberedInstrumentDevice,
+        publishToCloud: Boolean = true,
+    ): VehicleBindingOutcome {
+        val key = "INSTRUMENT:${device.deviceId.trim().uppercase()}"
+        repository.findModuleByHardwareKey(accountScope, key)?.let { existing ->
+            if (context is AddDeviceContext.AttachToVehicle && existing.vehicleId != context.vehicleId) {
+                throw VehicleBindingException("该投屏仪表已绑定到当前账号的其他车辆，不能重复添加")
+            }
+            // Existing local relations are authoritative until the next sync.
+            return existingBindingOutcome(existing.vehicleId)
+        }
+        val details = InstrumentDetailsEntity(
+            moduleId = "pending",
+            deviceId = device.deviceId,
+            wifiMac = device.wifiMac.takeIf { it.isNotBlank() },
+            bleMac = device.bleMac.takeIf { it.isNotBlank() },
+            ip = device.ip,
+            port = device.port,
+            firmwareVersion = null,
+            lastSeenAt = device.lastSeenAtMillis,
+            modelCode = device.modelCode,
+        )
+        return bind(
+            accountScope,
+            context,
+            VehicleModuleType.INSTRUMENT,
+            key,
+            device.deviceId,
+            device.modelCode,
+            ModuleDetails.Instrument(details),
+            publishToCloud = publishToCloud,
+        )
+    }
+
+    /** Detaches only the instrument module owned by the explicit vehicle. */
+    suspend fun unbindInstrument(
+        accountScope: String,
+        vehicleId: String,
+        moduleId: String,
+        publishToCloud: Boolean,
+    ): Boolean {
+        val aggregate = repository.observeVehicle(vehicleId).firstOrNull()
+            ?: throw VehicleBindingException("未找到当前车辆")
+        if (aggregate.vehicle.accountId != accountScope) {
+            throw VehicleBindingException("车辆不属于当前账号")
+        }
+        val module = aggregate.modules.firstOrNull {
+            it.id == moduleId && it.type == VehicleModuleType.INSTRUMENT
+        } ?: throw VehicleBindingException("当前车辆未绑定投屏仪表")
+
+        return detachAndPruneEmptyVehicle(accountScope, aggregate, module, publishToCloud)
+    }
+
+    private suspend fun bind(
+        accountScope: String,
+        context: AddDeviceContext,
+        type: VehicleModuleType,
+        hardwareKey: String,
+        displayName: String?,
+        modelCode: String?,
+        details: ModuleDetails,
+        profileKey: String? = null,
+        publishToCloud: Boolean = true,
+    ): VehicleBindingOutcome {
+        val moduleId = UUID.randomUUID().toString()
+        val outcome = when (context) {
+            AddDeviceContext.CreateVehicle -> VehicleBindingOutcome(
+                vehicle = repository.createVehicleWithModule(
+                    accountId = accountScope,
+                    moduleFactory = { vehicleId ->
+                        VehicleModule(
+                            moduleId,
+                            vehicleId,
+                            type,
+                            hardwareKey,
+                            displayName,
+                            modelCode,
+                            BindingState.BOUND,
+                        )
+                    },
+                    details = details,
+                    profileKey = profileKey,
+                    selectCreatedVehicle = true,
+                ),
+                createdVehicle = true,
+            )
+            is AddDeviceContext.AttachToVehicle -> {
+                repository.attachModuleWithDetails(
+                    context.vehicleId,
+                    VehicleModule(moduleId, context.vehicleId, type, hardwareKey, displayName, modelCode, BindingState.BOUND),
+                    details
+                )
+                existingBindingOutcome(context.vehicleId)
+            }
+        }
+        // Local bindings stay immediately usable, but a TBOX vehicle cannot
+        // issue commands until the server has persisted the module relation.
+        if (publishToCloud && accountScope != VehicleIdentity.GUEST_ACCOUNT_ID && cloudRepository != null) {
+            val syncResult = cloudRepository.sync(accountScope)
+            if (type == VehicleModuleType.TBOX) {
+                val persisted = syncResult.isSuccess &&
+                    repository.findModuleByHardwareKey(accountScope, hardwareKey)?.serverModuleId?.isNotBlank() == true
+                if (!persisted) {
+                    repository.detachModuleAndDeleteIfEmpty(outcome.vehicle.id, moduleId)
+                    throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "TBOX 云端绑定未完成，请确认设备未被其他账号绑定")
+                }
+            }
+        }
+        return outcome
+    }
+
+    private suspend fun existingBindingOutcome(vehicleId: String): VehicleBindingOutcome {
+        val vehicle = repository.observeVehicle(vehicleId).firstOrNull()?.vehicle
+            ?: throw VehicleBindingException("未找到已绑定车辆")
+        return VehicleBindingOutcome(vehicle, createdVehicle = false)
+    }
+
+    /**
+     * Unbinding is a vehicle-container operation, not a UI concern. Remote
+     * relations are removed first; then Room atomically removes the module and
+     * destroys an empty container. A final sync reconciles remaining local data.
+     */
+    private suspend fun detachAndPruneEmptyVehicle(
+        accountScope: String,
+        aggregate: com.gtapp.gtmap.vehicle.domain.VehicleAggregate,
+        module: VehicleModule,
+        publishToCloud: Boolean,
+    ): Boolean {
+        val cloud = cloudRepository
+        val cloudEnabled = publishToCloud && accountScope != VehicleIdentity.GUEST_ACCOUNT_ID && cloud != null
+        val serverVehicleId = aggregate.vehicle.serverVehicleId
+        val serverModuleId = module.serverModuleId
+        if (cloudEnabled && serverVehicleId != null && serverModuleId != null) {
+            // Unbind is intentionally idempotent. The local relation is the
+            // user's immediate source of truth; a 404, timeout, or duplicate
+            // remote response is reconciled by the following sync instead of
+            // being surfaced as a false unbind failure.
+            if (aggregate.modules.size == 1) {
+                cloud.deleteVehicleRemote(accountScope, serverVehicleId)
+            } else {
+                cloud.detachModuleRemote(accountScope, serverVehicleId, serverModuleId)
+            }
+        }
+
+        // This transaction also clears the selected-vehicle row when the last
+        // module is removed, so the garage immediately stops observing the car.
+        val vehicleDeleted = repository.detachModuleAndDeleteIfEmpty(aggregate.vehicle.id, module.id)
+
+        // Local unbinding is already committed. Cloud sync is a follow-up
+        // reconciliation step and must not turn a successful local operation
+        // into a false failure during a transient network outage.
+        if (cloudEnabled) {
+            cloud!!.sync(accountScope)
+        }
+        return vehicleDeleted
+    }
+
+    private fun profileKeyForModel(modelCode: String): String =
+        if (modelCode.equals("DW01", ignoreCase = true)) "DW01A" else modelCode.uppercase()
+
+    private suspend fun validateHostCompatibility(
+        vehicleId: String,
+        candidate: VehicleHostIdentity,
+    ) {
+        if (!candidate.isKnown) return
+        val conflicting = repository.hostIdentitiesForVehicle(vehicleId)
+            .firstOrNull { it.isKnown && it.conflictsWith(candidate) }
+            ?: return
+        throw VehicleBindingException("现在你配对的设备与最早配对的设备的主机版本不一致")
+    }
+}
