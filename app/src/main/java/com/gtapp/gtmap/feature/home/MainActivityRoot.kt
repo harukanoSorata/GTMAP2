@@ -1377,7 +1377,7 @@ internal fun MainActivity.MainActivityRoot() {
                     }
                 )
             }
-            GtHtmlReplicaApp(
+            GtHtmlReplicaApp(GtHtmlReplicaArgs(
                 darkMode = darkModeEnabled,
                 onDarkModeChange = { darkModeEnabled = it },
                 mapContent = {
@@ -1821,7 +1821,7 @@ internal fun MainActivity.MainActivityRoot() {
                 appPromptState = promptState.value,
                 onDismissAppPrompt = { dismissPrompt() },
                 onShowPrompt = { prompt -> showPrompt(prompt) }
-            )
+            ))
         }
     }
 }

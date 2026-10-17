@@ -231,110 +231,109 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GtHtmlReplicaApp(
-    darkMode: Boolean,
-    onDarkModeChange: (Boolean) -> Unit,
-    mapContent: @Composable BoxScope.() -> Unit,
-    showPhoneNavigationControl: Boolean,
-    previewImage: ImageBitmap?,
-    rideNaviState: RideNaviUiState,
-    statusText: String,
-    routeOptions: List<RideRouteOption>,
-    selectedRouteId: Int?,
-    searchKeyword: String,
-    onSearchKeywordChange: (String) -> Unit,
-    searchResults: List<SearchResultItem>,
-    searching: Boolean,
-    searchError: String?,
-    searchPerformed: Boolean,
-    selectedDestination: SearchResultItem?,
-    onSelectResult: (SearchResultItem) -> Unit,
-    onRequestNavigation: () -> Boolean,
-    onRequestInstrumentNavigation: (SearchResultItem) -> Boolean,
-    homePlace: SearchResultItem?,
-    companyPlaces: List<SearchResultItem>,
-    frequentPlaces: List<SearchResultItem>,
-    onSaveHomePlace: (SearchResultItem) -> Unit,
-    onRemoveHomePlace: () -> Unit,
-    onAddCompanyPlace: (SearchResultItem) -> Unit,
-    onRemoveCompanyPlace: (SearchResultItem) -> Unit,
-    onAddFrequentPlace: (SearchResultItem) -> Unit,
-    onRemoveFrequentPlace: (SearchResultItem) -> Unit,
-    onSearchSavedPlace: (String, (List<SearchResultItem>) -> Unit, (String) -> Unit) -> Unit,
-    onNavigateToSavedPlace: (SearchResultItem) -> Boolean,
-    onSelectRoute: (Int) -> Unit,
-    onStartNavigation: () -> Unit,
-    onSimulateClick: () -> Unit,
-    onEndNavigation: () -> Unit,
-    navigationSessionAvailable: Boolean,
-    onHidePhoneNavigationControl: () -> Unit,
-    onReenterPhoneNavigationControl: () -> Unit,
-    isThreeDimensionalView: Boolean,
-    zoomLevel: Float,
-    onSetThreeDimensionalView: (Boolean) -> Unit,
-    onZoomChange: (Float) -> Unit,
-    lastLocation: Location?,
-    hasLocationPermission: Boolean,
-    showGpsInfo: Boolean,
-    onShowGpsInfoChange: (Boolean) -> Unit,
-    pairingState: PairingUiState,
-    instrumentPairingProgressVisible: Boolean,
-    bikeLockState: BikeLockUiState,
-    onStartPairingClick: ((InstrumentPairingCode) -> Unit) -> Unit,
-    onStartVehicleTboxPairing: ((String) -> Unit) -> Unit,
-    onStartVehicleInstrumentPairing: ((InstrumentPairingCode) -> Unit) -> Unit,
-    onStartVehicleModulePairing: ((String) -> Unit, (InstrumentPairingCode) -> Unit) -> Unit,
-    permissionItems: List<ManagedPermissionUiItem>,
-    onEnablePermission: (ManagedPermissionType) -> Unit,
-    onDisablePermission: (ManagedPermissionType) -> Unit,
-    otaUpdateState: OtaUpdateUiState,
-    onSelectOtaFile: () -> Unit,
-    onUploadOtaFile: () -> Unit,
-    advancedOptionsUnlocked: Boolean,
-    onUnlockAdvancedOptions: () -> Unit,
-    streamModeSelected: Boolean,
-    remoteDisplayModeSelection: RemoteDisplayModeSelection,
-    remoteThemeMode: RemoteThemeMode,
-    remoteThemeEffectiveNight: Boolean,
-    onSelectRemoteThemeMode: (RemoteThemeMode) -> Unit,
-    onSelectStreamMode: () -> Unit,
-    onSelectDashboardMode: () -> Unit,
-    onSelectSettingsMode: () -> Unit,
-    onSelectOtaMode: () -> Unit,
-    castEnabled: Boolean,
-    sessionRunning: Boolean,
-    sessionStats: ScreencastStats,
-    castJpegQuality: Int,
-    onCastJpegQualityChange: (Int) -> Unit,
-    castResolutionPercent: Int,
-    onCastResolutionPercentChange: (Int) -> Unit,
-    castGrayscale: Boolean,
-    onCastGrayscaleChange: (Boolean) -> Unit,
-    castTransport: TransportMode,
-    onCastTransportChange: (TransportMode) -> Unit,
-    castRoiEnabled: Boolean,
-    onCastRoiEnabledChange: (Boolean) -> Unit,
-    castRoiBlockW: Int,
-    castRoiBlockH: Int,
-    onCastRoiBlockChange: (Int, Int) -> Unit,
-    castPosterizeStep: Int,
-    onCastPosterizeStepChange: (Int) -> Unit,
-    castContrastPercent: Int,
-    onCastContrastPercentChange: (Int) -> Unit,
-    castSaturationPercent: Int,
-    onCastSaturationPercentChange: (Int) -> Unit,
-    castSharpenPercent: Int,
-    onCastSharpenPercentChange: (Int) -> Unit,
-    appUpdateState: AppUpdateUiState,
-    onInstallAppUpdate: () -> Unit,
-    appPromptState: AppPromptState?,
-    onDismissAppPrompt: () -> Unit,
-    onShowPrompt: (AppPromptState) -> Unit,
-    onStartBikeLockScan: () -> Unit,
-    onStartVehicleBikeLockPairing: ((BikeLockDevice) -> Unit) -> Unit,
-    onStartTboxScan: () -> Unit,
-    onConnectSavedBikeLock: (BikeLockSavedDevice) -> Unit
-) {
+fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
+    val darkMode = args.darkMode
+    val onDarkModeChange = args.onDarkModeChange
+    val mapContent = args.mapContent
+    val showPhoneNavigationControl = args.showPhoneNavigationControl
+    val previewImage = args.previewImage
+    val rideNaviState = args.rideNaviState
+    val statusText = args.statusText
+    val routeOptions = args.routeOptions
+    val selectedRouteId = args.selectedRouteId
+    val searchKeyword = args.searchKeyword
+    val onSearchKeywordChange = args.onSearchKeywordChange
+    val searchResults = args.searchResults
+    val searching = args.searching
+    val searchError = args.searchError
+    val searchPerformed = args.searchPerformed
+    val selectedDestination = args.selectedDestination
+    val onSelectResult = args.onSelectResult
+    val onRequestNavigation = args.onRequestNavigation
+    val onRequestInstrumentNavigation = args.onRequestInstrumentNavigation
+    val homePlace = args.homePlace
+    val companyPlaces = args.companyPlaces
+    val frequentPlaces = args.frequentPlaces
+    val onSaveHomePlace = args.onSaveHomePlace
+    val onRemoveHomePlace = args.onRemoveHomePlace
+    val onAddCompanyPlace = args.onAddCompanyPlace
+    val onRemoveCompanyPlace = args.onRemoveCompanyPlace
+    val onAddFrequentPlace = args.onAddFrequentPlace
+    val onRemoveFrequentPlace = args.onRemoveFrequentPlace
+    val onSearchSavedPlace = args.onSearchSavedPlace
+    val onNavigateToSavedPlace = args.onNavigateToSavedPlace
+    val onSelectRoute = args.onSelectRoute
+    val onStartNavigation = args.onStartNavigation
+    val onSimulateClick = args.onSimulateClick
+    val onEndNavigation = args.onEndNavigation
+    val navigationSessionAvailable = args.navigationSessionAvailable
+    val onHidePhoneNavigationControl = args.onHidePhoneNavigationControl
+    val onReenterPhoneNavigationControl = args.onReenterPhoneNavigationControl
+    val isThreeDimensionalView = args.isThreeDimensionalView
+    val zoomLevel = args.zoomLevel
+    val onSetThreeDimensionalView = args.onSetThreeDimensionalView
+    val onZoomChange = args.onZoomChange
+    val lastLocation = args.lastLocation
+    val hasLocationPermission = args.hasLocationPermission
+    val showGpsInfo = args.showGpsInfo
+    val onShowGpsInfoChange = args.onShowGpsInfoChange
+    val pairingState = args.pairingState
+    val instrumentPairingProgressVisible = args.instrumentPairingProgressVisible
+    val bikeLockState = args.bikeLockState
+    val onStartPairingClick = args.onStartPairingClick
+    val onStartVehicleTboxPairing = args.onStartVehicleTboxPairing
+    val onStartVehicleInstrumentPairing = args.onStartVehicleInstrumentPairing
+    val onStartVehicleModulePairing = args.onStartVehicleModulePairing
+    val permissionItems = args.permissionItems
+    val onEnablePermission = args.onEnablePermission
+    val onDisablePermission = args.onDisablePermission
+    val otaUpdateState = args.otaUpdateState
+    val onSelectOtaFile = args.onSelectOtaFile
+    val onUploadOtaFile = args.onUploadOtaFile
+    val advancedOptionsUnlocked = args.advancedOptionsUnlocked
+    val onUnlockAdvancedOptions = args.onUnlockAdvancedOptions
+    val streamModeSelected = args.streamModeSelected
+    val remoteDisplayModeSelection = args.remoteDisplayModeSelection
+    val remoteThemeMode = args.remoteThemeMode
+    val remoteThemeEffectiveNight = args.remoteThemeEffectiveNight
+    val onSelectRemoteThemeMode = args.onSelectRemoteThemeMode
+    val onSelectStreamMode = args.onSelectStreamMode
+    val onSelectDashboardMode = args.onSelectDashboardMode
+    val onSelectSettingsMode = args.onSelectSettingsMode
+    val onSelectOtaMode = args.onSelectOtaMode
+    val castEnabled = args.castEnabled
+    val sessionRunning = args.sessionRunning
+    val sessionStats = args.sessionStats
+    val castJpegQuality = args.castJpegQuality
+    val onCastJpegQualityChange = args.onCastJpegQualityChange
+    val castResolutionPercent = args.castResolutionPercent
+    val onCastResolutionPercentChange = args.onCastResolutionPercentChange
+    val castGrayscale = args.castGrayscale
+    val onCastGrayscaleChange = args.onCastGrayscaleChange
+    val castTransport = args.castTransport
+    val onCastTransportChange = args.onCastTransportChange
+    val castRoiEnabled = args.castRoiEnabled
+    val onCastRoiEnabledChange = args.onCastRoiEnabledChange
+    val castRoiBlockW = args.castRoiBlockW
+    val castRoiBlockH = args.castRoiBlockH
+    val onCastRoiBlockChange = args.onCastRoiBlockChange
+    val castPosterizeStep = args.castPosterizeStep
+    val onCastPosterizeStepChange = args.onCastPosterizeStepChange
+    val castContrastPercent = args.castContrastPercent
+    val onCastContrastPercentChange = args.onCastContrastPercentChange
+    val castSaturationPercent = args.castSaturationPercent
+    val onCastSaturationPercentChange = args.onCastSaturationPercentChange
+    val castSharpenPercent = args.castSharpenPercent
+    val onCastSharpenPercentChange = args.onCastSharpenPercentChange
+    val appUpdateState = args.appUpdateState
+    val onInstallAppUpdate = args.onInstallAppUpdate
+    val appPromptState = args.appPromptState
+    val onDismissAppPrompt = args.onDismissAppPrompt
+    val onShowPrompt = args.onShowPrompt
+    val onStartBikeLockScan = args.onStartBikeLockScan
+    val onStartVehicleBikeLockPairing = args.onStartVehicleBikeLockPairing
+    val onStartTboxScan = args.onStartTboxScan
+    val onConnectSavedBikeLock = args.onConnectSavedBikeLock
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var selectedRoute by remember { mutableStateOf(FormalGarageRoute.Garage) }
