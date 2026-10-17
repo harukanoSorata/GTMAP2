@@ -9,6 +9,7 @@ import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
 import com.gtapp.gtmap.ui.component.SectionTitle
+import com.gtapp.gtmap.ui.component.GtDialog
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 
 import android.location.Location
@@ -447,14 +448,9 @@ internal fun InstrumentRoutePlanningDialog(
     darkMode: Boolean,
     onCancel: () -> Unit
 ) {
-    Dialog(onDismissRequest = {}) {
+    GtDialog(darkMode = darkMode, onDismiss = {}) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(if (darkMode) HtmlReplicaColors.CardDark else Color.White)
-                .nightSurfaceBorder(darkMode, RoundedCornerShape(20.dp))
-                .padding(horizontal = 24.dp, vertical = 22.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             CircularProgressIndicator(

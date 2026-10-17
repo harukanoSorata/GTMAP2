@@ -7,6 +7,7 @@
 
 package com.gtapp.gtmap.garage.vehicle.bikelock
 
+import com.gtapp.gtmap.ui.component.GtBottomSheet
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 
 import android.graphics.BitmapFactory

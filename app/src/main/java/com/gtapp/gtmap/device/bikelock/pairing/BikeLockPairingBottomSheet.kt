@@ -125,7 +125,7 @@ class BikeLockPairingBottomSheet(
         window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
-            setDimAmount(0.32f)
+            setDimAmount(0.38f)
             setWindowAnimations(R.style.GTMAP_BottomSheetAnimation)
             navigationBarColor = sheetColor
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -155,7 +155,7 @@ class BikeLockPairingBottomSheet(
             setPadding(dp(18), dp(11), dp(18), dp(22))
             clipChildren = false
             clipToPadding = false
-            background = topRounded(sheetColor, 24f)
+            background = topRounded(sheetColor, 28f)
         }
 
         val handle = View(context).apply {

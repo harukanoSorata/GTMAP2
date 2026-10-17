@@ -9,6 +9,7 @@ import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
 import com.gtapp.gtmap.ui.component.SectionTitle
+import com.gtapp.gtmap.ui.component.GtDialog
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import android.location.Location
 import androidx.activity.compose.BackHandler
@@ -495,16 +496,12 @@ internal fun InstrumentProvisioningDialog(
     darkMode: Boolean,
     pairingState: PairingUiState,
 ) {
-    CenterModal(
+    GtDialog(
         darkMode = darkMode,
         onDismiss = {},
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(if (darkMode) HtmlReplicaColors.PanelDark else HtmlReplicaColors.PanelLight)
-                .padding(24.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(

@@ -6,6 +6,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package com.gtapp.gtmap.garage
+import com.gtapp.gtmap.ui.component.GtBottomSheet
+import com.gtapp.gtmap.ui.component.GtSideDrawer
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -138,7 +140,6 @@ internal fun GarageScreenReplica(
     val background = if (darkMode) Color(0xFF111214) else Color(0xFFF2F4F7)
     val textColor = if (darkMode) Color.White else Color(0xFF111827)
 
-    BackHandler(enabled = drawerOpen && !addDeviceOpen) { drawerOpen = false }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -150,20 +151,6 @@ internal fun GarageScreenReplica(
             animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
             label = "garageAddDeviceFlow"
         )
-        // Match the reference drawer proportion: the panel occupies about 78%
-        // of the viewport while the garage is pushed above it.
-        val drawerWidth = maxWidth * 0.78f
-        val contentOffset by animateDpAsState(
-            targetValue = if (drawerOpen) drawerWidth else 0.dp,
-            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            label = "garageContentOffset"
-        )
-        val drawerOffset by animateDpAsState(
-            targetValue = if (drawerOpen) 0.dp else -drawerWidth,
-            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            label = "garageDrawerOffset"
-        )
-        val pushedContentShape = RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp)
 
         Box(
             modifier = Modifier
@@ -201,13 +188,7 @@ internal fun GarageScreenReplica(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .offset(x = contentOffset)
                 .zIndex(10f)
-                .graphicsLayer {
-                    shape = pushedContentShape
-                    clip = true
-                    shadowElevation = 0f
-                }
                 .background(background)
                 .pointerInput(drawerOpen, addDeviceOpen) {
                     if (!addDeviceOpen) {
@@ -269,42 +250,18 @@ internal fun GarageScreenReplica(
             GarageAddVehicleCard(
                 darkMode = darkMode,
                 enabled = !addDeviceOpen,
-                onClick = onOpenAddDevice
+                onClick = {
+                    drawerOpen = false
+                    onOpenAddDevice()
+                }
             )
         }
         }
 
-        AnimatedVisibility(
+        GtSideDrawer(
             visible = drawerOpen,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .fillMaxSize()
-                // Keep the dim layer below the shifted garage. The garage's own
-                // elevation supplies the visible edge shadow without darkening
-                // its content.
-                .zIndex(1f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset(x = contentOffset)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { drawerOpen = false }
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(drawerWidth)
-                .align(Alignment.CenterStart)
-                .offset(x = drawerOffset)
-                // The drawer is the bottom layer. The garage is pushed over it,
-                // matching the reference interaction and preserving its shadow.
-                .zIndex(0f)
+            darkMode = darkMode,
+            onDismiss = { drawerOpen = false },
         ) {
             GarageDrawer(
                 darkMode = darkMode,
@@ -600,16 +557,15 @@ internal fun GarageVehicleActionsSheet(
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
+    GtBottomSheet(
+        darkMode = darkMode,
+        onDismiss = onDismiss,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp)
+                .padding(bottom = 24.dp)
         ) {
             Text(
                 text = vehicle.name,
