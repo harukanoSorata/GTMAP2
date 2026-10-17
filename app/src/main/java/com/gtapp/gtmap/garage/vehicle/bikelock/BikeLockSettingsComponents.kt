@@ -9,6 +9,8 @@ import android.graphics.BitmapFactory
 import android.location.Location
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -226,9 +229,10 @@ internal fun BikeLockSettingsPage(
             .fillMaxSize()
             .background(background)
             .statusBarsPadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = 96.dp),
+            .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
@@ -248,15 +252,13 @@ internal fun BikeLockSettingsPage(
                     modifier = Modifier.size(27.dp)
                 )
             }
-            Column(modifier = Modifier.padding(start = 4.dp)) {
-                Text("车辆设置", color = titleColor, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "${args.vehicleName}${if (brandLabel.isNotBlank()) "（$brandLabel）" else ""}",
-                    color = subtitleColor,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
+            Text(
+                text = if (brandLabel.isBlank()) "车辆设置" else "车辆设置 $brandLabel",
+                color = titleColor,
+                fontSize = 27.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp)
+            )
         }
 
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -397,24 +399,6 @@ private fun BikeLockSettingsSlider(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(40.dp),
-                thumb = {
-                    SliderDefaults.Thumb(
-                        interactionSource = interactionSource,
-                        colors = SliderDefaults.colors(thumbColor = HtmlReplicaColors.Primary),
-                        thumbSize = DpSize(16.dp, 16.dp)
-                    )
-                },
-                track = { sliderState ->
-                    Box(modifier = Modifier.graphicsLayer { scaleY = 0.28f }) {
-                        SliderDefaults.Track(
-                            sliderState = sliderState,
-                            colors = SliderDefaults.colors(
-                                activeTrackColor = HtmlReplicaColors.Primary,
-                                inactiveTrackColor = if (args.darkMode) HtmlReplicaColors.BorderDark else Color(0xFFD1D5DB)
-                            )
-                        )
-                    }
-                }
             )
             Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
                 options.forEachIndexed { index, option ->

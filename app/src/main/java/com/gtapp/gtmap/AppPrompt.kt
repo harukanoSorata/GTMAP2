@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,26 +105,41 @@ fun AppPromptHost(
                 prompt.onDismiss?.invoke()
                 onClear()
             },
-        contentAlignment = Alignment.Center
+        contentAlignment = Alignment.BottomCenter
     ) {
+        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.86f)
+                .fillMaxWidth()
                 .nightSurfaceShadow(
                     darkMode = darkMode,
-                    shape = RoundedCornerShape(28.dp),
+                    shape = sheetShape,
                     lightElevation = 12.dp,
                     darkElevation = 3.dp,
                 )
-                .clip(RoundedCornerShape(28.dp))
+                .clip(sheetShape)
                 .background(if (darkMode) Color(0xFF202226) else Color.White)
-                .nightSurfaceBorder(darkMode, RoundedCornerShape(28.dp))
+                .nightSurfaceBorder(darkMode, sheetShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) {}
-                .padding(22.dp)
+                .navigationBarsPadding()
+                .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 22.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (darkMode) Color(0x66FFFFFF) else Color(0x33000000)),
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PromptBadge(
                     icon = prompt.tone.icon(),

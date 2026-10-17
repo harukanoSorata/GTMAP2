@@ -11,6 +11,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
+import android.graphics.Typeface
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -30,6 +31,8 @@ import android.view.Window
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.EditText
 import android.widget.FrameLayout
 import com.google.zxing.BarcodeFormat
@@ -274,28 +277,74 @@ class QrScanActivity : Activity() {
     private fun showManualImeiDialog() {
         scannerView.pause()
         scanCanvasView.stopScanAnimation()
+        val darkMode = SettingsStore.isDarkModeEnabled(this)
+        val surface = if (darkMode) Color.rgb(32, 34, 38) else Color.WHITE
+        val primaryText = if (darkMode) Color.rgb(249, 250, 251) else Color.rgb(17, 24, 39)
+        val secondaryText = if (darkMode) Color.rgb(156, 163, 175) else Color.rgb(107, 114, 128)
+        val fieldFill = if (darkMode) Color.rgb(26, 28, 32) else Color.rgb(249, 250, 251)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24f).toInt(), dp(22f).toInt(), dp(24f).toInt(), dp(8f).toInt())
+            addView(TextView(this@QrScanActivity).apply {
+                text = "手动添加 TBOX"
+                textSize = 20f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(primaryText)
+            })
+            addView(TextView(this@QrScanActivity).apply {
+                text = "请输入设备上的 15 位 IMEI。"
+                textSize = 13f
+                setTextColor(secondaryText)
+                setPadding(0, dp(6f).toInt(), 0, dp(14f).toInt())
+            })
+        }
         val input = EditText(this).apply {
             hint = "请输入 TBOX IMEI"
             inputType = InputType.TYPE_CLASS_NUMBER
             isSingleLine = true
-            setPadding(dp(18f).toInt(), dp(12f).toInt(), dp(18f).toInt(), dp(12f).toInt())
+            setTextColor(primaryText)
+            setHintTextColor(secondaryText)
+            background = GradientDrawable().apply {
+                setColor(fieldFill)
+                cornerRadius = dp(16f)
+                setStroke(dp(1.2f).toInt(), if (darkMode) Color.rgb(55, 65, 81) else Color.rgb(229, 231, 235))
+            }
+            setPadding(dp(16f).toInt(), dp(12f).toInt(), dp(16f).toInt(), dp(12f).toInt())
         }
+        content.addView(input)
         val dialog = AlertDialog.Builder(this)
-            .setTitle("手动添加 TBOX")
-            .setMessage("请输入设备上的 15 位 IMEI。")
-            .setView(input)
+            .setView(content)
             .setNegativeButton("取消", null)
             .setPositiveButton("确认添加", null)
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val identifier = TboxCodeParser.parse(input.text?.toString())
-                if (identifier == null) {
-                    input.error = "请输入 15 位有效 IMEI"
-                    return@setOnClickListener
+            dialog.window?.apply {
+                setBackgroundDrawable(GradientDrawable().apply {
+                    setColor(surface)
+                    cornerRadius = dp(28f)
+                })
+                setLayout(
+                    (resources.displayMetrics.widthPixels * 0.86f).toInt(),
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                )
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                setTextColor(Color.rgb(0, 102, 255))
+                isAllCaps = false
+                setOnClickListener {
+                    val identifier = TboxCodeParser.parse(input.text?.toString())
+                    if (identifier == null) {
+                        input.error = "请输入 15 位有效 IMEI"
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    finishWithManualResult(identifier.value)
                 }
-                dialog.dismiss()
-                finishWithManualResult(identifier.value)
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
+                setTextColor(secondaryText)
+                isAllCaps = false
             }
         }
         dialog.setOnDismissListener {

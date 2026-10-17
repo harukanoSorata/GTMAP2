@@ -153,6 +153,7 @@ internal data class BikeLockBrandPageArgs(
     val tboxLatitude: Double? = null,
     val tboxLongitude: Double? = null,
     val tboxLocationRefreshing: Boolean = false,
+    val tboxLocationUpdatedAt: Long? = null,
     val onRefreshTboxLocation: () -> Unit = {},
     val hasTboxModule: Boolean = false,
     val tboxSerial: String? = null,

@@ -14,6 +14,11 @@ import android.graphics.BitmapFactory
 import android.location.Location
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -76,6 +81,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -253,10 +259,9 @@ internal fun BikeLockPageFrame(
     }
 
     if (tboxManagementOpen && args.hasTboxModule) {
-        ModalBottomSheet(
-            onDismissRequest = { tboxManagementOpen = false },
-            containerColor = if (args.darkMode) HtmlReplicaColors.CardDark else Color.White,
-            contentColor = titleColor
+        GtBottomSheet(
+            darkMode = args.darkMode,
+            onDismiss = { tboxManagementOpen = false },
         ) {
             Column(
                 modifier = Modifier
@@ -307,10 +312,9 @@ internal fun BikeLockPageFrame(
     }
 
     if (instrumentManagementOpen && args.hasInstrumentModule) {
-        ModalBottomSheet(
-            onDismissRequest = { instrumentManagementOpen = false },
-            containerColor = if (args.darkMode) HtmlReplicaColors.CardDark else Color.White,
-            contentColor = titleColor
+        GtBottomSheet(
+            darkMode = args.darkMode,
+            onDismiss = { instrumentManagementOpen = false },
         ) {
             Column(
                 modifier = Modifier
@@ -343,20 +347,7 @@ internal fun BikeLockPageFrame(
         }
     }
 
-    if (settingsPageOpen) {
-        BikeLockSettingsPage(
-            args = args,
-            brandLabel = brandLabel,
-            settingsContent = settingsContent,
-            hasInstrumentModule = args.hasInstrumentModule,
-            hasTboxModule = args.hasTboxModule,
-            onManageInstrument = { instrumentManagementOpen = true },
-            onManageTbox = { tboxManagementOpen = true },
-            onBack = { settingsPageOpen = false }
-        )
-        return
-    }
-
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -440,24 +431,39 @@ internal fun BikeLockPageFrame(
         }
 
         if (settingsAvailable) {
-            Button(
-                onClick = { settingsPageOpen = true },
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                shape = BikeLockChoiceShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (args.darkMode) HtmlReplicaColors.PanelDark else Color.White,
-                    contentColor = if (args.darkMode) Color(0xFFE5E7EB) else Color(0xFF1F2937)
-                ),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    .heightIn(min = 64.dp)
+                    .nightSurfaceShadow(args.darkMode, BikeLockCardShape, lightElevation = 2.dp)
+                    .clip(BikeLockCardShape)
+                    .background(if (args.darkMode) HtmlReplicaColors.CardDark else Color.White)
+                    .nightSurfaceBorder(args.darkMode, BikeLockCardShape)
+                    .clickable { settingsPageOpen = true }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Settings, contentDescription = null, tint = HtmlReplicaColors.Primary, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("车辆设置", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF9CA3AF), modifier = Modifier.size(18.dp))
-                }
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    tint = HtmlReplicaColors.Primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Text(
+                    text = "车辆设置",
+                    color = titleColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp, end = 12.dp),
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = subtitleColor,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
 
@@ -543,18 +549,61 @@ internal fun BikeLockPageFrame(
         if (args.hasTboxModule) {
             Column(
                 modifier = bikeLockCardModifier(args.darkMode),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BikeLockSectionTitle("车辆定位", args.darkMode)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BikeLockSectionTitle("车辆定位", args.darkMode)
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = args.onRefreshTboxLocation,
+                        enabled = !args.tboxLocationRefreshing,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (args.tboxLocationRefreshing) "查询中…" else "查询位置",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 TboxLocationMap(
                     darkMode = args.darkMode,
                     latitude = args.tboxLatitude,
                     longitude = args.tboxLongitude,
+                    userLocation = args.currentLocation,
+                    lastUpdatedAt = args.tboxLocationUpdatedAt,
                     refreshing = args.tboxLocationRefreshing,
-                    onRefresh = args.onRefreshTboxLocation
                 )
             }
         }
+    }
+
+    AnimatedVisibility(
+        visible = settingsPageOpen,
+        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        BikeLockSettingsPage(
+            args = args,
+            brandLabel = brandLabel,
+            settingsContent = settingsContent,
+            hasInstrumentModule = args.hasInstrumentModule,
+            hasTboxModule = args.hasTboxModule,
+            onManageInstrument = { instrumentManagementOpen = true },
+            onManageTbox = { tboxManagementOpen = true },
+            onBack = { settingsPageOpen = false }
+        )
+    }
     }
 }
 

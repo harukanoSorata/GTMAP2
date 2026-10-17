@@ -115,6 +115,9 @@ import com.gtapp.gtmap.garage.ui.nightSurfaceBorder
 import com.gtapp.gtmap.garage.ui.nightSurfaceShadow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.material.icons.filled.MyLocation
+import com.amap.api.maps.model.BitmapDescriptorFactory
+import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.AMap
 import com.amap.api.maps.MapView
@@ -175,8 +178,9 @@ internal fun TboxLocationMap(
     darkMode: Boolean,
     latitude: Double?,
     longitude: Double?,
+    userLocation: Location?,
+    lastUpdatedAt: Long?,
     refreshing: Boolean,
-    onRefresh: () -> Unit
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (expanded) BackHandler { expanded = false }
@@ -186,6 +190,8 @@ internal fun TboxLocationMap(
     // vehicle container would otherwise block the main thread and look "stuck".
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var renderedLocationKey by remember { mutableStateOf<String?>(null) }
+    var initialFitDone by remember { mutableStateOf(false) }
+    var lastVehicleKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         withFrameNanos { }
         mapView = MapView(context).apply {
@@ -214,6 +220,25 @@ internal fun TboxLocationMap(
             runCatching { view.onDestroy() }
         }
     }
+
+    val vehiclePoint = remember(latitude, longitude) {
+        if (latitude != null && longitude != null) {
+            val gcj = wgs84ToGcj02(latitude, longitude)
+            LatLng(gcj.first, gcj.second)
+        } else {
+            null
+        }
+    }
+    val userPoint = remember(userLocation?.latitude, userLocation?.longitude) {
+        userLocation?.let {
+            val gcj = wgs84ToGcj02(it.latitude, it.longitude)
+            LatLng(gcj.first, gcj.second)
+        }
+    }
+    val vehicleKey = vehiclePoint?.let { "%.6f,%.6f".format(Locale.US, it.latitude, it.longitude) }
+    val userKey = userPoint?.let { "%.6f,%.6f".format(Locale.US, it.latitude, it.longitude) }
+    val markerKey = "$vehicleKey|$userKey"
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -238,25 +263,64 @@ internal fun TboxLocationMap(
                     false
                 },
                 update = { view ->
-                    val key = if (latitude != null && longitude != null) {
-                        "%.6f,%.6f".format(Locale.US, latitude, longitude)
-                    } else {
-                        null
-                    }
-                    if (key != renderedLocationKey) {
-                        renderedLocationKey = key
+                    if (markerKey != renderedLocationKey) {
+                        renderedLocationKey = markerKey
                         view.map.clear()
-                        view.map.uiSettings.isZoomControlsEnabled = false
-                        if (latitude != null && longitude != null) {
-                            val gcj = wgs84ToGcj02(latitude, longitude)
-                            val point = LatLng(gcj.first, gcj.second)
-                            view.map.addMarker(MarkerOptions().position(point).title("TBOX 车辆位置"))
-                            view.map.moveCamera(CameraUpdateFactory.newLatLngZoom(point, 16f))
+                        vehiclePoint?.let { point ->
+                            view.map.addMarker(
+                                MarkerOptions()
+                                    .position(point)
+                                    .title("车辆位置")
+                                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN))
+                            )
                         }
+                        userPoint?.let { point ->
+                            view.map.addMarker(
+                                MarkerOptions()
+                                    .position(point)
+                                    .title("我的位置")
+                                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_BLUE))
+                            )
+                        }
+                        when {
+                            !initialFitDone && vehiclePoint != null && userPoint != null -> {
+                                val bounds = LatLngBounds.builder().include(vehiclePoint).include(userPoint).build()
+                                view.map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 72))
+                                initialFitDone = true
+                            }
+                            !initialFitDone && vehiclePoint != null -> {
+                                view.map.moveCamera(CameraUpdateFactory.newLatLngZoom(vehiclePoint, 16f))
+                                initialFitDone = true
+                            }
+                            vehiclePoint != null && vehicleKey != lastVehicleKey -> {
+                                view.map.animateCamera(CameraUpdateFactory.newLatLngZoom(vehiclePoint, 16f))
+                            }
+                        }
+                        lastVehicleKey = vehicleKey
                     }
                     view.map.mapType = if (darkMode) 3 else 1
                 }
             )
+            // Camera shortcuts live on the map; the refresh action lives in the card header.
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MapActionButton(
+                    icon = Icons.Default.DirectionsCar,
+                    contentDescription = "定位车辆",
+                    enabled = vehiclePoint != null,
+                    onClick = { vehiclePoint?.let { map.map.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 16f)) } },
+                )
+                MapActionButton(
+                    icon = Icons.Default.MyLocation,
+                    contentDescription = "定位我的位置",
+                    enabled = userPoint != null,
+                    onClick = { userPoint?.let { map.map.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 16f)) } },
+                )
+            }
         } ?: Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
@@ -264,7 +328,8 @@ internal fun TboxLocationMap(
                 strokeWidth = 2.dp,
             )
         }
-        if (latitude == null || longitude == null) {
+
+        if (vehiclePoint == null && userPoint == null) {
             Text(
                 text = if (refreshing) "正在查询车辆位置…" else "暂无车辆位置",
                 color = if (darkMode) Color.White else Color(0xFF374151),
@@ -272,66 +337,62 @@ internal fun TboxLocationMap(
                 fontSize = 13.sp
             )
         }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(24.dp)
-                .pointerInput(refreshing) {
-                    var distance = 0f
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { _, amount ->
-                            if (amount > 0f) distance += amount
-                        },
-                        onDragEnd = {
-                            if (distance > 54f && !refreshing) onRefresh()
-                            distance = 0f
-                        },
-                        onDragCancel = { distance = 0f }
-                    )
-                }
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
-                    .size(width = 42.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.Black.copy(alpha = 0.48f))
-            )
-        }
-        if (!expanded) {
-            Button(
-                onClick = onRefresh,
-                enabled = !refreshing,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (refreshing) "查询中…" else "查询位置", fontSize = 12.sp)
-            }
-        }
         IconButton(
             onClick = { expanded = !expanded },
             modifier = Modifier
-                .align(Alignment.BottomEnd)
+                .align(Alignment.TopEnd)
                 .padding(10.dp)
-                .size(46.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(Color.White)
+                .size(42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (darkMode) Color(0xCC1A1C20) else Color(0xCCFFFFFF))
         ) {
             Icon(
                 imageVector = if (expanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                contentDescription = null,
-                tint = Color.Black,
-                modifier = Modifier.size(27.dp)
+                contentDescription = if (expanded) "退出全屏" else "全屏查看",
+                tint = if (darkMode) Color.White else Color.Black,
+                modifier = Modifier.size(24.dp)
             )
         }
+        Text(
+            text = "最后更新：${lastUpdatedAt?.let(::formatTboxUpdateTime) ?: "暂无"}",
+            color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF374151),
+            fontSize = 11.sp,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(10.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (darkMode) Color(0xAA111214) else Color(0xAAFFFFFF))
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
+}
+
+@Composable
+private fun MapActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (enabled) Color(0xE6FFFFFF) else Color(0x66FFFFFF)),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) Color(0xFF0066FF) else Color(0x660066FF),
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+private fun formatTboxUpdateTime(millis: Long): String {
+    return java.text.SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(java.util.Date(millis))
 }
 
 /** All arguments needed by a vendor-owned vehicle page. */

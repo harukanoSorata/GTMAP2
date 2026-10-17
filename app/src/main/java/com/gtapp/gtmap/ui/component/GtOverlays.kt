@@ -118,6 +118,7 @@ internal fun GtSideDrawer(
     darkMode: Boolean,
     onDismiss: () -> Unit,
     widthFraction: Float = 0.78f,
+    containerColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
@@ -147,7 +148,7 @@ internal fun GtSideDrawer(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(widthFraction)
-                    .background(if (darkMode) HtmlReplicaColors.SurfaceDark else Color.White)
+                    .background(containerColor ?: if (darkMode) HtmlReplicaColors.SurfaceDark else Color.White)
                     // Consume taps on empty drawer space so they do not reach the scrim.
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },

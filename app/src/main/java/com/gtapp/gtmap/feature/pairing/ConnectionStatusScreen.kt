@@ -9,7 +9,7 @@ import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.LeadingBadge
 import com.gtapp.gtmap.ui.component.SectionTitle
-import com.gtapp.gtmap.ui.component.GtDialog
+import com.gtapp.gtmap.ui.component.GtBottomSheet
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import android.location.Location
 import androidx.activity.compose.BackHandler
@@ -496,7 +496,7 @@ internal fun InstrumentProvisioningDialog(
     darkMode: Boolean,
     pairingState: PairingUiState,
 ) {
-    GtDialog(
+    GtBottomSheet(
         darkMode = darkMode,
         onDismiss = {},
     ) {

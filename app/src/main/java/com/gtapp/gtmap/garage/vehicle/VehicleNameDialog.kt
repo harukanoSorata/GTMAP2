@@ -5,7 +5,7 @@
  */
 package com.gtapp.gtmap.garage.vehicle
 
-import com.gtapp.gtmap.ui.component.GtDialog
+import com.gtapp.gtmap.ui.component.GtBottomSheet
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 
 import androidx.compose.foundation.background
@@ -50,7 +50,7 @@ internal fun VehicleNameDialog(
     val secondaryText = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
     val border = if (darkMode) HtmlReplicaColors.BorderDark else HtmlReplicaColors.BorderLight
 
-    GtDialog(darkMode = darkMode, onDismiss = onSkip) {
+    GtBottomSheet(darkMode = darkMode, onDismiss = onSkip) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "为新车辆命名",

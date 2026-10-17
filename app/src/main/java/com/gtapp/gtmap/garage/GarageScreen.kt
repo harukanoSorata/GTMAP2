@@ -262,6 +262,7 @@ internal fun GarageScreenReplica(
             visible = drawerOpen,
             darkMode = darkMode,
             onDismiss = { drawerOpen = false },
+            containerColor = if (darkMode) GarageColors.SurfaceDark else GarageColors.SurfaceLight,
         ) {
             GarageDrawer(
                 darkMode = darkMode,

@@ -1262,6 +1262,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     tboxLatitude = selectedTboxDevice?.latitude ?: persistedTboxSnapshot?.latitude,
                     tboxLongitude = selectedTboxDevice?.longitude ?: persistedTboxSnapshot?.longitude,
                     tboxLocationRefreshing = tboxState.isLocationRefreshing,
+                    tboxLocationUpdatedAt = selectedTboxDevice?.locationUpdatedAt
+                        ?: tboxState.statusUpdatedAt,
                     hasTboxModule = selectedGarageVehicle?.tboxModuleId != null,
                     tboxSerial = (selectedTboxDevice?.moduleSn ?: persistedTboxSnapshot?.moduleSn)?.takeIf { it.isNotBlank() },
                     tboxHostProductCode = selectedTboxDevice?.hostProductCode ?: persistedTboxSnapshot?.hostProductCode,
