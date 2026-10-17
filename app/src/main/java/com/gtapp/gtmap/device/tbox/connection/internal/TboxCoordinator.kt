@@ -1,3 +1,9 @@
+/*
+ * Device isolation note:
+ * Bike-lock/instrument/TBOX implementations must stay independent. Shared code is
+ * limited to the generic contracts in device/core; do not merge device-specific
+ * protocol, adapter or state-machine logic across the three families.
+ */
 package com.gtapp.gtmap.device.tbox.connection.internal
 
 import android.content.Context

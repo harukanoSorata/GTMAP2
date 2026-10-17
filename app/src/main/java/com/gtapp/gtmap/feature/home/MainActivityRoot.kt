@@ -1,3 +1,10 @@
+/*
+ * UI/state root note:
+ * This file owns Compose state and screen orchestration only. Business/device logic
+ * lives in AppContainer, services and feature models. It is intentionally kept as a
+ * single state host: mechanically splitting the state across composables would break
+ * Compose state ownership. Do not extract further without introducing a real state holder.
+ */
 package com.gtapp.gtmap
 
 import android.Manifest
