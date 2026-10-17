@@ -71,7 +71,7 @@ internal object BikeLockCoordinator {
     // Retry immediately. A GATT attempt includes connection, service discovery
     // and notification setup. The timeout is only an upper bound: nearby locks
     // complete immediately, while slow Android stacks are not aborted mid-setup.
-    private const val RECONNECT_INTERVAL_MS = 300L
+    internal const val RECONNECT_INTERVAL_MS = 300L
     internal const val RECONNECT_GATT_TIMEOUT_MS = 1_700L
     internal const val HEALTH_RESPONSE_TIMEOUT_MS = 800L
     internal const val HEALTH_DISCONNECT_TIMEOUT_MS = 4_000L
@@ -556,106 +556,4 @@ internal object BikeLockCoordinator {
         }
     }
 
-    internal fun handleConnectionLost(message: String) {
-        val lease = connectionLease
-        GtLog.w(
-            "BikeLockTarget",
-            "connection lost address=${lease?.address} mode=${lease?.mode} generation=${lease?.generation} reason=$message"
-        )
-        switchToAppDirect(message)
-        val active = _state.value.activeDevice
-        if (_state.value.status == BikeLockStatus.Disconnected && session == null) return
-        connectionGeneration += 1
-        connectionJob?.cancel()
-        connectionJob = null
-        identityRefreshJob?.cancel()
-        identityRefreshJob = null
-        vehicleStateMonitorJob?.cancel()
-        vehicleStateMonitorJob = null
-        connectionWatchdogJob?.cancel()
-        connectionWatchdogJob = null
-        closeCurrentSession()
-        consecutiveHealthFailures = 0
-        _state.value = _state.value.copy(
-            status = BikeLockStatus.Disconnected,
-            error = "已断开，重连中",
-            isRefreshingIdentity = false,
-            poweredOn = null,
-            doorsLocked = null,
-            armed = null,
-            tailgateOpen = null,
-            isRefreshingVehicleState = false,
-            isReconnecting = true,
-            reconnectAttempt = reconnectAttempt + 1
-        )
-        active?.let(::scheduleReconnect)
-    }
-
-    internal fun switchToAppDirect(reason: String) {
-        val current = connectionLease ?: return
-        if (current.mode != BikeLockConnectionMode.APP_DIRECT) {
-            val directMode = BikeLockConnectionModePolicy.modeAfterConfirmedDisconnect()
-            connectionLease = current.copy(mode = directMode)
-            _state.value = _state.value.copy(connectionMode = directMode)
-            GtLog.w("BikeLockTarget", "mode transition address=${current.address} SYSTEM->APP_DIRECT generation=${current.generation} reason=$reason")
-        }
-        systemDisconnectJob?.cancel()
-        systemDisconnectJob = null
-    }
-
-    internal fun scheduleReconnect(device: BikeLockSavedDevice) {
-        if (!initialized || reconnectJob?.isActive == true) return
-        val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
-        if (runCatching { adapter?.isEnabled == true }.getOrDefault(false).not()) return
-        reconnectJob = scope.launch {
-            var firstAttempt = true
-            while (isActive && !_state.value.isReady) {
-                // Let the previous GATT close settle before creating another one.
-                // Without this gap some Android stacks enter a permanent GATT 133 loop.
-                if (!firstAttempt) delay(RECONNECT_INTERVAL_MS)
-                firstAttempt = false
-                if (!isActive || _state.value.isReady) break
-                _state.value = _state.value.copy(
-                    status = BikeLockStatus.Disconnected,
-                    error = "已断开，重连中",
-                    isReconnecting = true,
-                    reconnectAttempt = reconnectAttempt + 1
-                )
-                reconnectAttempt += 1
-                val latest = savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
-                    ?: break
-                val activeAdapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
-                    ?.adapter ?: continue
-                if (runCatching { activeAdapter.isEnabled }.getOrDefault(false).not()) continue
-                val target = runCatching { activeAdapter.getRemoteDevice(latest.address) }.getOrNull() ?: continue
-                connect(
-                    device = BikeLockDevice(latest.address, latest.name, latest.profile),
-                    // A reconnect follows a lost system/app connection, so it must
-                    // be able to recover through the application-authenticated path.
-                    requireBond = false,
-                    useSystemConnectionAuthentication = false,
-                    bluetoothDevice = target,
-                    fromReconnect = true
-                )
-                connectionJob?.join()
-            }
-            reconnectJob = null
-        }
-    }
-
-    internal fun closeCurrentSession() {
-        session?.onDisconnected = null
-        session?.onNotification = null
-        session?.close()
-        session = null
-    }
-
-    internal fun readableConnectionError(error: Throwable): String {
-        val message = error.message?.takeIf { it.isNotBlank() }
-        if (message?.contains("错误代码：") == true) return message
-        return when (error) {
-            is SecurityException -> "缺少附近设备权限，无法连接车锁（错误代码：BLUETOOTH_PERMISSION_DENIED）"
-            else -> "车锁连接没有完成${message?.let { "：$it" }.orEmpty()}（错误代码：CONNECTION_FAILED）"
-        }
-    }
 }
