@@ -869,5 +869,36 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
             connectionRetryCount = currentConnectionRetryCount(),
         )
     }
+    fun sendDisplayMode(mode: RemoteDisplayMode): Boolean = sendDisplayModeCommand(mode)
 
+    fun setLocalThemeMode(mode: RemoteThemeMode, effectiveNight: Boolean) =
+        setLocalThemeModeCommand(mode, effectiveNight)
+
+    fun sendThemeMode(
+        mode: RemoteThemeMode,
+        effectiveNight: Boolean,
+        fallbackTargetIp: String? = null,
+    ): Boolean = sendThemeModeCommand(mode, effectiveNight, fallbackTargetIp)
+
+    fun notifyLocalMapZoomChanged(zoom: Float, owner: String, fallbackTargetIp: String? = null): Boolean =
+        notifyLocalMapZoomChangedCommand(zoom, owner, fallbackTargetIp)
+
+    fun requestRemoteThemeStatus(fallbackTargetIp: String? = null): Boolean =
+        requestRemoteThemeStatusCommand(fallbackTargetIp)
+
+    fun notifyPhoneMediaStatus(
+        state: String,
+        title: String,
+        artist: String,
+        fallbackTargetIp: String? = null,
+    ): Boolean = notifyPhoneMediaStatusCommand(state, title, artist, fallbackTargetIp)
+
+    fun notifyPhoneCallStatus(
+        state: String,
+        name: String,
+        fallbackTargetIp: String? = null,
+    ): Boolean = notifyPhoneCallStatusCommand(state, name, fallbackTargetIp)
+
+    fun probeKnownCastTarget(context: Context, targetIp: String, streamPort: Int): Boolean =
+        probeKnownCastTargetCommand(context, targetIp, streamPort)
 }

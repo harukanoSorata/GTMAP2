@@ -144,7 +144,7 @@ internal fun ScreenCaptureService.processFrame(image: Image) {
         for ((index, tile) in tiles.withIndex()) {
             refillBudgetTokens(SystemClock.elapsedRealtime())
             if (budgetReady && index > 0 &&
-                budgetTokens < budgetEstimatedFrameBytes * ROI_SECONDARY_TILE_BUDGET_FACTOR) {
+                budgetTokens < budgetEstimatedFrameBytes * ScreenCaptureService.ROI_SECONDARY_TILE_BUDGET_FACTOR) {
                 roiDispatchComplete = false
                 break
             }
@@ -517,7 +517,7 @@ internal fun ScreenCaptureService.preprocessFrame(bitmap: Bitmap, cfg: Screencas
                 val blurLuma = ((blurRed * 77) + (blurGreen * 150) + (blurBlue * 29)) shr 8
                 val delta = centerLuma - blurLuma
 
-                if (abs(delta) < PREPROCESS_SHARPEN_THRESHOLD) {
+                if (abs(delta) < ScreenCaptureService.PREPROCESS_SHARPEN_THRESHOLD) {
                     pixels[idx] = center
                     continue
                 }
@@ -558,16 +558,16 @@ internal fun ScreenCaptureService.encodeJpeg(bitmap: Bitmap, quality: Int): Byte
 }
 
 internal fun ScreenCaptureService.maybePublishPreview(bitmap: Bitmap, nowMs: Long) {
-    if (nowMs - previewLastPublishMs < PREVIEW_PUBLISH_INTERVAL_MS) {
+    if (nowMs - previewLastPublishMs < ScreenCaptureService.PREVIEW_PUBLISH_INTERVAL_MS) {
         return
     }
     previewLastPublishMs = nowMs
-    val previewBitmap = if (bitmap.width == PREVIEW_WIDTH && bitmap.height == PREVIEW_HEIGHT) {
+    val previewBitmap = if (bitmap.width == ScreenCaptureService.PREVIEW_WIDTH && bitmap.height == ScreenCaptureService.PREVIEW_HEIGHT) {
         bitmap
     } else {
-        Bitmap.createScaledBitmap(bitmap, PREVIEW_WIDTH, PREVIEW_HEIGHT, true)
+        Bitmap.createScaledBitmap(bitmap, ScreenCaptureService.PREVIEW_WIDTH, ScreenCaptureService.PREVIEW_HEIGHT, true)
     }
-    val previewBytes = encodeJpeg(previewBitmap, PREVIEW_JPEG_QUALITY)
+    val previewBytes = encodeJpeg(previewBitmap, ScreenCaptureService.PREVIEW_JPEG_QUALITY)
     if (previewBitmap !== bitmap) {
         previewBitmap.recycle()
     }
@@ -575,7 +575,7 @@ internal fun ScreenCaptureService.maybePublishPreview(bitmap: Bitmap, nowMs: Lon
 }
 
 internal fun ScreenCaptureService.resetAdaptiveBudget(cfg: ScreencastConfig) {
-    adaptiveQuality = cfg.jpegQuality.coerceIn(ADAPTIVE_QUALITY_MIN, ADAPTIVE_QUALITY_MAX)
+    adaptiveQuality = cfg.jpegQuality.coerceIn(ScreenCaptureService.ADAPTIVE_QUALITY_MIN, ScreenCaptureService.ADAPTIVE_QUALITY_MAX)
     budgetWarmupStartMs = 0L
     budgetWarmupFrames.clear()
     budgetReady = false
@@ -599,7 +599,7 @@ internal fun ScreenCaptureService.refillBudgetTokens(nowMs: Long) {
     budgetLastRefillMs = nowMs
     if (deltaMs <= 0) return
     val refill = budgetBytesPerSecond * (deltaMs.toDouble() / 1000.0)
-    val cap = budgetBytesPerSecond * BUDGET_TOKEN_BURST_SECONDS
+    val cap = budgetBytesPerSecond * ScreenCaptureService.BUDGET_TOKEN_BURST_SECONDS
     budgetTokens = min(cap, budgetTokens + refill)
 }
 
@@ -620,7 +620,7 @@ internal fun ScreenCaptureService.captureRgbaBytes(width: Int, height: Int): Byt
 internal fun ScreenCaptureService.isRoiAllowedForFrame(cfg: ScreencastConfig, nowMs: Long): Boolean {
     if (!cfg.roiEnabled) return false
     val started = streamStartedMs
-    if (started == 0L || nowMs - started < ROI_STARTUP_FULL_FRAME_MS) return false
-    return nowMs - started >= ROI_LOCAL_FALLBACK_ENABLE_MS
+    if (started == 0L || nowMs - started < ScreenCaptureService.ROI_STARTUP_FULL_FRAME_MS) return false
+    return nowMs - started >= ScreenCaptureService.ROI_LOCAL_FALLBACK_ENABLE_MS
 }
 

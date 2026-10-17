@@ -56,7 +56,7 @@ import kotlin.random.Random
 
 private const val COMMAND_TAG = "GtPairing"
 
-internal fun DevicePairingCoordinator.sendDisplayMode(mode: RemoteDisplayMode): Boolean {
+internal fun DevicePairingCoordinator.sendDisplayModeCommand(mode: RemoteDisplayMode): Boolean {
     val snapshot = _state.value
     val targetIp = snapshot.discoveredIp ?: run {
         GtLog.w(COMMAND_TAG, "sendDisplayMode ignored: no discovered IP, mode=${mode.wireValue}")
@@ -89,7 +89,7 @@ internal fun DevicePairingCoordinator.sendDisplayMode(mode: RemoteDisplayMode): 
     return true
 }
 
-internal fun DevicePairingCoordinator.setLocalThemeMode(mode: RemoteThemeMode, effectiveNight: Boolean) {
+internal fun DevicePairingCoordinator.setLocalThemeModeCommand(mode: RemoteThemeMode, effectiveNight: Boolean) {
     themeSeqCounter += 1
     updateThemeStatus(
         RemoteThemeStatus(
@@ -102,12 +102,12 @@ internal fun DevicePairingCoordinator.setLocalThemeMode(mode: RemoteThemeMode, e
     )
 }
 
-internal fun DevicePairingCoordinator.sendThemeMode(
+internal fun DevicePairingCoordinator.sendThemeModeCommand(
     mode: RemoteThemeMode,
     effectiveNight: Boolean,
     fallbackTargetIp: String? = null,
 ): Boolean {
-    setLocalThemeMode(mode, effectiveNight)
+    setLocalThemeModeCommand(mode, effectiveNight)
     val snapshot = _state.value
     val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
         GtLog.w(COMMAND_TAG, "sendThemeMode ignored: no discovered IP, theme=${mode.wireValue}")
@@ -133,7 +133,7 @@ internal fun DevicePairingCoordinator.sendThemeMode(
     return true
 }
 
-internal fun DevicePairingCoordinator.notifyLocalMapZoomChanged(zoom: Float, owner: String, fallbackTargetIp: String? = null): Boolean {
+internal fun DevicePairingCoordinator.notifyLocalMapZoomChangedCommand(zoom: Float, owner: String, fallbackTargetIp: String? = null): Boolean {
     val zoomX10 = (zoom * 10f).roundToInt().coerceIn(MAP_ZOOM_X10_MIN, MAP_ZOOM_X10_MAX)
     val snapshot = _state.value
     val current = snapshot.remoteMapZoomStatus
@@ -160,7 +160,7 @@ internal fun DevicePairingCoordinator.notifyLocalMapZoomChanged(zoom: Float, own
     return true
 }
 
-internal fun DevicePairingCoordinator.requestRemoteThemeStatus(fallbackTargetIp: String? = null): Boolean {
+internal fun DevicePairingCoordinator.requestRemoteThemeStatusCommand(fallbackTargetIp: String? = null): Boolean {
     val snapshot = _state.value
     val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
         GtLog.w(COMMAND_TAG, "requestRemoteThemeStatus ignored: no discovered IP")
@@ -180,7 +180,7 @@ internal fun DevicePairingCoordinator.requestRemoteThemeStatus(fallbackTargetIp:
     return true
 }
 
-internal fun DevicePairingCoordinator.notifyPhoneMediaStatus(
+internal fun DevicePairingCoordinator.notifyPhoneMediaStatusCommand(
     state: String,
     title: String,
     artist: String,
@@ -208,7 +208,7 @@ internal fun DevicePairingCoordinator.notifyPhoneMediaStatus(
     return true
 }
 
-internal fun DevicePairingCoordinator.notifyPhoneCallStatus(
+internal fun DevicePairingCoordinator.notifyPhoneCallStatusCommand(
     state: String,
     name: String,
     fallbackTargetIp: String? = null,
@@ -235,7 +235,7 @@ internal fun DevicePairingCoordinator.notifyPhoneCallStatus(
     return true
 }
 
-internal fun DevicePairingCoordinator.probeKnownCastTarget(context: Context, targetIp: String, streamPort: Int): Boolean {
+internal fun DevicePairingCoordinator.probeKnownCastTargetCommand(context: Context, targetIp: String, streamPort: Int): Boolean {
     val ip = targetIp.takeIf(::isValidIpv4) ?: return false
     val generation = activeConnectionGeneration
     val snapshot = _state.value
@@ -273,7 +273,7 @@ internal fun DevicePairingCoordinator.probeKnownCastTarget(context: Context, tar
             targetIp = device.ip,
             streamPort = device.port,
         )
-        requestRemoteThemeStatus(ip)
+        requestRemoteThemeStatusCommand(ip)
     }
     return true
 }

@@ -170,7 +170,7 @@ internal fun ScreenCaptureService.stopActivePipeline() {
 }
 
 internal fun ScreenCaptureService.stopSelfSafely() {
-    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopForeground(Service.STOP_FOREGROUND_REMOVE)
     stopSelf()
 }
 
@@ -270,10 +270,10 @@ internal fun ScreenCaptureService.showSecondaryPresentation(display: Display) {
             naviDiag("showSecondaryPresentation success displayId=${display.displayId}")
             return
         }
-        if (attempt < SECONDARY_PRESENTATION_SHOW_ATTEMPTS - 1) {
+        if (attempt < ScreenCaptureService.SECONDARY_PRESENTATION_SHOW_ATTEMPTS - 1) {
             mainHandler.postDelayed(
                 { attemptShow(attempt + 1) },
-                SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS
+                ScreenCaptureService.SECONDARY_PRESENTATION_SHOW_RETRY_DELAY_MS
             )
         } else {
             lastError = "secondary_presentation_attach_failed:${lastFailure?.javaClass?.simpleName ?: "unknown"}"
@@ -288,7 +288,7 @@ internal fun ScreenCaptureService.showSecondaryPresentation(display: Display) {
 internal fun ScreenCaptureService.startFrameLoop(cfg: ScreencastConfig) {
     captureJob = serviceScope.launch {
         // 投屏发送只在外层做一次帧率限制；内层再次限速会把16fps错拍成约10fps。
-        val fpsLimit = cfg.fps.coerceAtMost(CAST_MAX_SEND_FPS)
+        val fpsLimit = cfg.fps.coerceAtMost(ScreenCaptureService.CAST_MAX_SEND_FPS)
         val frameIntervalMs = if (fpsLimit <= 0) 0L else (1000 / max(1, fpsLimit)).toLong()
         while (isActive) {
             val start = SystemClock.elapsedRealtime()
@@ -324,9 +324,9 @@ internal fun ScreenCaptureService.startFrameLoop(cfg: ScreencastConfig) {
 internal fun ScreenCaptureService.startFirstFrameWatchdog(cfg: ScreencastConfig) {
     if (cfg.captureMode != CaptureMode.SECONDARY_NAV_DISPLAY) return
     firstFrameWatchdogJob?.cancel()
-    naviDiag("startFirstFrameWatchdog timeoutMs=$FIRST_FRAME_TIMEOUT_MS")
+    naviDiag("startFirstFrameWatchdog timeoutMs=$ScreenCaptureService.FIRST_FRAME_TIMEOUT_MS")
     firstFrameWatchdogJob = serviceScope.launch {
-        delay(FIRST_FRAME_TIMEOUT_MS)
+        delay(ScreenCaptureService.FIRST_FRAME_TIMEOUT_MS)
         if (firstFrameSeen || statsTotalFrames > 0L) return@launch
         if (!secondaryRetryUsed) {
             secondaryRetryUsed = true
