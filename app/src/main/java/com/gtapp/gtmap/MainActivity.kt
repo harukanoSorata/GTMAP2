@@ -2776,36 +2776,10 @@ class MainActivity : ComponentActivity() {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun openPermissionSettings(type: ManagedPermissionType) {
-        val intent = if (type == ManagedPermissionType.NotificationAccess &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
-        ) {
-            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        } else if (type == ManagedPermissionType.Notifications &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        ) {
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            }
-        } else {
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", packageName, null)
-            )
-        }
-        launchIntentSafely(intent, fallback = { openAppDetailsSettings() })
-    }
-
-    private fun openAppDetailsSettings() {
-        launchIntentSafely(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", packageName, null)
-            ),
-            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
-        )
-    }
-
+    private fun openPermissionSettings(type: ManagedPermissionType) =
+        SystemSettingsLauncher.openPermissionSettings(this, type)
+    private fun openAppDetailsSettings() =
+        SystemSettingsLauncher.openAppDetailsSettings(this)
     private fun registerBikeLockBondReceiver() {
         if (bikeLockBondReceiverRegistered) return
         val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
@@ -2963,48 +2937,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openBluetoothSettings() {
-        launchIntentSafely(
-            Intent(Settings.ACTION_BLUETOOTH_SETTINGS),
-            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
-        )
-    }
-
-    private fun openLocationSettings() {
-        launchIntentSafely(
-            Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
-            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
-        )
-    }
-
-    private fun openWirelessSettings() {
-        launchIntentSafely(
-            Intent(Settings.ACTION_WIRELESS_SETTINGS),
-            fallback = { launchIntentSafely(Intent(Settings.ACTION_SETTINGS)) }
-        )
-    }
-
+    private fun openBluetoothSettings() =
+        SystemSettingsLauncher.openBluetoothSettings(this)
+    private fun openLocationSettings() =
+        SystemSettingsLauncher.openLocationSettings(this)
+    private fun openWirelessSettings() =
+        SystemSettingsLauncher.openWirelessSettings(this)
     private fun launchIntentSafely(
         intent: Intent,
         fallback: (() -> Unit)? = null,
         launcher: ((Intent) -> Unit)? = null
-    ) {
-        val safeIntent = Intent(intent)
-        if (safeIntent.resolveActivity(packageManager) != null) {
-            runCatching {
-                if (launcher != null) {
-                    launcher(safeIntent)
-                } else {
-                    startActivity(safeIntent)
-                }
-            }.onFailure {
-                fallback?.invoke()
-            }
-        } else {
-            fallback?.invoke()
-        }
-    }
-
+    ) = SystemSettingsLauncher.launchIntentSafely(this, intent, fallback, launcher)
     private fun performPoiSearch(
         keyword: String,
         onResult: (List<SearchResultItem>) -> Unit,
