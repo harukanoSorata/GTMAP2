@@ -29,18 +29,3 @@ internal data class PairingFailureAdvice(
     val dismissLabel: String? = null,
     val permissionType: ManagedPermissionType? = null
 )
-
-internal enum class RememberedDeviceConnectionTone {
-    Idle,
-    Connecting,
-    Connected,
-    Unstable,
-    Failed
-}
-
-internal data class RememberedDeviceConnectionDisplay(
-    val title: String,
-    val detail: String? = null,
-    val retryCount: Int = 0,
-    val tone: RememberedDeviceConnectionTone = RememberedDeviceConnectionTone.Idle,
-)

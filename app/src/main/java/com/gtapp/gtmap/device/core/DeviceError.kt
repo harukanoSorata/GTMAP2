@@ -56,8 +56,3 @@ data class DeviceError(
         )
     }
 }
-
-/** Adapter exception for APIs that still expose Kotlin Result<T>. */
-class DeviceException(
-    val error: DeviceError,
-) : IllegalStateException(error.message)

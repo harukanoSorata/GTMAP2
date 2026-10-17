@@ -18,10 +18,6 @@ sealed interface DevicePairingState {
         val method: DevicePairingMethod,
     ) : DevicePairingState
 
-    data class AwaitingSystemBond(
-        val identity: DeviceIdentity,
-    ) : DevicePairingState
-
     data class Verifying(
         val identity: DeviceIdentity,
     ) : DevicePairingState
