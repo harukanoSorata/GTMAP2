@@ -1112,59 +1112,6 @@ class ScreenCaptureService : Service() {
         return nowMs - started >= ROI_LOCAL_FALLBACK_ENABLE_MS
     }
 
-    private fun readConfig(intent: Intent): ScreencastConfig? {
-        val ip = intent.getStringExtra(EXTRA_TARGET_IP) ?: return null
-        val transportName = intent.getStringExtra(EXTRA_TRANSPORT) ?: TransportMode.UDP.name
-        val transport = runCatching { TransportMode.valueOf(transportName) }
-            .getOrDefault(TransportMode.UDP)
-        val defaultPort = when (transport) {
-            TransportMode.TCP -> ScreencastProtocol.TCP_PORT
-            TransportMode.UDP -> ScreencastProtocol.UDP_DATA_PORT
-            TransportMode.KCP -> ScreencastProtocol.KCP_DATA_PORT
-        }
-        val port = intent.getIntExtra(EXTRA_TARGET_PORT, defaultPort)
-        val fps = intent.getIntExtra(EXTRA_FPS, 30)
-        val quality = intent.getIntExtra(EXTRA_QUALITY, MAX_APP_JPEG_QUALITY).coerceIn(0, MAX_APP_JPEG_QUALITY)
-        val captureModeName = intent.getStringExtra(EXTRA_CAPTURE_MODE)
-            ?: CaptureMode.SECONDARY_NAV_DISPLAY.name
-        val renderWidth = intent.getIntExtra(EXTRA_RENDER_WIDTH, ScreencastProtocol.TARGET_WIDTH)
-        val renderHeight = intent.getIntExtra(EXTRA_RENDER_HEIGHT, ScreencastProtocol.TARGET_HEIGHT)
-        val encodeWidth = intent.getIntExtra(EXTRA_ENCODE_WIDTH, ScreencastProtocol.TARGET_WIDTH)
-        val encodeHeight = intent.getIntExtra(EXTRA_ENCODE_HEIGHT, ScreencastProtocol.TARGET_HEIGHT)
-        val grayscale = intent.getBooleanExtra(EXTRA_GRAYSCALE, false)
-        // ROI 功能已在 APP 端封印；即使旧版本或外部 Intent 传入 true，也固定走完整帧。
-        val roiEnabled = false
-        val roiBlockW = intent.getIntExtra(EXTRA_ROI_BLOCK_W, 16)
-        val roiBlockH = intent.getIntExtra(EXTRA_ROI_BLOCK_H, 16)
-        val posterizeStep = intent.getIntExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, 0)
-        val contrastPercent = intent.getIntExtra(EXTRA_PREPROCESS_CONTRAST_PERCENT, 0)
-        val saturationPercent = intent.getIntExtra(EXTRA_PREPROCESS_SATURATION_PERCENT, 0)
-        val sharpenPercent = intent.getIntExtra(EXTRA_PREPROCESS_SHARPEN_PERCENT, 0)
-        return ScreencastConfig(
-            targetIp = ip,
-            targetPort = port,
-            width = encodeWidth.coerceIn(1, ScreencastProtocol.TARGET_WIDTH),
-            height = encodeHeight.coerceIn(1, ScreencastProtocol.TARGET_HEIGHT),
-            displayWidth = ScreencastProtocol.TARGET_WIDTH,
-            displayHeight = ScreencastProtocol.TARGET_HEIGHT,
-            renderWidth = renderWidth.coerceAtLeast(ScreencastProtocol.TARGET_WIDTH),
-            renderHeight = renderHeight.coerceAtLeast(ScreencastProtocol.TARGET_HEIGHT),
-            fps = fps,
-            jpegQuality = quality,
-            transport = transport,
-            captureMode = runCatching { CaptureMode.valueOf(captureModeName) }
-                .getOrDefault(CaptureMode.SECONDARY_NAV_DISPLAY),
-            grayscaleMode = grayscale,
-            roiEnabled = roiEnabled,
-            roiBlockWidth = roiBlockW,
-            roiBlockHeight = roiBlockH,
-            preprocessPosterizeStep = posterizeStep,
-            preprocessContrastPercent = contrastPercent,
-            preprocessSaturationPercent = saturationPercent,
-            preprocessSharpenPercent = sharpenPercent
-        )
-    }
-
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -1249,28 +1196,6 @@ class ScreenCaptureService : Service() {
         private const val ACTION_START = "com.gtapp.gtmap.screencast.START"
         private const val ACTION_STOP = "com.gtapp.gtmap.screencast.STOP"
         private const val ACTION_UPDATE = "com.gtapp.gtmap.screencast.UPDATE"
-        private const val EXTRA_RESULT_CODE = "extra_result_code"
-        private const val EXTRA_RESULT_DATA = "extra_result_data"
-        private const val EXTRA_TARGET_IP = "extra_target_ip"
-        private const val EXTRA_TARGET_PORT = "extra_target_port"
-        private const val EXTRA_FPS = "extra_fps"
-        private const val EXTRA_QUALITY = "extra_quality"
-        private const val EXTRA_CAPTURE_MODE = "extra_capture_mode"
-        private const val EXTRA_RENDER_WIDTH = "extra_render_width"
-        private const val EXTRA_RENDER_HEIGHT = "extra_render_height"
-        private const val EXTRA_ENCODE_WIDTH = "extra_encode_width"
-        private const val EXTRA_ENCODE_HEIGHT = "extra_encode_height"
-        private const val EXTRA_GRAYSCALE = "extra_grayscale"
-        private const val EXTRA_TRANSPORT = "extra_transport"
-        private const val EXTRA_ROI_ENABLED = "extra_roi_enabled"
-        private const val EXTRA_ROI_BLOCK_W = "extra_roi_block_w"
-        private const val EXTRA_ROI_BLOCK_H = "extra_roi_block_h"
-        private const val EXTRA_PREPROCESS_POSTERIZE_STEP = "extra_preprocess_posterize_step"
-        private const val EXTRA_PREPROCESS_CONTRAST_PERCENT = "extra_preprocess_contrast_percent"
-        private const val EXTRA_PREPROCESS_SATURATION_PERCENT = "extra_preprocess_saturation_percent"
-        private const val EXTRA_PREPROCESS_SHARPEN_PERCENT = "extra_preprocess_sharpen_percent"
-        private const val WAKE_LOCK_TIMEOUT_MS = 12 * 60 * 60 * 1000L
-        private const val MAX_APP_JPEG_QUALITY = 50
 
         fun start(context: Context, token: ScreenCaptureToken, config: ScreencastConfig) {
             val intent = Intent(context, ScreenCaptureService::class.java).apply {
@@ -1302,28 +1227,6 @@ class ScreenCaptureService : Service() {
                 // Common on Android 12+/OneUI when starting FGS is disallowed in current state.
                 ScreencastSession.setRunning(false)
                 ScreencastSession.updateStats(
-                    ScreencastStats(lastError = "start_fgs:${t.javaClass.simpleName}")
-                )
-            }
-        }
-
-        fun start(context: Context, config: ScreencastConfig) {
-            val intent = Intent(context, ScreenCaptureService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_TARGET_IP, config.targetIp)
-                putExtra(EXTRA_TARGET_PORT, config.targetPort)
-                putExtra(EXTRA_FPS, config.fps)
-                putExtra(EXTRA_QUALITY, config.jpegQuality)
-                putExtra(EXTRA_CAPTURE_MODE, config.captureMode.name)
-                putExtra(EXTRA_RENDER_WIDTH, config.renderWidth)
-                putExtra(EXTRA_RENDER_HEIGHT, config.renderHeight)
-                putExtra(EXTRA_ENCODE_WIDTH, config.width)
-                putExtra(EXTRA_ENCODE_HEIGHT, config.height)
-                putExtra(EXTRA_GRAYSCALE, config.grayscaleMode)
-                putExtra(EXTRA_TRANSPORT, config.transport.name)
-                putExtra(EXTRA_ROI_ENABLED, false)
-                putExtra(EXTRA_ROI_BLOCK_W, config.roiBlockWidth)
-                putExtra(EXTRA_ROI_BLOCK_H, config.roiBlockHeight)
                 putExtra(EXTRA_PREPROCESS_POSTERIZE_STEP, config.preprocessPosterizeStep)
                 putExtra(EXTRA_PREPROCESS_CONTRAST_PERCENT, config.preprocessContrastPercent)
                 putExtra(EXTRA_PREPROCESS_SATURATION_PERCENT, config.preprocessSaturationPercent)
