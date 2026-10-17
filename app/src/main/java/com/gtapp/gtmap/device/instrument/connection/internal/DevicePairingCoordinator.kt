@@ -1,4 +1,4 @@
-﻿package com.gtapp.gtmap.device.instrument.connection.internal
+package com.gtapp.gtmap.device.instrument.connection.internal
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -24,7 +24,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import android.util.SparseIntArray
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.device.instrument.domain.RememberedInstrumentDevice
@@ -235,7 +235,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         val appContext = context.applicationContext
         ensureControlListenerStarted()
         if (reservation != null) {
-            Log.i(TAG, "Closing leftover app LocalOnlyHotspot on launch")
+            GtLog.i(TAG, "Closing leftover app LocalOnlyHotspot on launch")
             stop(clearState = false)
         }
         // The legacy cache is a read-only compatibility source until its
@@ -246,7 +246,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         )
         _state.value = _state.value.copy(rememberedDevices = remembered)
         if (isUserHotspotEnabled(appContext)) {
-            Log.w(TAG, "System hotspot is already enabled; LocalOnlyHotspot provisioning is blocked")
+            GtLog.w(TAG, "System hotspot is already enabled; LocalOnlyHotspot provisioning is blocked")
             _state.value = _state.value.copy(
                 status = PairingStatus.Error,
                 errorDetail = "系统热点已开启，请先关闭手机系统热点后再打开 APP 配网",
@@ -264,7 +264,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             preferred = _state.value.rememberedDevices,
             fallback = InstrumentSessionDeviceCache.load(context.applicationContext),
         )
-        Log.d(TAG, "Loaded remembered pairing devices: ${remembered.size}")
+        GtLog.d(TAG, "Loaded remembered pairing devices: ${remembered.size}")
         _state.value = _state.value.copy(rememberedDevices = remembered)
     }
 
@@ -273,7 +273,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         val current = _state.value.rememberedDevices
         val merged = listOf(device) + current.filterNot { it.deviceId.equals(device.deviceId, ignoreCase = true) }
         _state.value = _state.value.copy(rememberedDevices = merged)
-        Log.i(TAG, "Loaded vehicle endpoint hint deviceId=${device.deviceId} ip=${device.ip} port=${device.port}")
+        GtLog.i(TAG, "Loaded vehicle endpoint hint deviceId=${device.deviceId} ip=${device.ip} port=${device.port}")
     }
 
     fun removeRememberedDevice(context: Context, deviceId: String) {
@@ -293,7 +293,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         if (removingCurrentDevice) {
             stop(clearState = true)
         }
-        Log.i(TAG, "Removed remembered pairing device deviceId=$normalizedDeviceId")
+        GtLog.i(TAG, "Removed remembered pairing device deviceId=$normalizedDeviceId")
     }
 
     fun startRememberedAutoProvisioning(context: Context, reason: String): Boolean {
@@ -307,7 +307,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         )
         val device = remembered.firstOrNull() ?: run {
             _state.value = _state.value.copy(rememberedDevices = remembered)
-            Log.i(TAG, "Remembered auto provisioning skipped: no remembered device")
+            GtLog.i(TAG, "Remembered auto provisioning skipped: no remembered device")
             return false
         }
         val payload = InstrumentPairingCode(
@@ -328,7 +328,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             connectionRetryCount = currentConnectionRetryCount(),
             rememberedDevices = remembered,
         )
-        Log.i(TAG, "Remembered auto provisioning start deviceId=${device.deviceId}: $reason")
+        GtLog.i(TAG, "Remembered auto provisioning start deviceId=${device.deviceId}: $reason")
         hotspotBandRetryCount = 0
         hotspotStartRetryCount = 0
         bleProvisionRetryCount = 0
@@ -339,14 +339,14 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     fun sendDisplayMode(mode: RemoteDisplayMode): Boolean {
         val snapshot = _state.value
         val targetIp = snapshot.discoveredIp ?: run {
-            Log.w(TAG, "sendDisplayMode ignored: no discovered IP, mode=${mode.wireValue}")
+            GtLog.w(TAG, "sendDisplayMode ignored: no discovered IP, mode=${mode.wireValue}")
             return false
         }
         val deviceId = snapshot.deviceId.takeIf { it.isNotBlank() } ?: run {
-            Log.w(TAG, "sendDisplayMode ignored: no device ID, mode=${mode.wireValue}")
+            GtLog.w(TAG, "sendDisplayMode ignored: no device ID, mode=${mode.wireValue}")
             return false
         }
-        Log.i(TAG, "sendDisplayMode mode=${mode.wireValue} target=$targetIp:$CONTROL_PORT")
+        GtLog.i(TAG, "sendDisplayMode mode=${mode.wireValue} target=$targetIp:$CONTROL_PORT")
         scope.launch {
             repeat(3) { attempt ->
                 runCatching {
@@ -390,15 +390,15 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         setLocalThemeMode(mode, effectiveNight)
         val snapshot = _state.value
         val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
-            Log.w(TAG, "sendThemeMode ignored: no discovered IP, theme=${mode.wireValue}")
+            GtLog.w(TAG, "sendThemeMode ignored: no discovered IP, theme=${mode.wireValue}")
             return false
         }
         val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: run {
-            Log.w(TAG, "sendThemeMode ignored: no device ID, theme=${mode.wireValue}")
+            GtLog.w(TAG, "sendThemeMode ignored: no device ID, theme=${mode.wireValue}")
             return false
         }
         val seq = _state.value.remoteThemeStatus.seq
-        Log.i(TAG, "sendThemeMode theme=${mode.wireValue} target=$targetIp:$CONTROL_PORT seq=$seq")
+        GtLog.i(TAG, "sendThemeMode theme=${mode.wireValue} target=$targetIp:$CONTROL_PORT seq=$seq")
         scope.launch {
             repeat(3) { attempt ->
                 sendControlPayload(
@@ -443,11 +443,11 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     fun requestRemoteThemeStatus(fallbackTargetIp: String? = null): Boolean {
         val snapshot = _state.value
         val targetIp = resolveControlTargetIp(snapshot, fallbackTargetIp) ?: run {
-            Log.w(TAG, "requestRemoteThemeStatus ignored: no discovered IP")
+            GtLog.w(TAG, "requestRemoteThemeStatus ignored: no discovered IP")
             return false
         }
         val deviceId = resolveControlDeviceId(snapshot, targetIp) ?: run {
-            Log.w(TAG, "requestRemoteThemeStatus ignored: no device ID")
+            GtLog.w(TAG, "requestRemoteThemeStatus ignored: no device ID")
             return false
         }
         val seq = snapshot.remoteThemeStatus.seq
@@ -520,7 +520,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         val generation = activeConnectionGeneration
         val snapshot = _state.value
         val remembered = resolveRememberedDevice(snapshot, ip) ?: run {
-            Log.d(TAG, "probeKnownCastTarget ignored: no remembered device for ip=$ip")
+            GtLog.d(TAG, "probeKnownCastTarget ignored: no remembered device for ip=$ip")
             return false
         }
         val port = streamPort.takeIf { it in 1..65535 } ?: remembered.port
@@ -584,7 +584,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 )
             }
         }.onFailure { error ->
-            Log.w(TAG, "send control failed: ${error.message ?: error.javaClass.simpleName}")
+            GtLog.w(TAG, "send control failed: ${error.message ?: error.javaClass.simpleName}")
         }
     }
 
@@ -600,12 +600,12 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     bind(InetSocketAddress(CONTROL_PORT))
                 }
             }.getOrElse { error ->
-                Log.w(TAG, "Control listener failed: ${error.message ?: error.javaClass.simpleName}")
+                GtLog.w(TAG, "Control listener failed: ${error.message ?: error.javaClass.simpleName}")
                 controlListenerJob = null
                 return@launch
             }
             controlSocket = socket
-            Log.i(TAG, "Start UDP control listener port=$CONTROL_PORT")
+            GtLog.i(TAG, "Start UDP control listener port=$CONTROL_PORT")
             val buffer = ByteArray(512)
             while (isActive) {
                 val packet = DatagramPacket(buffer, buffer.size)
@@ -617,7 +617,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                         break
                     }
                     if (error !is java.net.SocketTimeoutException) {
-                        Log.w(TAG, "Control receive failed: ${error.message ?: error.javaClass.simpleName}")
+                        GtLog.w(TAG, "Control receive failed: ${error.message ?: error.javaClass.simpleName}")
                     }
                     continue
                 }
@@ -715,7 +715,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         if (current.owner == "phone" &&
             now - current.lastUpdatedAtMillis < THEME_LOCAL_COMMAND_GUARD_MS &&
             mode != current.theme) {
-            Log.i(TAG, "Ignore stale theme status theme=${mode.wireValue} after local ${current.theme.wireValue}")
+            GtLog.i(TAG, "Ignore stale theme status theme=${mode.wireValue} after local ${current.theme.wireValue}")
             return
         }
         updateThemeStatus(
@@ -781,7 +781,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     delay(TIME_SYNC_REPEAT_DELAY_MS)
                 }
             }
-            Log.i(TAG, "Sent time_sync to $ip source=${phoneTime.source} reason=$reason")
+            GtLog.i(TAG, "Sent time_sync to $ip source=${phoneTime.source} reason=$reason")
         }
         return true
     }
@@ -808,7 +808,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     connection.disconnect()
                 }
             }.onFailure { error ->
-                Log.d(TAG, "HTTPS time probe failed $urlText: ${error.message ?: error.javaClass.simpleName}")
+                GtLog.d(TAG, "HTTPS time probe failed $urlText: ${error.message ?: error.javaClass.simpleName}")
             }.getOrNull()
             if (fetched != null) {
                 return fetched
@@ -926,7 +926,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         for (target in targets) {
             val device = probeLanTarget(target, payload.deviceId)
             if (device != null) {
-                Log.i(
+                GtLog.i(
                     TAG,
                     "LAN probe confirmed device ip=${device.ip} port=${device.port} broadcast=${target.broadcast}"
                 )
@@ -1017,7 +1017,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 null
             }
         }.onFailure { error ->
-            Log.d(TAG, "LAN probe failed: ${error.message ?: error.javaClass.simpleName}")
+            GtLog.d(TAG, "LAN probe failed: ${error.message ?: error.javaClass.simpleName}")
         }.getOrNull()
     }
 
@@ -1092,7 +1092,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         generation: Long = activeConnectionGeneration,
     ) {
         if (generation != activeConnectionGeneration || expectedDeviceId != payload.deviceId) {
-            Log.d(TAG, "Ignoring stale LAN evidence deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
+            GtLog.d(TAG, "Ignoring stale LAN evidence deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
             return
         }
         val now = System.currentTimeMillis()
@@ -1162,7 +1162,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     ) {
         val appContext = context.applicationContext
         if (forceNewHotspot) {
-            Log.i(TAG, "Force new hotspot for fresh QR provisioning")
+            GtLog.i(TAG, "Force new hotspot for fresh QR provisioning")
             stop(clearState = false)
         } else {
             stopGatt()
@@ -1170,7 +1170,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         }
         activeConnectionGeneration += 1L
         val generation = activeConnectionGeneration
-        Log.i(TAG, "Start connection generation=$generation deviceId=${payload.deviceId} autoRecovery=$autoRecovery")
+        GtLog.i(TAG, "Start connection generation=$generation deviceId=${payload.deviceId} autoRecovery=$autoRecovery")
         ensureControlListenerStarted()
 
         if (autoRecovery) {
@@ -1188,7 +1188,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             preferred = _state.value.rememberedDevices,
             fallback = InstrumentSessionDeviceCache.load(appContext),
         )
-        Log.i(
+        GtLog.i(
             TAG,
             "Start provisioning deviceId=${payload.deviceId} wifiMac=${payload.wifiMac} bleMac=${payload.bleMac} auto=$autoRecovery attempt=$autoProvisioningAttempt"
         )
@@ -1245,7 +1245,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             reservation != null &&
             reusableHotspotSsid.isNotBlank()
         ) {
-            Log.i(TAG, "Reusing LocalOnlyHotspot ssid=$reusableHotspotSsid for provisioning")
+            GtLog.i(TAG, "Reusing LocalOnlyHotspot ssid=$reusableHotspotSsid for provisioning")
             _state.value = _state.value.copy(
                 status = PairingStatus.ConnectingBluetooth,
                 hotspotSsid = reusableHotspotSsid,
@@ -1274,7 +1274,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
 
                     override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
                         if (generation != activeConnectionGeneration) {
-                            Log.d(TAG, "Ignoring stale hotspot start generation=$generation active=$activeConnectionGeneration")
+                            GtLog.d(TAG, "Ignoring stale hotspot start generation=$generation active=$activeConnectionGeneration")
                             runCatching { reservation.close() }
                             return
                         }
@@ -1302,7 +1302,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                             return
                         }
 
-                        Log.i(
+                        GtLog.i(
                             TAG,
                             "LocalOnlyHotspot started ssid=$hotspotSsid ${describeSoftApConfiguration(config)}"
                         )
@@ -1328,7 +1328,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
 
                     override fun onStopped() {
                         if (generation != activeConnectionGeneration) {
-                            Log.d(TAG, "Ignoring stale hotspot stop generation=$generation active=$activeConnectionGeneration")
+                            GtLog.d(TAG, "Ignoring stale hotspot stop generation=$generation active=$activeConnectionGeneration")
                             ownedReservation = null
                             return
                         }
@@ -1339,7 +1339,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                             stopConnectionObservers()
                         }
                         val current = _state.value
-                        Log.w(
+                        GtLog.w(
                             TAG,
                             "LocalOnlyHotspot stopped while status=${current.status} ownsCurrent=$ownsCurrentReservation"
                         )
@@ -1372,13 +1372,13 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
 
                     override fun onFailed(reason: Int) {
                         if (generation != activeConnectionGeneration) {
-                            Log.d(TAG, "Ignoring stale hotspot failure generation=$generation active=$activeConnectionGeneration reason=$reason")
+                            GtLog.d(TAG, "Ignoring stale hotspot failure generation=$generation active=$activeConnectionGeneration reason=$reason")
                             return
                         }
                         stopGatt()
                         stopConnectionObservers()
                         this@DevicePairingCoordinator.reservation = null
-                        Log.w(TAG, "LocalOnlyHotspot failed reason=$reason")
+                        GtLog.w(TAG, "LocalOnlyHotspot failed reason=$reason")
                         if (scheduleHotspotStartRetry(
                                 payload = payload,
                                 wifiManager = wifiManager,
@@ -1399,7 +1399,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 forcePlainStart = false,
             )
         } catch (t: Throwable) {
-            Log.w(TAG, "LocalOnlyHotspot start exception", t)
+            GtLog.w(TAG, "LocalOnlyHotspot start exception", t)
             emitError(payload, "手机本地热点启动异常，请关闭无线网络/系统热点后重试")
         }
     }
@@ -1465,14 +1465,14 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         }
         val appContext = autoProvisioningContext ?: return
         if (autoProvisioningAttempt >= AUTO_REPROVISION_MAX_ATTEMPTS) {
-            Log.w(TAG, "Auto provisioning retry exhausted deviceId=${payload.deviceId}")
+            GtLog.w(TAG, "Auto provisioning retry exhausted deviceId=${payload.deviceId}")
             clearAutoProvisioning()
             return
         }
         if (autoProvisioningRetryJob?.isActive == true) {
             return
         }
-        Log.i(
+        GtLog.i(
             TAG,
             "Schedule auto provisioning retry ${autoProvisioningAttempt + 1}/$AUTO_REPROVISION_MAX_ATTEMPTS after $detail"
         )
@@ -1601,7 +1601,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     ?: ScreencastProtocol.UDP_DATA_PORT,
                 broadcast = false,
             )
-            Log.i(TAG, "Start known-target health monitor deviceId=${payload.deviceId} ip=$targetIp")
+            GtLog.i(TAG, "Start known-target health monitor deviceId=${payload.deviceId} ip=$targetIp")
             while (isActive && generation == activeConnectionGeneration && _state.value.deviceId.equals(payload.deviceId, true)) {
                 val device = probeLanTarget(target, payload.deviceId)
                 val now = System.currentTimeMillis()
@@ -1621,7 +1621,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                         current.status == PairingStatus.DeviceReady &&
                         missingFor >= LAN_ONLINE_MISSING_UNSTABLE_MS
                     ) {
-                        Log.w(TAG, "Known target unstable deviceId=${payload.deviceId} ip=$targetIp missingForMs=$missingFor")
+                        GtLog.w(TAG, "Known target unstable deviceId=${payload.deviceId} ip=$targetIp missingForMs=$missingFor")
                         _state.value = current.copy(
                             status = PairingStatus.LinkUnstable,
                             phaseDetail = "仪表局域网状态暂未响应，继续检测设备在线",
@@ -1632,7 +1632,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     if (missingFor >= LAN_ONLINE_MISSING_OFFLINE_MS &&
                         (current.status == PairingStatus.DeviceReady || current.status == PairingStatus.LinkUnstable)
                     ) {
-                        Log.w(TAG, "Known target offline deviceId=${payload.deviceId} ip=$targetIp missingForMs=$missingFor")
+                        GtLog.w(TAG, "Known target offline deviceId=${payload.deviceId} ip=$targetIp missingForMs=$missingFor")
                         triggerAutoReprovision(
                             appContext = appContext,
                             payload = payload,
@@ -1660,7 +1660,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         val generation = activeConnectionGeneration
         bleScanJob = scope.launch {
             if (initialDelayMs > 0L) {
-                Log.i(TAG, "Delaying instrument BLE recovery scan by ${initialDelayMs}ms deviceId=${payload.deviceId} generation=$generation")
+                GtLog.i(TAG, "Delaying instrument BLE recovery scan by ${initialDelayMs}ms deviceId=${payload.deviceId} generation=$generation")
                 delay(initialDelayMs)
             }
             while (isActive && generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
@@ -1718,7 +1718,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     }
 
                     override fun onScanFailed(errorCode: Int) {
-                        Log.w(TAG, "BLE scan failed errorCode=$errorCode")
+                        GtLog.w(TAG, "BLE scan failed errorCode=$errorCode")
                         activeBleScanCallback = null
                         activeBleScanAdapter = null
                         _state.value = _state.value.copy(
@@ -1737,7 +1737,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                         scanCallback,
                     )
                 }.onFailure { error ->
-                    Log.w(TAG, "BLE scan start failed", error)
+                    GtLog.w(TAG, "BLE scan start failed", error)
                     activeBleScanCallback = null
                     activeBleScanAdapter = null
                     _state.value = _state.value.copy(
@@ -1786,7 +1786,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         bleProvisioningInFlight = true
         stopActiveBleScan()
         val address = runCatching { result.device.address }.getOrNull().orEmpty()
-        Log.i(TAG, "Target BLE scan hit address=$address; start provisioning")
+        GtLog.i(TAG, "Target BLE scan hit address=$address; start provisioning")
         _state.value = _state.value.copy(
             status = PairingStatus.ConnectingBluetooth,
             phaseDetail = "已发现仪表蓝牙，正在连接并发送热点信息",
@@ -1809,7 +1809,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 withTimeoutOrNull(15_000L) {
                     while (isActive && bleProvisioningInFlight) delay(50L)
                 } ?: run {
-                    Log.w(TAG, "BLE provisioning gate timeout deviceId=${payload.deviceId} generation=$generation")
+                    GtLog.w(TAG, "BLE provisioning gate timeout deviceId=${payload.deviceId} generation=$generation")
                     if (generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
                         bleProvisioningInFlight = false
                         stopGatt()
@@ -1885,7 +1885,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         }
 
         val chunkSequence = buildProvisioningChunks(payload, hotspotSsid, hotspotPassword, sessionToken)
-        Log.i(TAG, "BLE provisioning connect mac=${payload.bleMac} chunks=${chunkSequence.size}")
+        GtLog.i(TAG, "BLE provisioning connect mac=${payload.bleMac} chunks=${chunkSequence.size}")
         var completed = false
         var handoverExpected = false
 
@@ -1900,11 +1900,11 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
 
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                 if (!isCurrentAttempt()) {
-                    Log.d(TAG, "Ignoring stale BLE callback deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
+                    GtLog.d(TAG, "Ignoring stale BLE callback deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
                     closeGatt(gatt)
                     return
                 }
-                Log.d(TAG, "BLE connection status=$status newState=$newState handoverExpected=$handoverExpected")
+                GtLog.d(TAG, "BLE connection status=$status newState=$newState handoverExpected=$handoverExpected")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     if (handoverExpected) {
                         markBleHandoverWaiting()
@@ -1916,7 +1916,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 }
                 if (newState == BluetoothGatt.STATE_CONNECTED) {
                     bluetoothGatt = gatt
-                    Log.i(TAG, "BLE connected; discovering services")
+                    GtLog.i(TAG, "BLE connected; discovering services")
                     _state.value = _state.value.copy(
                         status = PairingStatus.DiscoveringBluetoothService,
                         errorDetail = null,
@@ -1943,7 +1943,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     closeGatt(gatt)
                     return
                 }
-                Log.d(TAG, "BLE services discovered status=$status")
+                GtLog.d(TAG, "BLE services discovered status=$status")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     handleProvisioningFailure(payload, "仪表蓝牙服务不可用（状态码 $status）", gatt)
                     return
@@ -1951,11 +1951,11 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 val service = gatt.getService(serviceUuid)
                 provisionCharacteristic = service?.getCharacteristic(provisionUuid)
                 if (provisionCharacteristic == null) {
-                    Log.w(TAG, "Provisioning characteristic not found")
+                    GtLog.w(TAG, "Provisioning characteristic not found")
                     handleProvisioningFailure(payload, "未找到仪表配网通道", gatt)
                     return
                 }
-                Log.i(TAG, "Provisioning characteristic found; writing chunks")
+                GtLog.i(TAG, "Provisioning characteristic found; writing chunks")
                 _state.value = _state.value.copy(
                     status = PairingStatus.ProvisioningDevice,
                     phaseDetail = "已发现配网服务，正在写入热点信息",
@@ -2002,7 +2002,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 }
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     if (handoverExpected || _state.value.status == PairingStatus.DeviceReady) {
-                        Log.i(
+                        GtLog.i(
                             TAG,
                             "Ignoring BLE write status=$status after Wi-Fi handover has started"
                         )
@@ -2010,7 +2010,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                         closeGatt(gatt)
                         return
                     }
-                    Log.w(TAG, "BLE write failed status=$status")
+                    GtLog.w(TAG, "BLE write failed status=$status")
                     handleProvisioningFailure(payload, "蓝牙写入配网数据失败（状态码 $status）", gatt)
                     return
                 }
@@ -2050,7 +2050,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 }
 
                 if (result != BluetoothStatusCodes.SUCCESS) {
-                    Log.w(TAG, "BLE write request rejected result=$result index=$nextChunkIndex")
+                    GtLog.w(TAG, "BLE write request rejected result=$result index=$nextChunkIndex")
                     handleProvisioningFailure(payload, "手机系统拒绝发送蓝牙配网数据（状态码 $result）", gatt)
                     return
                 }
@@ -2058,7 +2058,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 nextChunkIndex += 1
                 if (chunkText == "END") {
                     handoverExpected = true
-                    Log.i(TAG, "BLE provisioning END written; waiting for ESP32 Wi-Fi handover")
+                    GtLog.i(TAG, "BLE provisioning END written; waiting for ESP32 Wi-Fi handover")
                     _state.value = _state.value.copy(
                         status = PairingStatus.BluetoothHandover,
                         phaseDetail = "配网信息已写入，等待投屏仪表关闭蓝牙并连接无线网络",
@@ -2066,7 +2066,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                         connectionRetryCount = currentConnectionRetryCount(),
                     )
                 } else {
-                    Log.d(TAG, "BLE provisioning chunk written $sentIndex/${chunkSequence.size}")
+                    GtLog.d(TAG, "BLE provisioning chunk written $sentIndex/${chunkSequence.size}")
                     _state.value = _state.value.copy(
                         status = PairingStatus.ProvisioningDevice,
                         phaseDetail = "正在写入配网数据 $sentIndex/${chunkSequence.size}",
@@ -2089,10 +2089,10 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private fun markBleHandoverWaiting() {
         bleProvisioningInFlight = false
         if (_state.value.status == PairingStatus.DeviceReady) {
-            Log.d(TAG, "Handover wait ignored because device is already ready")
+            GtLog.d(TAG, "Handover wait ignored because device is already ready")
             return
         }
-        Log.i(TAG, "Waiting for ESP32 Wi-Fi discovery packet")
+        GtLog.i(TAG, "Waiting for ESP32 Wi-Fi discovery packet")
         _state.value = _state.value.copy(
             status = PairingStatus.WaitingForDevice,
             phaseDetail = "投屏仪表已接收配网信息，正在连接手机热点并等待发现包",
@@ -2109,11 +2109,11 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     ) {
         val device = runCatching { adapter.getRemoteDevice(payload.bleMac) }.getOrNull()
         if (device == null) {
-            Log.w(TAG, "Unable to resolve BLE device while reading handover status")
+            GtLog.w(TAG, "Unable to resolve BLE device while reading handover status")
             emitError(payload, fallbackDetail)
             return
         }
-        Log.i(TAG, "Discovery timed out; reconnect BLE to read ESP32 status")
+        GtLog.i(TAG, "Discovery timed out; reconnect BLE to read ESP32 status")
 
         var finished = false
         var statusGatt: BluetoothGatt? = null
@@ -2127,7 +2127,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             if (bluetoothGatt === statusGatt) {
                 bluetoothGatt = null
             }
-            Log.w(TAG, "Handover status read finished: $detail")
+            GtLog.w(TAG, "Handover status read finished: $detail")
             emitError(payload, detail)
         }
 
@@ -2143,7 +2143,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 if (finished) {
                     return
                 }
-                Log.d(TAG, "Status BLE connection status=$status newState=$newState")
+                GtLog.d(TAG, "Status BLE connection status=$status newState=$newState")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     finish(fallbackDetail)
                     return
@@ -2169,14 +2169,14 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 if (finished) {
                     return
                 }
-                Log.d(TAG, "Status BLE services discovered status=$status")
+                GtLog.d(TAG, "Status BLE services discovered status=$status")
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     finish(fallbackDetail)
                     return
                 }
                 val characteristic = gatt.getService(serviceUuid)?.getCharacteristic(statusUuid)
                 if (characteristic == null) {
-                    Log.w(TAG, "Status characteristic not found after handover timeout")
+                    GtLog.w(TAG, "Status characteristic not found after handover timeout")
                     finish(fallbackDetail)
                     return
                 }
@@ -2240,10 +2240,10 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private fun updateDeviceStatus(value: ByteArray): DeviceProvisioningStatus? {
         val raw = String(value, Charsets.UTF_8)
         val parsed = parseDeviceStatus(raw) ?: run {
-            Log.w(TAG, "Unable to parse ESP32 status: $raw")
+            GtLog.w(TAG, "Unable to parse ESP32 status: $raw")
             return null
         }
-        Log.i(TAG, "ESP32 status state=${parsed.state} error=${parsed.error} detail=${parsed.detail}")
+        GtLog.i(TAG, "ESP32 status state=${parsed.state} error=${parsed.error} detail=${parsed.detail}")
         _state.value = _state.value.copy(
             deviceStatusText = parsed.toUserFacingText(),
             phaseDetail = parsed.toPhaseText(),
@@ -2334,7 +2334,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         val delayMs = remainingHotspotReleaseDelayMs()
         val startRequest = fun() {
             if (expectedDeviceId != payload.deviceId || expectedSessionToken != sessionToken) {
-                Log.i(TAG, "Skip stale LocalOnlyHotspot start request for deviceId=${payload.deviceId}")
+                GtLog.i(TAG, "Skip stale LocalOnlyHotspot start request for deviceId=${payload.deviceId}")
                 return
             }
             runCatching {
@@ -2344,14 +2344,14 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     forcePlainStart = forcePlainStart,
                 )
             }.onFailure { error ->
-                Log.w(TAG, "LocalOnlyHotspot start exception strategy=${hotspotStrategyName(forcePlainStart)}", error)
+                GtLog.w(TAG, "LocalOnlyHotspot start exception strategy=${hotspotStrategyName(forcePlainStart)}", error)
                 hotspotStartRetryCount = 0
                 emitError(payload, "手机本地热点启动异常，请关闭无线网络/系统热点后重试")
             }
         }
 
         if (delayMs > 0L) {
-            Log.i(TAG, "Delay LocalOnlyHotspot start ${delayMs}ms for ${hotspotStrategyName(forcePlainStart)}")
+            GtLog.i(TAG, "Delay LocalOnlyHotspot start ${delayMs}ms for ${hotspotStrategyName(forcePlainStart)}")
             _state.value = _state.value.copy(
                 phaseDetail = "等待系统释放热点资源，准备创建手机本地热点",
             )
@@ -2386,7 +2386,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             deviceStatusText = null,
             connectionRetryCount = currentConnectionRetryCount(),
         )
-        Log.w(
+        GtLog.w(
             TAG,
             "Retry LocalOnlyHotspot start reason=$reason retry=$nextRetry/$HOTSPOT_START_MAX_RETRIES delay=${delayMs}ms strategy=${hotspotStrategyName(forcePlainStart)}"
         )
@@ -2427,13 +2427,13 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     callback,
                 )
             }.onSuccess {
-                Log.i(TAG, "LocalOnlyHotspot requested with 2.4GHz channel preference")
+                GtLog.i(TAG, "LocalOnlyHotspot requested with 2.4GHz channel preference")
                 return
             }.onFailure { error ->
-                Log.w(TAG, "2.4GHz LocalOnlyHotspot request failed, falling back: ${error.message}")
+                GtLog.w(TAG, "2.4GHz LocalOnlyHotspot request failed, falling back: ${error.message}")
             }
         }
-        Log.i(TAG, "LocalOnlyHotspot requested with standard API strategy=${hotspotStrategyName(forcePlainStart)}")
+        GtLog.i(TAG, "LocalOnlyHotspot requested with standard API strategy=${hotspotStrategyName(forcePlainStart)}")
         wifiManager.startLocalOnlyHotspot(callback, callbackHandler)
     }
 
@@ -2527,7 +2527,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         autoRecovery: Boolean,
         generation: Long,
     ) {
-        Log.w(TAG, "Rejecting non-2.4GHz LocalOnlyHotspot: $reason")
+        GtLog.w(TAG, "Rejecting non-2.4GHz LocalOnlyHotspot: $reason")
         stopGatt()
         stopConnectionObservers()
         suppressHotspotStoppedErrorUntilMillis = System.currentTimeMillis() + 3000L
@@ -2578,7 +2578,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
 
     private fun non24GHzHotspotReason(config: Any?): String? {
         if (config == null) {
-            Log.w(TAG, "LocalOnlyHotspot config unavailable; continuing without 2.4GHz verification")
+            GtLog.w(TAG, "LocalOnlyHotspot config unavailable; continuing without 2.4GHz verification")
             return null
         }
 
@@ -2632,7 +2632,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
             }
         }
 
-        Log.w(TAG, "LocalOnlyHotspot band unknown; continuing without 2.4GHz verification")
+        GtLog.w(TAG, "LocalOnlyHotspot band unknown; continuing without 2.4GHz verification")
         return null
     }
 
@@ -2823,7 +2823,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     ) {
         stopDiscoveryListener()
         val generation = activeConnectionGeneration
-        Log.i(TAG, "Start UDP discovery listener port=$DISCOVERY_PORT deviceId=${payload.deviceId}")
+        GtLog.i(TAG, "Start UDP discovery listener port=$DISCOVERY_PORT deviceId=${payload.deviceId}")
         discoveryJob = scope.launch {
             val startedAt = System.currentTimeMillis()
             var acceptedOnce = false
@@ -2837,7 +2837,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     bind(InetSocketAddress(DISCOVERY_PORT))
                 }
             }.getOrElse { error ->
-                Log.w(TAG, "Discovery listener failed: ${error.message ?: error.javaClass.simpleName}")
+                GtLog.w(TAG, "Discovery listener failed: ${error.message ?: error.javaClass.simpleName}")
                 _state.value = _state.value.copy(
                     status = PairingStatus.Error,
                     errorDetail = "无法监听投屏仪表发现包，请检查附近设备/本地网络权限后重试",
@@ -2861,7 +2861,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                 }
 
                 val body = String(received.data, 0, received.length, Charsets.UTF_8)
-                Log.d(TAG, "Discovery packet from ${received.address.hostAddress}: $body")
+                GtLog.d(TAG, "Discovery packet from ${received.address.hostAddress}: $body")
                 val device = parseDiscoveryPacket(
                     body = body,
                     fallbackIp = received.address.hostAddress.orEmpty(),
@@ -2869,7 +2869,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     expectedSessionToken = sessionToken,
                 ) ?: continue
                 if (generation != activeConnectionGeneration || expectedDeviceId != payload.deviceId || expectedSessionToken != sessionToken) {
-                    Log.d(TAG, "Ignoring stale discovery evidence deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
+                    GtLog.d(TAG, "Ignoring stale discovery evidence deviceId=${payload.deviceId} generation=$generation active=$activeConnectionGeneration")
                     continue
                 }
                 lastSeenAtMillis = now
@@ -2882,7 +2882,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
                     bleProvisionRetryCount = 0
                     bleProvisioningInFlight = false
                     stopActiveBleScan()
-                    Log.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
+                    GtLog.i(TAG, "Discovery accepted ip=${device.ip} port=${device.port}")
                     val rememberedDevice = RememberedInstrumentDevice(
                         deviceId = payload.deviceId,
                         wifiMac = payload.wifiMac,
@@ -2972,7 +2972,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         if (autoRecoveryLaunchJob?.isActive == true ||
             _state.value.status == PairingStatus.AutoReconnecting
         ) {
-            Log.d(TAG, "Recovery already scheduled deviceId=${payload.deviceId}")
+            GtLog.d(TAG, "Recovery already scheduled deviceId=${payload.deviceId}")
             return
         }
         val now = System.currentTimeMillis()
@@ -3029,7 +3029,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
 
     private fun emitError(payload: InstrumentPairingCode, detail: String) {
         val current = _state.value
-        Log.w(TAG, "Provisioning error deviceId=${payload.deviceId}: $detail")
+        GtLog.w(TAG, "Provisioning error deviceId=${payload.deviceId}: $detail")
         _state.value = PairingUiState(
             status = PairingStatus.Error,
             deviceId = payload.deviceId,
@@ -3055,7 +3055,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
         gatt: BluetoothGatt,
     ) {
         if (_state.value.status == PairingStatus.DeviceReady) {
-            Log.i(TAG, "Ignoring provisioning failure after DeviceReady: $detail")
+            GtLog.i(TAG, "Ignoring provisioning failure after DeviceReady: $detail")
             closeGatt(gatt)
             return
         }
@@ -3066,7 +3066,7 @@ private const val BLE_RECOVERY_GRACE_MS = 5000L
     private fun markBleProvisioningAttemptFailed(payload: InstrumentPairingCode, detail: String) {
         bleProvisioningInFlight = false
         bleProvisionRetryCount += 1
-        Log.w(TAG, "BLE provisioning attempt failed deviceId=${payload.deviceId}: $detail")
+        GtLog.w(TAG, "BLE provisioning attempt failed deviceId=${payload.deviceId}: $detail")
         val current = _state.value
         _state.value = current.copy(
             status = PairingStatus.Error,

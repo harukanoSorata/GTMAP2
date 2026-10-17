@@ -1,7 +1,7 @@
 package com.gtapp.gtmap.vehicle.runtime
 
 import android.content.Context
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockConnectionAdapter
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockConnectionPort
 import com.gtapp.gtmap.device.core.DeviceConnectionResult
@@ -49,7 +49,7 @@ internal class VehicleDeviceActivationCoordinator(
     }
 
     fun activate(accountId: String, vehicleId: String) {
-        Log.i(TAG, "activate account=$accountId vehicle=$vehicleId")
+        GtLog.i(TAG, "activate account=$accountId vehicle=$vehicleId")
         activationJob?.cancel()
         stateObserverJobs.values.forEach { it.cancel() }
         stateObserverJobs.clear()
@@ -57,7 +57,7 @@ internal class VehicleDeviceActivationCoordinator(
         val generation = session.beginVehicleTask()
         activationJob = scope.launch {
             val aggregate = repository.observeVehicle(vehicleId).first() ?: return@launch
-            Log.i(TAG, "vehicle loaded vehicle=$vehicleId modules=${aggregate.modules.map { it.type to it.id }}")
+            GtLog.i(TAG, "vehicle loaded vehicle=$vehicleId modules=${aggregate.modules.map { it.type to it.id }}")
             if (aggregate.vehicle.accountId != accountId || !session.isCurrent(generation, vehicleId)) return@launch
             val activatingAt = System.currentTimeMillis()
             aggregate.modules.forEach { module ->
@@ -100,12 +100,12 @@ internal class VehicleDeviceActivationCoordinator(
                 )
             }
             aggregate.modules.mapNotNull { module ->
-                Log.i(TAG, "module connecting vehicle=$vehicleId module=${module.id} type=${module.type} key=${module.hardwareKey}")
+                GtLog.i(TAG, "module connecting vehicle=$vehicleId module=${module.id} type=${module.type} key=${module.hardwareKey}")
                 async(Dispatchers.IO) {
                     runCatching { connectModule(accountId, aggregate, module, generation) }
                         .onFailure { error ->
                             if (error is CancellationException) throw error
-                            Log.w(TAG, "module exception vehicle=$vehicleId module=${module.id} type=${module.type} message=${error.message}")
+                            GtLog.w(TAG, "module exception vehicle=$vehicleId module=${module.id} type=${module.type} message=${error.message}")
                             if (session.isCurrent(generation, vehicleId)) {
                                 session.runtimeState.update(vehicleId) { state ->
                                     state.copy(moduleStates = state.moduleStates + (module.id to ModuleRuntimeState(
@@ -198,7 +198,7 @@ internal class VehicleDeviceActivationCoordinator(
             VehicleModuleType.TBOX -> tbox.connect(target)
         }
         val failure = (result as? DeviceConnectionResult.Failed)?.error
-        Log.i(TAG, "module result vehicle=${aggregate.vehicle.id} module=${module.id} type=${module.type} result=${result::class.simpleName} code=${failure?.code} message=${failure?.message}")
+        GtLog.i(TAG, "module result vehicle=${aggregate.vehicle.id} module=${module.id} type=${module.type} result=${result::class.simpleName} code=${failure?.code} message=${failure?.message}")
         val connected = result is DeviceConnectionResult.Connected
         if (!session.isCurrent(generation, aggregate.vehicle.id)) return
         session.runtimeState.update(aggregate.vehicle.id) { state ->
@@ -277,7 +277,7 @@ internal class VehicleDeviceActivationCoordinator(
                     receivedAt = receivedAt,
                 )))
             }
-            Log.d(TAG, "state vehicle=$vehicleId module=$targetModuleId state=${state::class.simpleName} online=$online")
+            GtLog.d(TAG, "state vehicle=$vehicleId module=$targetModuleId state=${state::class.simpleName} online=$online")
         }
     }
 

@@ -122,5 +122,5 @@
 | `docs/2026-08-10_bike_lock_connection_issue_report.md` | 蓝牙连接问题报告（#7 参考，⚠️ **缺 bond 僵持这条结论**） |
 | `docs/2026-08-18_tbox_control_integration_plan.md` | TBOX 车控集成方案（#9/#10 参考） |
 | `docs/screencast_protocol.md` | 投屏协议 |
-| `docs/2026-05-12_*.md`（4 篇） | ⚠️ 全部针对**副屏链路**，与本轮问题 4（手机端主页地图黑屏）**无关** |
+| `_attic/trash/2026-10-17/docs/2026-05-12_*.md`（4 篇） | ⚠️ 全部针对**副屏链路**，与本轮问题 4（手机端主页地图黑屏）**无关**；2026-10-17 已移入垃圾桶 |
 | `docs/2026-08-28_vehicle_target_architecture.md` | 车辆容器目标架构 |

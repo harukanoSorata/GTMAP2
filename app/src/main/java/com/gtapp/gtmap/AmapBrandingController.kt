@@ -1,6 +1,6 @@
 package com.gtapp.gtmap
 
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -22,7 +22,7 @@ internal object AmapBrandingController {
         val viewHidden = hideMatchingLogoViews(root)
         if ((sdkHidden || viewHidden > 0) && reportedRoots[root] != true) {
             reportedRoots[root] = true
-            Log.i(TAG, "authorized AMap logo hidden owner=$owner sdk=$sdkHidden views=$viewHidden")
+            GtLog.i(TAG, "authorized AMap logo hidden owner=$owner sdk=$sdkHidden views=$viewHidden")
         }
     }
 
@@ -33,7 +33,7 @@ internal object AmapBrandingController {
             method.invoke(uiSettings, false)
             true
         }.getOrElse { error ->
-            Log.w(TAG, "setLogoEnable(false) failed: ${error.javaClass.simpleName}")
+            GtLog.w(TAG, "setLogoEnable(false) failed: ${error.javaClass.simpleName}")
             false
         }
     }

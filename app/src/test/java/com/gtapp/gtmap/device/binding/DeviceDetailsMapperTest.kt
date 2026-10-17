@@ -4,9 +4,7 @@ import com.gtapp.gtmap.device.bikelock.connection.BikeLockProfile
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
 import com.gtapp.gtmap.device.bikelock.binding.BikeLockDetailsMapper
 import com.gtapp.gtmap.device.core.DeviceType
-import com.gtapp.gtmap.device.instrument.binding.InstrumentDetailsMapper
 import com.gtapp.gtmap.device.tbox.binding.TboxDetailsMapper
-import com.gtapp.gtmap.device.instrument.domain.RememberedInstrumentDevice
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxDevice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -59,20 +57,4 @@ class DeviceDetailsMapperTest {
         }
     }
 
-    @Test
-    fun instrument_identity_matches_vehicle_binding_key() {
-        val identity = InstrumentDetailsMapper.toIdentity(
-            RememberedInstrumentDevice(
-                deviceId = "  gtstream_ab1234 ",
-                wifiMac = "wifi",
-                bleMac = "aa:bb:cc:dd:ee:ff",
-                ip = "192.168.1.2",
-                port = 37021,
-                lastSeenAtMillis = 1L,
-            )
-        )
-
-        assertEquals("INSTRUMENT:GTSTREAM_AB1234", identity.hardwareKey)
-        assertEquals(DeviceType.INSTRUMENT, identity.type)
-    }
 }

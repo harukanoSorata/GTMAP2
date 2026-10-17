@@ -1,7 +1,7 @@
 package com.gtapp.gtmap.device.instrument.connection
 
 import android.content.Context
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.core.DeviceConnectionResult
 import com.gtapp.gtmap.device.core.DeviceConnectionState
 import com.gtapp.gtmap.device.core.DeviceConnectionTarget
@@ -69,14 +69,14 @@ internal class InstrumentConnectionAdapter(
         coordinator.prepareForAppLaunch(appContext)
         coordinator.ensureRememberedDevicesLoaded(appContext)
         initialized = true
-        Log.i(TAG, "initialized remembered=${coordinator.state.value.rememberedDevices.map { it.deviceId }}")
+        GtLog.i(TAG, "initialized remembered=${coordinator.state.value.rememberedDevices.map { it.deviceId }}")
     }
 
     override fun observeState(): StateFlow<DeviceConnectionState> = _state.asStateFlow()
 
     override suspend fun connect(target: DeviceConnectionTarget): DeviceConnectionResult {
         val normalized = target.normalized()
-        Log.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
+        GtLog.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
         runCatching { normalized.requireVehicleScope() }.onFailure {
             return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "投屏仪表连接缺少车辆或模块目标")
         }
@@ -118,7 +118,7 @@ internal class InstrumentConnectionAdapter(
             val remembered = current.rememberedDevices.firstOrNull {
             it.deviceId.equals(deviceId, ignoreCase = true)
         } ?: return failed(normalized, DeviceErrorCode.DEVICE_NOT_FOUND, "未找到已保存的投屏仪表")
-        Log.i(TAG, "remembered instrument found deviceId=$deviceId ip=${remembered.ip} port=${remembered.port}")
+        GtLog.i(TAG, "remembered instrument found deviceId=$deviceId ip=${remembered.ip} port=${remembered.port}")
 
         // A known LAN target can reconnect without creating a new hotspot.
         val appContext = appContextOrNull()
@@ -129,7 +129,7 @@ internal class InstrumentConnectionAdapter(
                 streamPort = remembered.port,
             )
         ) {
-            Log.i(TAG, "known LAN probe started deviceId=$deviceId")
+            GtLog.i(TAG, "known LAN probe started deviceId=$deviceId")
             val probeDeadline = System.currentTimeMillis() +
                 knownDeviceProbeTimeoutMillis.coerceAtMost(connectionTimeoutMillis)
             while (System.currentTimeMillis() < probeDeadline) {
@@ -145,7 +145,7 @@ internal class InstrumentConnectionAdapter(
                 delay(POLL_INTERVAL_MILLIS)
             }
         }
-        Log.i(TAG, "known LAN probe did not complete; starting targeted recovery deviceId=$deviceId")
+        GtLog.i(TAG, "known LAN probe did not complete; starting targeted recovery deviceId=$deviceId")
 
         val payload = InstrumentPairingCode(
             deviceId = remembered.deviceId,
@@ -166,7 +166,7 @@ internal class InstrumentConnectionAdapter(
                     "投屏仪表连接超时（错误代码：CONNECTION_TIMEOUT）",
                     retryable = true,
                 )
-                Log.w(TAG, "connect timeout vehicle=${normalized.vehicleId} module=${normalized.moduleId} deviceId=$deviceId")
+                GtLog.w(TAG, "connect timeout vehicle=${normalized.vehicleId} module=${normalized.moduleId} deviceId=$deviceId")
                 _state.value = DeviceConnectionState.Failed(normalized, error)
                 return DeviceConnectionResult.Failed(normalized, error)
             }
@@ -177,7 +177,7 @@ internal class InstrumentConnectionAdapter(
                 )
                 PairingStatus.Error -> {
                     val error = errorFrom(terminal.errorDetail)
-                    Log.w(TAG, "coordinator error vehicle=${normalized.vehicleId} module=${normalized.moduleId} deviceId=$deviceId detail=${terminal.errorDetail}")
+                    GtLog.w(TAG, "coordinator error vehicle=${normalized.vehicleId} module=${normalized.moduleId} deviceId=$deviceId detail=${terminal.errorDetail}")
                     _state.value = DeviceConnectionState.Failed(normalized, error)
                     DeviceConnectionResult.Failed(normalized, error)
                 }
@@ -284,7 +284,7 @@ internal class InstrumentConnectionAdapter(
         code: DeviceErrorCode,
         message: String,
     ): DeviceConnectionResult.Failed {
-        Log.w(TAG, "connect failed vehicle=${target.vehicleId} module=${target.moduleId} code=$code message=$message target=${target.identity.hardwareKey}")
+        GtLog.w(TAG, "connect failed vehicle=${target.vehicleId} module=${target.moduleId} code=$code message=$message target=${target.identity.hardwareKey}")
         return DeviceConnectionResult.Failed(target, DeviceError(code, message))
     }
 

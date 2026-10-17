@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.SystemClock
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -376,7 +376,7 @@ internal object BikeLockCoordinator {
             BikeLockStatus.Ready,
         ) || _state.value.isReconnecting
         if (sameTarget && alreadyActive) return
-        Log.i("BikeLockTarget", "connectSavedLock address=${selected.address} mode=$mode systemConnected=$systemConnected providerAvailable=${systemTransportProvider.isAvailable()}")
+        GtLog.i("BikeLockTarget", "connectSavedLock address=${selected.address} mode=$mode systemConnected=$systemConnected providerAvailable=${systemTransportProvider.isAvailable()}")
         connect(
             BikeLockDevice(selected.address, selected.name, selected.profile),
             // Bond only proves that the lock was authorized when it was added.
@@ -650,7 +650,7 @@ internal object BikeLockCoordinator {
         connectionLease = BikeLockConnectionLease(leaseVehicleId, device.address, mode, generation)
         systemDisconnectJob?.cancel()
         systemDisconnectJob = null
-        Log.i("BikeLockTarget", "lease address=${device.address} mode=$mode generation=$generation fromReconnect=$fromReconnect")
+        GtLog.i("BikeLockTarget", "lease address=${device.address} mode=$mode generation=$generation fromReconnect=$fromReconnect")
         connectionJob?.cancel()
         connectionJob = scope.launch {
             identityRefreshJob?.cancel()
@@ -933,7 +933,7 @@ internal object BikeLockCoordinator {
         val meaning = sentMeaning(frame, command)
         if (command != null) lastSentMeaningByCommand[command] = meaning
         val message = "TX  ${frame.toHexLog()}（$meaning）"
-        Log.d("BikeLockWire", message)
+        GtLog.d("BikeLockWire", message)
         appendCommunicationLog(message)
     }
 
@@ -941,7 +941,7 @@ internal object BikeLockCoordinator {
         val command = frame.getOrNull(1)?.toInt()?.and(0xff)
         val meaning = command?.let(lastSentMeaningByCommand::get)?.let { "${it}回执" } ?: "设备返回"
         val message = "RX  ${frame.toHexLog()}（$meaning）"
-        Log.d("BikeLockWire", message)
+        GtLog.d("BikeLockWire", message)
         appendCommunicationLog(message)
         applyRealtimeVehicleState(frame)
         applyCommandAcknowledgement(frame)
@@ -1171,7 +1171,7 @@ internal object BikeLockCoordinator {
 
     private fun handleConnectionLost(message: String) {
         val lease = connectionLease
-        Log.w(
+        GtLog.w(
             "BikeLockTarget",
             "connection lost address=${lease?.address} mode=${lease?.mode} generation=${lease?.generation} reason=$message"
         )
@@ -1210,7 +1210,7 @@ internal object BikeLockCoordinator {
             val directMode = BikeLockConnectionModePolicy.modeAfterConfirmedDisconnect()
             connectionLease = current.copy(mode = directMode)
             _state.value = _state.value.copy(connectionMode = directMode)
-            Log.w("BikeLockTarget", "mode transition address=${current.address} SYSTEM->APP_DIRECT generation=${current.generation} reason=$reason")
+            GtLog.w("BikeLockTarget", "mode transition address=${current.address} SYSTEM->APP_DIRECT generation=${current.generation} reason=$reason")
         }
         systemDisconnectJob?.cancel()
         systemDisconnectJob = null

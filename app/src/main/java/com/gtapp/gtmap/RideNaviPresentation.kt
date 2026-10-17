@@ -3,7 +3,7 @@ package com.gtapp.gtmap
 import android.app.Presentation
 import android.content.Context
 import android.os.Bundle
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import android.view.Display
 import android.view.View
 import android.widget.FrameLayout
@@ -195,6 +195,6 @@ class RideNaviPresentation(
     }
 
     private fun diag(message: String) {
-        Log.i(TAG, "Presentation $message")
+        GtLog.i(TAG, "Presentation $message")
     }
 }

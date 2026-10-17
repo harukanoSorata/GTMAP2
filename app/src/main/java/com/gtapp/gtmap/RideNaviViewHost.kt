@@ -2,7 +2,7 @@ package com.gtapp.gtmap
 
 import android.content.Context
 import android.os.Bundle
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -641,7 +641,7 @@ class RideNaviViewHost(
     }
 
     private fun diag(message: String) {
-        Log.i(TAG, "ViewHost[$viewId secondary=$isSecondaryDisplay] $message")
+        GtLog.i(TAG, "ViewHost[$viewId secondary=$isSecondaryDisplay] $message")
     }
 }
 

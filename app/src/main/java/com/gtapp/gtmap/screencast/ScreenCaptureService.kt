@@ -21,7 +21,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import android.view.Display
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -382,7 +382,7 @@ class ScreenCaptureService : Service() {
             }.onFailure { failure ->
                 lastFailure = failure
                 runCatching { presentation.dismiss() }
-                Log.w(TAG, "secondary presentation show failed attempt=${attempt + 1}", failure)
+                GtLog.w(TAG, "secondary presentation show failed attempt=${attempt + 1}", failure)
             }.getOrDefault(false)
             if (shown) {
                 secondaryPresentation = presentation
@@ -832,7 +832,7 @@ class ScreenCaptureService : Service() {
                 lastError = lastError
             )
         )
-        Log.i(
+        GtLog.i(
             TAG,
             String.format(
                 Locale.US,
@@ -1429,7 +1429,7 @@ class ScreenCaptureService : Service() {
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                         )
                     } catch (t: Throwable) {
-                        Log.w(TAG, "secondary location foreground type failed; using dataSync", t)
+                        GtLog.w(TAG, "secondary location foreground type failed; using dataSync", t)
                         startForeground(
                             NOTIFICATION_ID,
                             notification,
@@ -1611,7 +1611,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun naviDiag(message: String) {
-        Log.i(NAVI_DIAG_TAG, "ScreenCaptureService $message")
+        GtLog.i(NAVI_DIAG_TAG, "ScreenCaptureService $message")
     }
 }
 

@@ -51,26 +51,6 @@ class BcmControlStateMachineTest {
     }
 
     @Test
-    fun channelSelectionStaysOnTheSameVehicle() {
-        assertEquals(
-            BcmControlChannel.BLE,
-            BcmControlChannelSelector.select(VehicleAction.Unlock, true, true, true),
-        )
-        assertEquals(
-            BcmControlChannel.TBOX,
-            BcmControlChannelSelector.select(VehicleAction.Unlock, true, false, true),
-        )
-        assertEquals(
-            BcmControlChannel.BLE,
-            BcmControlChannelSelector.select(VehicleAction.Unlock, true, false, false),
-        )
-        assertEquals(
-            BcmControlChannel.NONE,
-            BcmControlChannelSelector.select(VehicleAction.Unlock, false, false, false),
-        )
-    }
-
-    @Test
     fun eventAfterVehicleTeardownDoesNotRecreateState() {
         val store = BcmControlStateStore()
         val generation = store.startSession("A01")

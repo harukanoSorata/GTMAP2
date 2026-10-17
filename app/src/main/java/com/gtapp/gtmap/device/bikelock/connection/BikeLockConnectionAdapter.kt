@@ -1,7 +1,7 @@
 package com.gtapp.gtmap.device.bikelock.connection
 
 import android.content.Context
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockCoordinator
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockStatus
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockUiState
@@ -64,14 +64,14 @@ internal class BikeLockConnectionAdapter(
     fun initialize(context: Context) {
         coordinator.initialize(context.applicationContext)
         initialized = true
-        Log.i(TAG, "initialized")
+        GtLog.i(TAG, "initialized")
     }
 
     override fun observeState(): StateFlow<DeviceConnectionState> = _state.asStateFlow()
 
     override suspend fun connect(target: DeviceConnectionTarget): DeviceConnectionResult {
         val normalized = target.normalized()
-        Log.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
+        GtLog.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
         runCatching { normalized.requireVehicleScope() }.onFailure {
             return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "蓝牙车锁连接缺少车辆或模块目标")
         }
@@ -101,7 +101,7 @@ internal class BikeLockConnectionAdapter(
             systemBonded = false,
             vehicleModelCode = normalized.identity.modelCode,
         )
-        Log.i(TAG, "resolved lock address=$address saved=${coordinator.state.value.savedDevices.any { it.address.equals(address, true) }}")
+        GtLog.i(TAG, "resolved lock address=$address saved=${coordinator.state.value.savedDevices.any { it.address.equals(address, true) }}")
         if (saved.profile == BikeLockProfile.UNSUPPORTED) {
             return failed(normalized, DeviceErrorCode.DEVICE_UNSUPPORTED, "暂不支持该车锁型号")
         }
@@ -137,7 +137,7 @@ internal class BikeLockConnectionAdapter(
                 message = "蓝牙车锁连接超时（错误代码：CONNECTION_TIMEOUT）",
                 retryable = true,
             )
-            Log.w(TAG, "connect timeout vehicle=${normalized.vehicleId} module=${normalized.moduleId} address=$address")
+            GtLog.w(TAG, "connect timeout vehicle=${normalized.vehicleId} module=${normalized.moduleId} address=$address")
             _state.value = DeviceConnectionState.Failed(normalized, error)
             return DeviceConnectionResult.Failed(normalized, error)
         }
@@ -149,7 +149,7 @@ internal class BikeLockConnectionAdapter(
             }
             BikeLockStatus.Failed, BikeLockStatus.Disconnected -> {
                 val error = errorFrom(terminal.error, terminal.status)
-                Log.w(TAG, "terminal vehicle=${normalized.vehicleId} module=${normalized.moduleId} address=$address status=${terminal.status} rawError=${terminal.error} code=${error.code}")
+                GtLog.w(TAG, "terminal vehicle=${normalized.vehicleId} module=${normalized.moduleId} address=$address status=${terminal.status} rawError=${terminal.error} code=${error.code}")
                 _state.value = DeviceConnectionState.Failed(normalized, error)
                 DeviceConnectionResult.Failed(normalized, error)
             }
@@ -285,7 +285,7 @@ internal class BikeLockConnectionAdapter(
         code: DeviceErrorCode,
         message: String,
     ): DeviceConnectionResult.Failed {
-        Log.w(TAG, "connect failed vehicle=${target.vehicleId} module=${target.moduleId} code=$code message=$message target=${target.identity.hardwareKey}")
+        GtLog.w(TAG, "connect failed vehicle=${target.vehicleId} module=${target.moduleId} code=$code message=$message target=${target.identity.hardwareKey}")
         return DeviceConnectionResult.Failed(target, DeviceError(code, message))
     }
 

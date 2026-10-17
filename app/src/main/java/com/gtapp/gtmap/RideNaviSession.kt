@@ -3,7 +3,7 @@ package com.gtapp.gtmap
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import com.amap.api.maps.AMapException
 import com.amap.api.maps.model.LatLng
 import com.amap.api.navi.AMapNavi
@@ -1173,7 +1173,7 @@ object RideNaviSession {
     }
 
     private fun diag(message: String) {
-        Log.i(TAG, message)
+        GtLog.i(TAG, message)
     }
 
     private fun RideNaviUiState.summary(): String {

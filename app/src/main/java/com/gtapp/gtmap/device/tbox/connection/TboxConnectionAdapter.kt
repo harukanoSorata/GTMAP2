@@ -1,7 +1,7 @@
 package com.gtapp.gtmap.device.tbox.connection
 
 import android.content.Context
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.core.DeviceConnectionResult
 import com.gtapp.gtmap.device.core.DeviceConnectionState
 import com.gtapp.gtmap.device.core.DeviceConnectionTarget
@@ -62,14 +62,14 @@ internal class TboxConnectionAdapter(
     fun initialize(context: Context) {
         coordinator.initialize(context.applicationContext)
         initialized = true
-        Log.i(TAG, "initialized")
+        GtLog.i(TAG, "initialized")
     }
 
     override fun observeState(): StateFlow<DeviceConnectionState> = _state.asStateFlow()
 
     override suspend fun connect(target: DeviceConnectionTarget): DeviceConnectionResult {
         val normalized = target.normalized()
-        Log.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
+        GtLog.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")
         runCatching { normalized.requireVehicleScope() }.onFailure {
             return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "TBOX 连接缺少车辆或模块目标")
         }
@@ -90,7 +90,7 @@ internal class TboxConnectionAdapter(
 
         // Refresh is deliberately read-only for the new module boundary.
         coordinator.refresh()
-        Log.i(TAG, "refresh requested vehicle=${normalized.vehicleId} target=${normalized.identity.hardwareKey}")
+        GtLog.i(TAG, "refresh requested vehicle=${normalized.vehicleId} target=${normalized.identity.hardwareKey}")
         val deadline = System.currentTimeMillis() + connectionTimeoutMillis
         var observedOffline = false
         while (System.currentTimeMillis() < deadline) {
@@ -215,7 +215,7 @@ internal class TboxConnectionAdapter(
         code: DeviceErrorCode,
         message: String,
     ): DeviceConnectionResult.Failed {
-        Log.w(TAG, "connect failed vehicle=${target.vehicleId} module=${target.moduleId} code=$code message=$message target=${target.identity.hardwareKey}")
+        GtLog.w(TAG, "connect failed vehicle=${target.vehicleId} module=${target.moduleId} code=$code message=$message target=${target.identity.hardwareKey}")
         return DeviceConnectionResult.Failed(target, DeviceError(code, message))
     }
 

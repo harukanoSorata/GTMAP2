@@ -10,7 +10,7 @@ import android.media.session.PlaybackState
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.util.Log
+import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.instrument.pairing.InstrumentPairingAdapter
 import java.lang.ref.WeakReference
 import java.util.Locale
@@ -79,7 +79,7 @@ object PhoneStatusCoordinator {
         val notifications = runCatching {
             serviceRef?.get()?.activeNotifications ?: emptyArray<StatusBarNotification>()
         }.getOrElse { error ->
-            Log.d(TAG, "active notifications unavailable: ${error.message}")
+            GtLog.d(TAG, "active notifications unavailable: ${error.message}")
             emptyArray()
         }
         val call = resolveCallStatus(notifications)
@@ -101,7 +101,7 @@ object PhoneStatusCoordinator {
             )
             if (sent) {
                 lastMediaStatus = media
-                Log.d(TAG, "media ${media.state} reason=$reason title=${media.title}")
+                GtLog.d(TAG, "media ${media.state} reason=$reason title=${media.title}")
             }
         }
         if (force || call != lastCallStatus) {
@@ -111,7 +111,7 @@ object PhoneStatusCoordinator {
             )
             if (sent) {
                 lastCallStatus = call
-                Log.d(TAG, "call ${call.state} reason=$reason name=${call.name}")
+                GtLog.d(TAG, "call ${call.state} reason=$reason name=${call.name}")
             }
         }
     }
@@ -122,7 +122,7 @@ object PhoneStatusCoordinator {
         val component = ComponentName(context, PhoneStatusNotificationListenerService::class.java)
         val controllers = runCatching { manager.getActiveSessions(component) }
             .getOrElse { error ->
-                Log.d(TAG, "active media sessions unavailable: ${error.message}")
+                GtLog.d(TAG, "active media sessions unavailable: ${error.message}")
                 emptyList()
             }
 
