@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import com.gtapp.gtmap.device.core.DevicePairingSource
 
 /**
  * Compatibility adapter for the existing bike-lock coordinator.
@@ -353,3 +354,30 @@ internal class BikeLockPairingAdapter(
         return DeviceError(code, detail, retryable)
     }
 }
+
+
+
+/** Pairing boundary for the bike-lock product. */
+interface BikeLockPairingPort : DevicePairingSource {
+    /** Starts a discovery pass and returns only supported lock identities. */
+    suspend fun scan(request: DevicePairingRequest = DevicePairingRequest()): List<DeviceIdentity>
+
+    /** Pairs a lock over the direct (non-Bond) protocol. */
+    suspend fun pairDirect(
+        device: BikeLockDevice,
+        request: DevicePairingRequest = DevicePairingRequest(),
+    ): DevicePairingResult
+
+    /** Pairs a lock through Android system Bond, then runs the lock protocol. */
+    suspend fun pairWithSystemBond(
+        device: BikeLockDevice,
+        request: DevicePairingRequest = DevicePairingRequest(),
+    ): DevicePairingResult
+
+    /** Reconnects an already stored lock without treating it as a new binding. */
+    suspend fun pairSaved(
+        device: BikeLockSavedDevice,
+        request: DevicePairingRequest = DevicePairingRequest(),
+    ): DevicePairingResult
+}
+

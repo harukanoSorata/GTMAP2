@@ -1,4 +1,4 @@
-﻿package com.gtapp.gtmap.device.tbox.pairing
+package com.gtapp.gtmap.device.tbox.pairing
 
 import android.content.Context
 import com.gtapp.gtmap.SettingsStore
@@ -28,6 +28,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import com.gtapp.gtmap.device.core.DevicePairingSource
+
+
 
 /**
  * Adapter for the legacy TBOX bind/list coordinator.
@@ -238,3 +241,36 @@ internal class TboxPairingAdapter(
         return DeviceError(code, userMessage, retryable = code == DeviceErrorCode.NETWORK_UNAVAILABLE)
     }
 }
+
+/** Pure TBOX identifier parser. Network binding is deliberately outside this file. */
+object TboxCodeParser {
+    private val imeiPattern = Regex("^\\d{15}$")
+
+    fun parse(raw: String?): TboxIdentifier? {
+        val normalized = raw?.trim()?.uppercase(Locale.US).orEmpty()
+        if (imeiPattern.matches(normalized)) {
+            return TboxIdentifier(TboxIdentifierType.IMEI, normalized)
+        }
+        return null
+    }
+}
+
+enum class TboxIdentifierType {
+    SN,
+    IMEI,
+}
+
+data class TboxIdentifier(
+    val type: TboxIdentifierType,
+    val value: String,
+)
+
+/** Pairing boundary for the TBOX product. */
+interface TboxPairingPort : DevicePairingSource {
+    /** Binds one validated TBOX identifier through the existing server flow. */
+    suspend fun pair(
+        identifier: TboxIdentifier,
+        request: DevicePairingRequest = DevicePairingRequest(),
+    ): DevicePairingResult
+}
+
