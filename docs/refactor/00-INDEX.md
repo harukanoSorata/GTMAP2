@@ -99,7 +99,7 @@ git reset --hard baseline-2026-10-17
 | 死代码 | 删除 18 个文件 + 35 个 UI 函数，约 **−4,006 行** |
 | 参考工程/服务端片段 | 已移入 `_attic/reference/`（不占 Android 构建） |
 
-> 截至 Batch 33（2026-10-17 晚）：**168 个 Kotlin 文件 / 37,092 非空行**；`SettingsStore` 543 → **117 行**，`HtmlReplicaUi` 7,819 → **2,580 行**，`BikeLockBrandScreen` 1,681 → **217 行**，`BikeLockPageFrame` 1,080 → **547 行**，`MainActivity` 4,562 → **2,917 行**，`DevicePairingCoordinator` 2,975 → **2,603 行**，`ScreenCaptureService` 1,547 → **1,489 行**，`BikeLockCoordinator` 1,286 → **1,150 行**，`RideNaviSession` 1,210 → **1,047 行**。文件/行数短期上升是“按文件模块化 + 复制 import”的预期结果；下一步做去重/合并/清理后再回落。
+> 截至 Batch 34（2026-10-17 晚）：**169 个 Kotlin 文件 / 37,110 非空行**；`SettingsStore` 543 → **117 行**，`HtmlReplicaUi` 7,819 → **2,580 行**，`BikeLockBrandScreen` 1,681 → **217 行**，`BikeLockPageFrame` 1,080 → **547 行**，`MainActivity` 4,562 → **2,850 行**，`DevicePairingCoordinator` 2,975 → **2,603 行**，`ScreenCaptureService` 1,547 → **1,489 行**，`BikeLockCoordinator` 1,286 → **1,150 行**，`RideNaviSession` 1,210 → **1,047 行**。文件/行数短期上升是“按文件模块化 + 复制 import”的预期结果；下一步做去重/合并/清理后再回落。
 
 ---
 
