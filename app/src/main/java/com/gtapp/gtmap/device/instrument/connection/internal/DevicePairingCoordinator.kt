@@ -1,9 +1,3 @@
-/*
- * Device isolation note:
- * Bike-lock/instrument/TBOX implementations must stay independent. Shared code is
- * limited to the generic contracts in device/core; do not merge device-specific
- * protocol, adapter or state-machine logic across the three families.
- */
 package com.gtapp.gtmap.device.instrument.connection.internal
 
 import android.annotation.SuppressLint
@@ -60,6 +54,15 @@ import java.util.TimeZone
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import com.gtapp.gtmap.vehicle.data.legacy.LegacyInstrumentReader
+
+/*
+ * Device isolation note:
+ * Bike-lock/instrument/TBOX implementations must stay independent. Shared code is
+ * limited to the generic contracts in device/core; do not merge device-specific
+ * protocol, adapter or state-machine logic across the three families.
+ */
+
 
 internal object DevicePairingCoordinator {
     private const val TAG = "GtPairing"
@@ -908,3 +911,49 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
     fun probeKnownCastTarget(context: Context, targetIp: String, streamPort: Int): Boolean =
         probeKnownCastTargetCommand(context, targetIp, streamPort)
 }
+
+
+
+/**
+ * In-memory instrument recovery cache. It imports legacy preferences once and
+ * never writes them; persisted ownership is handled by the vehicle binding
+ * layer.
+ */
+internal object InstrumentSessionDeviceCache {
+    private var initialized = false
+    private val devices = mutableListOf<RememberedInstrumentDevice>()
+
+    @Synchronized
+    fun load(context: Context): List<RememberedInstrumentDevice> {
+        if (!initialized) {
+            devices += LegacyInstrumentReader(context.applicationContext).read().map { record ->
+                RememberedInstrumentDevice(
+                    deviceId = record.deviceId,
+                    wifiMac = record.wifiMac,
+                    bleMac = record.bleMac,
+                    ip = record.ip,
+                    port = record.port,
+                    lastSeenAtMillis = record.lastSeenAtMillis,
+                )
+            }
+            initialized = true
+        }
+        return devices.toList()
+    }
+
+    @Synchronized
+    fun upsert(context: Context, device: RememberedInstrumentDevice): List<RememberedInstrumentDevice> {
+        load(context)
+        devices.removeAll { it.deviceId.equals(device.deviceId, ignoreCase = true) }
+        devices.add(0, device)
+        return devices.take(6)
+    }
+
+    @Synchronized
+    fun remove(context: Context, deviceId: String): List<RememberedInstrumentDevice> {
+        load(context)
+        devices.removeAll { it.deviceId.equals(deviceId, ignoreCase = true) }
+        return devices.toList()
+    }
+}
+
