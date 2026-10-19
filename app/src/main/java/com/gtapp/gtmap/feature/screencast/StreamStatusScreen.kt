@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -555,7 +556,7 @@ internal fun PreviewWindowReplica(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(164.dp)
+            .aspectRatio(800f / 480f)
             .clip(RoundedCornerShape(28.dp))
             .background(if (darkMode) Color(0xFF1F2937) else Color(0xFFE5E7EB))
     ) {
@@ -569,7 +570,8 @@ internal fun PreviewWindowReplica(
                 bitmap = previewImage,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+                // 完整显示 800x480 的副屏画面，不再裁掉上下。
+                contentScale = ContentScale.Fit
             )
             Row(
                 modifier = Modifier

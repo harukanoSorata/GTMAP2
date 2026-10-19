@@ -85,8 +85,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +142,16 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
     val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
     val cardBg = if (args.darkMode) HtmlReplicaColors.CardDark else Color.White
+    val castBlinkTransition = rememberInfiniteTransition(label = "castBlink")
+    val castIconAlpha = castBlinkTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "castIconAlpha"
+    ).value
 
     // 判断是否展示覆盖搜索层（处于搜索中、存在搜索结果、无结果提示或搜索报错）
     val isSearchingOrHasResults = args.instrumentSearching ||
@@ -170,8 +184,17 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp)
                 ) {
-                    Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Text("继续", modifier = Modifier.padding(start = 5.dp), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Icon(
+                        Icons.Default.Cast,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp).alpha(castIconAlpha)
+                    )
+                    Text(
+                        "投屏中，点击控制",
+                        modifier = Modifier.padding(start = 5.dp),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
                 }
                 Button(
                     onClick = args.onCancelInstrumentNavigation,
@@ -183,7 +206,7 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp)
                 ) {
-                    Text("取消", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("停止", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
         } else {

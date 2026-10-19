@@ -269,6 +269,7 @@ data class GtHtmlReplicaArgs(
     val onStartNavigation: () -> Unit,
     val onSimulateClick: () -> Unit,
     val onEndNavigation: () -> Unit,
+    val onStopCastNavigation: () -> Unit,
     val navigationSessionAvailable: Boolean,
     val onHidePhoneNavigationControl: () -> Unit,
     val onReenterPhoneNavigationControl: () -> Unit,

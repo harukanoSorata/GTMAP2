@@ -6,6 +6,7 @@
 package com.gtapp.gtmap
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -40,6 +43,7 @@ internal fun AppGlobalSettingsScreenReplica(
     darkMode: Boolean,
     openLastVehicleOnLaunch: Boolean,
     onOpenLastVehicleOnLaunchChange: (Boolean) -> Unit,
+    onOpenCastAdvancedOptions: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -82,6 +86,35 @@ internal fun AppGlobalSettingsScreenReplica(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = HtmlReplicaColors.Primary,
                         ),
+                    )
+                }
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenCastAdvancedOptions)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LeadingBadge(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Tune,
+                        tint = HtmlReplicaColors.Primary,
+                    )
+                    Text(
+                        text = "投屏高级选项",
+                        color = textColor,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
+                    )
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = subtitleColor,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }

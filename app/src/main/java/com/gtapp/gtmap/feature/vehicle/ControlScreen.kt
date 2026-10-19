@@ -265,6 +265,8 @@ internal fun ControlScreenReplica(
 ) {
     val background = if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight
     val topCard = if (darkMode) Color(0xCC1E1E1E) else Color(0xCCFFFFFF)
+    val bottomActionReserve = 96.dp +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val routeDistanceText = rideNaviState.routeDistanceKm?.let { distance ->
         "距离当前位置约 ${"%.1f".format(distance)} 公里"
     } ?: "距离当前位置约 -- 公里"
@@ -275,7 +277,13 @@ internal fun ControlScreenReplica(
             .fillMaxSize()
             .background(background)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                // Keep header, preview and the fixed bottom action bar all
+                // inside the visible area; only the middle card scrolls.
+                .padding(bottom = bottomActionReserve)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -328,9 +336,9 @@ internal fun ControlScreenReplica(
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 116.dp)
             ) {
                 HtmlCard(
                     darkMode = darkMode,
@@ -421,17 +429,19 @@ internal fun ControlScreenReplica(
                         modifier = Modifier.padding(top = 12.dp)
                     )
                 }
-
-                PreviewWindowReplica(
-                    darkMode = darkMode,
-                    previewImage = previewImage,
-                    sessionRunning = sessionRunning,
-                    sessionStats = sessionStats,
-                    showGpsOverlay = showGpsOverlay,
-                    gpsOverlayText = gpsOverlayText,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
             }
+
+            // The live preview stays fixed above the action bar and shows the
+            // complete 800x480 frame; only the settings card above scrolls.
+            PreviewWindowReplica(
+                darkMode = darkMode,
+                previewImage = previewImage,
+                sessionRunning = sessionRunning,
+                sessionStats = sessionStats,
+                showGpsOverlay = showGpsOverlay,
+                gpsOverlayText = gpsOverlayText,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         }
 
         Row(

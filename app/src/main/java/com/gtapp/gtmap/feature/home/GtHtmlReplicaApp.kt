@@ -339,6 +339,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val onStartNavigation = args.onStartNavigation
     val onSimulateClick = args.onSimulateClick
     val onEndNavigation = args.onEndNavigation
+    val onStopCastNavigation = args.onStopCastNavigation
     val navigationSessionAvailable = args.navigationSessionAvailable
     val onHidePhoneNavigationControl = args.onHidePhoneNavigationControl
     val onReenterPhoneNavigationControl = args.onReenterPhoneNavigationControl
@@ -2408,7 +2409,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                         }
                     },
                     onCancelInstrumentNavigation = {
-                        onEndNavigation()
+                        onStopCastNavigation()
                         instrumentRoutePlanning = false
                         instrumentRoutePlanned = false
                         instrumentNavigationControlOpen = false
@@ -2591,7 +2592,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     zoomLevel = zoomLevel,
                     onSetThreeDimensionalView = onSetThreeDimensionalView,
                     onZoomChange = onZoomChange,
-                    showAdvancedOptionsEntry = advancedOptionsUnlocked,
+                    showAdvancedOptionsEntry = false,
                     onOpenAdvancedOptions = { showAdvancedPanel = true },
                     showSimulateButton = devSimEnabled,
                     showGpsOverlay = showGpsInfo,
@@ -2625,7 +2626,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                 zoomLevel = zoomLevel,
                 onSetThreeDimensionalView = onSetThreeDimensionalView,
                 onZoomChange = onZoomChange,
-                showAdvancedOptionsEntry = advancedOptionsUnlocked,
+                showAdvancedOptionsEntry = false,
                 onOpenAdvancedOptions = { showAdvancedPanel = true },
                 showSimulateButton = devSimEnabled,
                 showGpsOverlay = showGpsInfo,
@@ -2804,6 +2805,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                 onOpenLastVehicleOnLaunchChange = { enabled ->
                     openLastVehicleOnLaunch = enabled
                     SettingsStore.setOpenLastVehicleOnLaunchEnabled(context, enabled)
+                },
+                onOpenCastAdvancedOptions = {
+                    showAppSettings = false
+                    showAdvancedPanel = true
                 },
                 onBack = { showAppSettings = false },
             )

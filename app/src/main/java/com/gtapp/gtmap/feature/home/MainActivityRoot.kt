@@ -150,6 +150,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -160,6 +161,8 @@ import java.util.regex.Pattern
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import com.gtapp.gtmap.screencast.*
+
+private const val PREVIEW_MIN_FRAME_INTERVAL_MS = 350L
 
 @Composable
 internal fun MainActivity.MainActivityRoot() {
@@ -868,23 +871,27 @@ internal fun MainActivity.MainActivityRoot() {
             val permissionItems = remember(permissionVersion, hasLocationPermission) {
                 activity.buildManagedPermissionItems()
             }
-            // 始终订阅最新预览帧，避免副屏控制弹窗打开时错过首帧而长期停留在占位文案。
-            val previewJpegState = ScreencastSession.previewJpeg.collectAsStateWithLifecycle()
-            val previewJpeg = previewJpegState.value
-            val previewImage by produceState<ImageBitmap?>(
-                initialValue = null,
-                key1 = previewJpeg
-            ) {
-                // 仪表控制页使用底部弹窗承载，不能再依赖手机控制页显隐状态；
-                // 否则弹窗打开时会错误地清空已收到的副屏预览帧。
-                if (previewJpeg == null) {
-                    value = null
-                    return@produceState
-                }
-                val bytes = previewJpeg
-                value = withContext(Dispatchers.Default) {
-                    bytes?.let {
-                        BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+            // 预览帧只在控制页/状态页需要低帧率展示。不要把它收集成
+            // MainActivityRoot 的 Compose 状态：每帧都会让整个页面重组，
+            // 叠加 JPEG 解码后控制页会明显卡顿。这里内部消费 StateFlow，
+            // 限制到约 3 帧/秒，并把解码放到后台线程。
+            val previewImage by produceState<ImageBitmap?>(initialValue = null) {
+                var lastDecodedAt = 0L
+                ScreencastSession.previewJpeg.collect { bytes ->
+                    if (bytes == null) {
+                        value = null
+                        lastDecodedAt = 0L
+                        return@collect
+                    }
+                    val now = System.currentTimeMillis()
+                    if (now - lastDecodedAt < PREVIEW_MIN_FRAME_INTERVAL_MS) {
+                        return@collect
+                    }
+                    lastDecodedAt = now
+                    value = withContext(Dispatchers.Default) {
+                        runCatching {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }.getOrNull()
                     }
                 }
             }
@@ -1633,6 +1640,14 @@ internal fun MainActivity.MainActivityRoot() {
                 },
                 onEndNavigation = {
                     RideNaviSession.endNavigation(stopGps = false)
+                },
+                onStopCastNavigation = {
+                    // The container's "停止" button ends both cast navigation
+                    // and the screencast transport.
+                    RideNaviSession.endNavigation(stopGps = false)
+                    castEnabled = false
+                    SettingsStore.setCastEnabled(context, false)
+                    ScreenCaptureService.stop(context)
                 },
                 navigationSessionAvailable = hasPhoneNavigationSession,
                 onHidePhoneNavigationControl = {
