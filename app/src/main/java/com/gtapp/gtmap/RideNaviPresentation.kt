@@ -178,7 +178,10 @@ class RideNaviPresentation(
                 locationContainer?.bringToFront()
             }
         }
-        clockView?.bringToFront()
+        clockView?.visibility = if (nextMode.showOfficialNavigation) View.GONE else View.VISIBLE
+        if (nextMode.showOfficialNavigation.not()) {
+            clockView?.bringToFront()
+        }
     }
 
     private fun startClock() {

@@ -7,16 +7,16 @@ package com.gtapp.gtmap
 
 import android.content.Context
 import android.os.Bundle
+import android.view.View
 import android.widget.TextView
+import com.gtapp.gtmap.core.GtLog
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.MapView
-import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.CameraPosition
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
-import com.amap.api.maps.model.Marker
-import com.amap.api.maps.model.MarkerOptions
+import com.amap.api.maps.model.MyLocationStyle
 import com.amap.api.navi.model.AMapNaviLocation
 import com.amap.api.navi.model.AMapNaviPath
 import com.amap.api.navi.model.NaviInfo
@@ -51,7 +51,6 @@ class SecondaryLocationViewHost(
     private var lastRouteSignature: List<Pair<Int, Long>> = emptyList()
     private var lastSelectedRouteId: Int? = null
     private var lastOverviewSignature: String? = null
-    private var locationMarker: Marker? = null
     private var lastCameraTarget: LatLng? = null
     private var lastCameraBearing: Float? = null
 
@@ -92,8 +91,6 @@ class SecondaryLocationViewHost(
         clockJob = null
         scope.cancel()
         clearRouteOverlays()
-        locationMarker?.remove()
-        locationMarker = null
         mapView.onDestroy()
     }
 
@@ -104,6 +101,16 @@ class SecondaryLocationViewHost(
         map.uiSettings.isScaleControlsEnabled = false
         map.uiSettings.isRotateGesturesEnabled = false
         map.uiSettings.isTiltGesturesEnabled = false
+        // Use AMap's official location layer (same as the phone's preview map)
+        // instead of a hand-drawn marker.
+        runCatching {
+            map.myLocationStyle = MyLocationStyle().apply {
+                myLocationType(MyLocationStyle.LOCATION_TYPE_LOCATION_ROTATE_NO_CENTER)
+            }
+            map.isMyLocationEnabled = true
+        }.onFailure {
+            GtLog.w("SecondaryLocation", "enable my-location failed: ${it.message}")
+        }
         AmapBrandingController.hideAuthorizedLogo(map.uiSettings, mapView, "secondary_location")
         map.moveCamera(CameraUpdateFactory.zoomTo(16f))
         applyNightMode(RideNaviSession.displayState.value.isNightMode)
@@ -231,29 +238,9 @@ class SecondaryLocationViewHost(
         followLocation: Boolean,
         rotateMarker: Boolean
     ) {
-        val coord = location?.coord
-        if (coord == null) {
-            locationMarker?.isVisible = false
-            return
-        }
+        val coord = location?.coord ?: return
         val target = LatLng(coord.latitude, coord.longitude)
-        val marker = locationMarker ?: mapView.map.addMarker(
-            MarkerOptions()
-                .position(target)
-                .anchor(0.5f, 0.5f)
-                .setFlat(true)
-                .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
-        )?.also {
-            locationMarker = it
-        }
-        marker ?: return
-        marker.isVisible = true
-        marker.position = target
-        if (rotateMarker) {
-            marker.rotateAngle = normalizeMarkerRotation(location)
-        } else {
-            marker.rotateAngle = 0f
-        }
+        // The location dot itself is rendered by AMap's MyLocationStyle layer.
         if (followLocation) {
             updateCamera(target, location, rotateMarker)
         }
@@ -281,16 +268,19 @@ class SecondaryLocationViewHost(
 
     private fun renderStatus(state: RideNaviUiState) {
         if (state.destination == null) {
-            statusTitleView.text = context.getString(R.string.secondary_idle_location_ready)
-            statusSubtitleView.text = if (state.lastNaviLocation == null) {
-                context.getString(R.string.location_loading)
-            } else {
-                context.getString(R.string.secondary_idle_waiting_navigation)
-            }
+            // Waiting screen shows only the map + clock. The old "当前位置"
+            // status card is intentionally gone.
+            setStatusPanelVisible(false)
             return
         }
+        setStatusPanelVisible(true)
         statusTitleView.text = buildNavigationTitle(state)
         statusSubtitleView.text = buildNavigationSubtitle(state)
+    }
+
+    private fun setStatusPanelVisible(visible: Boolean) {
+        val panel = statusTitleView.parent as? View ?: return
+        panel.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     private fun startClock() {

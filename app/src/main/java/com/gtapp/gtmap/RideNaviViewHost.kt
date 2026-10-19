@@ -308,7 +308,12 @@ class RideNaviViewHost(
         )
         val routePanel = routeInfoView.parent as? ViewGroup
         routePanel?.alpha = if (!hasDestination || shouldShowOverlay) 0f else 1f
-        idleClockView?.visibility = if (hasDestination) View.GONE else View.VISIBLE
+        val navigating = state.naviStarted ||
+            state.isSimulating ||
+            state.routeStatus == RideNaviRouteStatus.Navigating
+        // Waiting screen: clock stays in the top-right corner until navigation
+        // actually starts, then it disappears.
+        idleClockView?.visibility = if (navigating) View.GONE else View.VISIBLE
     }
 
     override fun onNaviBackClick(): Boolean {
