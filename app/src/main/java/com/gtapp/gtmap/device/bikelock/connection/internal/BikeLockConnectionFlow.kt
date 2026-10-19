@@ -131,15 +131,31 @@ internal fun BikeLockCoordinator.connect(
             // protocol-mandated wait between "notify enabled" and the static
             // handshake, so start authentication immediately; the old 500 ms
             // settle delay only made startup slower.
-            val frames = BikeLockProtocol.authenticationFrames(
+            val appFrames = BikeLockProtocol.authenticationFrames(
                 profile = device.profile,
-                systemBonded = mode == BikeLockConnectionMode.SYSTEM
+                systemBonded = false
             )
-            frames.forEachIndexed { index, frame ->
-                if (!connected.write(frame)) {
-                    throw BikeLockGattException("AUTH_WRITE_FAILED", "车锁认证数据发送失败")
+            suspend fun sendAppHandshake() {
+                appFrames.forEachIndexed { index, frame ->
+                    if (!connected.write(frame)) {
+                        throw BikeLockGattException("AUTH_WRITE_FAILED", "车锁认证数据发送失败")
+                    }
+                    if (index < appFrames.lastIndex) delay(500L)
                 }
-                if (index < frames.lastIndex) delay(500L)
+            }
+            if (mode == BikeLockConnectionMode.SYSTEM) {
+                // Protocol v2-6: the system-bond path connects and queries the
+                // device identity directly, without the app handshake.
+                val identity = readDeviceIdentityWithRetries(connected)
+                if (identity == null) {
+                    GtLog.w(
+                        FLOW_TAG,
+                        "system-bond path got no identity reply; falling back to app handshake"
+                    )
+                    sendAppHandshake()
+                }
+            } else {
+                sendAppHandshake()
             }
 
             val cached = savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
@@ -296,11 +312,16 @@ internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnec
     _state.value = _state.value.copy(isRefreshingVehicleState = false)
     if (trackConnectionHealth) {
         consecutiveHealthFailures += 1
-        // Status-query timeouts are not a transport disconnect. The old watchdog
-        // closed a healthy GATT link after ~4 s of missing status replies, which
-        // produced a disconnect/reconnect loop every 5–10 s on unbonded phones.
-        // Only the real onDisconnected callback or a failed GATT session should
-        // tear the connection down.
+        // Status-query timeouts are not an immediate transport disconnect (some
+        // BCMs do not answer every poll), but a long run of silence means the
+        // link is dead — for example after Bluetooth was toggled off/on while
+        // the GATT session object still reports connected. Reconnect so the
+        // "walk into range / radio recovery" path keeps working.
+        if (consecutiveHealthFailures >= PROTOCOL_HEALTH_RECONNECT_THRESHOLD) {
+            consecutiveHealthFailures = 0
+            handleConnectionLost("连续 ${PROTOCOL_HEALTH_RECONNECT_THRESHOLD} 次状态查询无回复（错误代码：PROTOCOL_NO_RESPONSE）")
+            return false
+        }
         GtLog.w(FLOW_TAG, "vehicle state query timeout failures=$consecutiveHealthFailures address=${active.address}")
     }
     return false

@@ -12,7 +12,9 @@
 
 package com.gtapp.gtmap.device.bikelock.connection.internal
 
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -57,6 +59,7 @@ internal object BikeLockCoordinator {
     internal lateinit var store: BikeLockSessionDeviceCache
     internal var scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var scanJob: Job? = null
+    private var bluetoothStateReceiver: BroadcastReceiver? = null
     internal var identityRefreshJob: Job? = null
     internal var vehicleStateMonitorJob: Job? = null
     internal var connectionWatchdogJob: Job? = null
@@ -115,6 +118,10 @@ internal object BikeLockCoordinator {
     internal const val RECONNECT_INTERVAL_MS = 300L
     internal const val RECONNECT_GATT_TIMEOUT_MS = 1_700L
     internal const val HEALTH_RESPONSE_TIMEOUT_MS = 800L
+    // 8 polls × 2 s ≈ 16 s of complete protocol silence. At that point the GATT
+    // object can still claim "connected" after a radio toggle, so force a clean
+    // reconnect instead of showing a permanently fake online state.
+    internal const val PROTOCOL_HEALTH_RECONNECT_THRESHOLD = 8
     internal const val HEALTH_DISCONNECT_TIMEOUT_MS = 4_000L
     internal const val VEHICLE_STATE_POLL_INTERVAL_MS = 2_000L
     // Bluetooth remains the primary channel for a full two seconds. The fallback
@@ -136,6 +143,59 @@ internal object BikeLockCoordinator {
         // are read-only during startup; callers that explicitly support the
         // retired settings flow may opt in with persistLegacy=true.
         syncBondedLocksToGarage(persistLegacy = false)
+        registerBluetoothStateReceiver()
+    }
+
+    /**
+     * If Bluetooth is toggled off/on while the app stays in the foreground,
+     * resume the retry loop instead of waiting for the next activity restart.
+     * This is the "open the app at 100 m, then walk into range" scenario.
+     */
+    fun onBluetoothEnabled() {
+        if (!initialized) return
+        val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
+        if (runCatching { adapter?.isEnabled == true }.getOrDefault(false).not()) return
+        if (_state.value.isReady) return
+        val active = _state.value.activeDevice
+        if (active == null) {
+            autoConnectLatest()
+            return
+        }
+        if (connectionJob?.isActive == true) return
+        if (reconnectJob?.isActive == true) return
+        GtLog.i("BikeLockTarget", "bluetooth enabled, resuming reconnect address=${active.address}")
+        scheduleReconnect(active)
+    }
+
+    private fun registerBluetoothStateReceiver() {
+        if (bluetoothStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context, intent: Intent) {
+                if (intent.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+                when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                    BluetoothAdapter.STATE_ON -> onBluetoothEnabled()
+                    BluetoothAdapter.STATE_OFF -> GtLog.w("BikeLockTarget", "bluetooth disabled; reconnect pauses")
+                }
+            }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(
+                    receiver,
+                    IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                context.registerReceiver(
+                    receiver,
+                    IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                )
+            }
+        }.onSuccess {
+            bluetoothStateReceiver = receiver
+        }.onFailure {
+            GtLog.w("BikeLockTarget", "register bluetooth state receiver failed: ${it.message}")
+        }
     }
 
     /** Controls whether compatibility preference writes are allowed for the next operation. */
@@ -353,9 +413,9 @@ internal object BikeLockCoordinator {
         val bluetoothDevice = runCatching {
             context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.getRemoteDevice(selected.address)
         }.getOrNull() ?: return
-        val systemConnected = systemTransportProvider.isConnected(selected.address)
-        val bonded = isSystemBonded(selected.address)
         val mode = sessionConnectionMode(selected.address)
+        val bonded = isSystemBonded(selected.address)
+        val systemConnected = mode == BikeLockConnectionMode.SYSTEM
         val existing = connectionLease
         val sameTarget = existing?.address.equals(selected.address, ignoreCase = true)
         val alreadyActive = _state.value.status in setOf(
@@ -797,6 +857,52 @@ internal fun BikeLockCoordinator.isSystemBonded(address: String): Boolean {
     }.getOrDefault(false)
 }
 
+internal const val HID_HOST_PROFILE = 4
+
+/**
+ * "System already connected" must reflect what the user sees in Android's
+ * Bluetooth settings. A bonded lock exposes HID over GATT (Hogp) alongside the
+ * vendor GATT service, so checking only BluetoothProfile.GATT reports false
+ * even while the system shows the lock as connected. Check the profiles that
+ * represent a live system link for this device type.
+ */
+internal fun BikeLockCoordinator.isSystemConnected(address: String): Boolean {
+    val manager = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
+        ?: return false
+    val adapter = manager.adapter
+    val gattConnected = runCatching {
+        manager.getConnectedDevices(android.bluetooth.BluetoothProfile.GATT).any {
+            it.address.equals(address, ignoreCase = true)
+        }
+    }.getOrDefault(false)
+    // HID-over-GATT (Hogp) is the "system shows connected" state on many
+    // phones. Some OEMs hide the profile list from third-party apps, so also
+    // consult the per-profile connection state.
+    val hidConnected = runCatching {
+        manager.getConnectedDevices(HID_HOST_PROFILE).any {
+            it.address.equals(address, ignoreCase = true)
+        }
+    }.getOrDefault(false)
+    val hidState = runCatching {
+        adapter?.getProfileConnectionState(HID_HOST_PROFILE)
+    }.getOrNull()
+    // HID_HOST is not visible through getConnectedDevices() on some OEM ROMs,
+    // so ask the device directly. This is a per-device answer, unlike the global
+    // profile state which could belong to another HID device.
+    val deviceConnected = runCatching {
+        val device = adapter?.getRemoteDevice(address) ?: return@runCatching false
+        val method = device.javaClass.getMethod("isConnected")
+        method.invoke(device) as? Boolean ?: false
+    }.getOrDefault(false)
+    val connected = gattConnected || hidConnected || deviceConnected
+    GtLog.i(
+        "BikeLockTarget",
+        "system connection probe address=$address gatt=$gattConnected hid=$hidConnected " +
+            "deviceConnected=$deviceConnected hidState=$hidState connected=$connected"
+    )
+    return connected
+}
+
 /**
  * One-time per app launch, cached per lock address. A = system bonded must be
  * true; B = Android actually reports a live GATT connection. Only then use the
@@ -806,7 +912,7 @@ internal fun BikeLockCoordinator.sessionConnectionMode(address: String): BikeLoc
     val key = address.trim().uppercase()
     sessionConnectionModes[key]?.let { return it }
     val bonded = isSystemBonded(address)
-    val systemConnected = bonded && systemTransportProvider.isConnected(address)
+    val systemConnected = bonded && isSystemConnected(address)
     val mode = if (bonded && systemConnected) {
         BikeLockConnectionMode.SYSTEM
     } else {
