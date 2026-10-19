@@ -242,7 +242,7 @@ internal fun TboxLocationMap(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (expanded) 520.dp else 190.dp)
+            .height(if (expanded) 560.dp else 260.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(if (darkMode) Color(0xFF1A1C20) else Color(0xFFE9EEF5))
     ) {

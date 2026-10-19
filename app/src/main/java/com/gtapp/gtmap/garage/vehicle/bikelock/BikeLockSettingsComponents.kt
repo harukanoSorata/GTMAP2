@@ -463,35 +463,51 @@ internal fun BikeLockReconfigurationRow(
     }
     if (confirm) {
         GtBottomSheet(darkMode = args.darkMode, onDismiss = { confirm = false }) {
-            Text(label, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(
-                text = "此操作会重新配对，并可能覆盖当前已配对的遥控器/NFC。是否继续？",
-                color = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
-                Button(
-                    onClick = { confirm = false },
-                    modifier = Modifier.weight(1f).height(46.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (args.darkMode) Color(0xFF2A2D33) else Color(0xFFF3F4F6),
-                        contentColor = if (args.darkMode) Color.White else Color(0xFF374151),
-                    ),
-                ) { Text("取消", fontWeight = FontWeight.SemiBold) }
-                Button(
-                    onClick = {
-                        confirm = false
-                        args.onSendCommand(command, value)
+                val dialogTitle = when {
+                    label.contains("遥控") -> "重新配置遥控器？"
+                    label.contains("NFC", ignoreCase = true) -> "重新配置 NFC 卡片？"
+                    else -> "$label？"
+                }
+                Text(dialogTitle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (label.contains("NFC", ignoreCase = true)) {
+                        "重新配置会清除当前 NFC 卡片绑定，需要重新贴卡。确定继续吗？"
+                    } else {
+                        "重新配置会清除当前遥控器绑定，需要重新按键配对。确定继续吗？"
                     },
-                    modifier = Modifier.weight(1f).height(46.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
-                ) { Text("确认重配", fontWeight = FontWeight.SemiBold) }
+                    color = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Button(
+                        onClick = { confirm = false },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (args.darkMode) Color(0xFF2A2D33) else Color(0xFFF3F4F6),
+                            contentColor = if (args.darkMode) Color.White else Color(0xFF374151),
+                        ),
+                    ) { Text("取消", fontWeight = FontWeight.SemiBold) }
+                    Button(
+                        onClick = {
+                            confirm = false
+                            args.onSendCommand(command, value)
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                    ) { Text("开始重配", fontWeight = FontWeight.SemiBold) }
+                }
             }
         }
     }

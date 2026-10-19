@@ -147,7 +147,7 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
     val instrumentOnly = args.hasInstrumentModule &&
         !args.hasBikeLockModule &&
         !args.hasTboxModule
-    val mapCardHeight = if (instrumentOnly) 400.dp else 200.dp
+    val mapCardHeight = if (instrumentOnly) 400.dp else if (args.hasTboxModule) 300.dp else 200.dp
 
     Column(
         modifier = bikeLockCardModifier(args.darkMode, padding = PaddingValues(12.dp)),

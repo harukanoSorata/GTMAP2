@@ -153,7 +153,7 @@ internal fun DwBikeLockPageContent(
                     .alpha(barAlpha)
                     .offset(y = barOffsetY)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFFF7F8FA)) // 高级白灰一体成型
+                    .background(if (args.darkMode) Color(0xFF202226) else Color(0xFFF7F8FA))
                     .nightSurfaceBorder(args.darkMode, RoundedCornerShape(24.dp)),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -161,25 +161,26 @@ internal fun DwBikeLockPageContent(
                     DwQuickControlTile(
                         icon = VehicleControlSvg.DoorLock,
                         iconActive = args.doorsLocked == false,
-                        enabled = args.poweredOn != true,
+                        darkMode = args.darkMode,
                         onClick = { args.onSendCommand(0x21, if (args.doorsLocked == false) 0 else 1) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                ControlDivider()
+                ControlDivider(darkMode = args.darkMode)
                 AnimatedControlItem(playEntrance, index = 1, modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DwQuickControlTile(
                         icon = VehicleControlSvg.RearTrunk,
                         iconActive = args.tailgateOpen == true,
+                        darkMode = args.darkMode,
                         onClick = { args.onSendCommand(0x22, 1) },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                ControlDivider()
+                ControlDivider(darkMode = args.darkMode)
                 AnimatedControlItem(playEntrance, index = 2, modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DwQuickControlPlaceholder(Modifier.fillMaxSize())
                 }
-                ControlDivider()
+                ControlDivider(darkMode = args.darkMode)
                 AnimatedControlItem(playEntrance, index = 3, modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DwQuickControlPlaceholder(Modifier.fillMaxSize())
                 }
@@ -189,12 +190,12 @@ internal fun DwBikeLockPageContent(
 }
 
 @Composable
-private fun ControlDivider() {
+private fun ControlDivider(darkMode: Boolean = false) {
     Box(
         modifier = Modifier
             .width(1.dp)
             .fillMaxHeight(0.35f) // 不顶天立地的极细分割线
-            .background(Color.Black.copy(alpha = 0.06f))
+            .background(if (darkMode) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
     )
 }
 
@@ -252,12 +253,32 @@ private fun DwPowerSlideControl(args: BikeLockBrandPageArgs) {
         ),
         label = "vehiclePowerSlideHintProgress",
     )
-    val subtitleColor = Color(0xFF9CA3AF)
+    val subtitleColor = if (args.darkMode) Color(0xFF9CA3AF) else Color(0xFF9CA3AF)
 
-    val trackBgColor by animateColorAsState(targetValue = if (poweredOn) Color(0xFFECFDF5) else Color(0xFFF7F8FA), animationSpec = tween(400), label = "trackColor")
-    val thumbBgColor by animateColorAsState(targetValue = if (poweredOn) Color(0xFF10B981) else Color.White, animationSpec = tween(400), label = "thumbColor")
-    val thumbIconTint by animateColorAsState(targetValue = if (poweredOn) Color.White else Color(0xFF374151), animationSpec = tween(400), label = "iconTint")
-    val thumbBorderColor by animateColorAsState(targetValue = if (poweredOn) Color.Transparent else Color.Black.copy(alpha = 0.08f), animationSpec = tween(400), label = "thumbBorder")
+    val trackBgColor by animateColorAsState(
+        targetValue = when {
+            poweredOn -> Color(0xFF10B981).copy(alpha = 0.22f)
+            args.darkMode -> Color(0xFF202226)
+            else -> Color(0xFFF7F8FA)
+        },
+        animationSpec = tween(400),
+        label = "trackColor",
+    )
+    val thumbBgColor by animateColorAsState(
+        targetValue = if (poweredOn) Color(0xFF10B981) else if (args.darkMode) Color(0xFF374151) else Color.White,
+        animationSpec = tween(400),
+        label = "thumbColor",
+    )
+    val thumbIconTint by animateColorAsState(
+        targetValue = if (poweredOn || args.darkMode) Color.White else Color(0xFF374151),
+        animationSpec = tween(400),
+        label = "iconTint",
+    )
+    val thumbBorderColor by animateColorAsState(
+        targetValue = if (poweredOn) Color.Transparent else if (args.darkMode) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f),
+        animationSpec = tween(400),
+        label = "thumbBorder",
+    )
 
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Spacer(modifier = Modifier.weight(1f))
@@ -323,6 +344,7 @@ private fun DwPowerSlideControl(args: BikeLockBrandPageArgs) {
 private fun DwQuickControlTile(
     icon: VehicleControlSvg?,
     iconActive: Boolean,
+    darkMode: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier
@@ -356,7 +378,7 @@ private fun DwQuickControlTile(
             VehicleControlSvgIcon(
                 icon = icon,
                 active = iconActive,
-                tint = "#111111",
+                tint = if (darkMode) "#F9FAFB" else "#111111",
                 modifier = Modifier
                     .size(38.dp) // 大小适中
                     .scale(iconScale) // 将缩放作用于图标本身

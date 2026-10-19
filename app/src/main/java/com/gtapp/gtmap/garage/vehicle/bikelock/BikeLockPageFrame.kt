@@ -215,7 +215,6 @@ internal fun BikeLockPageFrame(
     val hasVehicleImage = args.hasVehicleControlModule && (vehicleBitmap != null || imageId != 0)
     val showModuleBinding = !args.hasInstrumentModule || !args.hasTboxModule
     val showBikeLockBinding = !args.hasBikeLockModule && (args.hasInstrumentModule || args.hasTboxModule)
-    val hasStickyBindings = showModuleBinding || showBikeLockBinding
 
     @Composable
     fun VehicleImageBlock(
@@ -445,7 +444,7 @@ internal fun BikeLockPageFrame(
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(bottom = (if (args.hideBottomNavigation) 24.dp else 96.dp) + if (hasStickyBindings) 150.dp else 0.dp),
+            .padding(bottom = if (args.hideBottomNavigation) 24.dp else 96.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         Row(
@@ -615,19 +614,6 @@ internal fun BikeLockPageFrame(
                 )
             }
         }
-    }
-
-    if (hasStickyBindings) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .zIndex(6f)
-                .background(if (args.darkMode) Color(0xF2111214) else Color(0xF2FFFFFF))
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
             if (showModuleBinding) {
                 val moduleBindingLabel = when {
                     args.hasTboxModule && !args.hasInstrumentModule -> "扫码绑定仪表到当前车辆"
@@ -676,7 +662,6 @@ internal fun BikeLockPageFrame(
                     Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = subtitleColor, modifier = Modifier.size(18.dp))
                 }
             }
-        }
     }
 
     AnimatedVisibility(
