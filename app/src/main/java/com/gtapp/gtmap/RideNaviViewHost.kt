@@ -584,6 +584,7 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_speed_mode)
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_speed_click_frame)
         hideViewIfPresent(com.amap.api.navi.R.id.sim_speed)
+        shrinkIntersectionView()
         scaleOfficialNaviInfoPanels()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
@@ -602,6 +603,43 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
+    }
+
+    /**
+     * The SDK's zoom-in intersection picture covers too much of the secondary
+     * map. Keep it, but turn it into a small corner thumbnail.
+     */
+    private fun shrinkIntersectionView() {
+        if (!isSecondaryDisplay) return
+        val root = runCatching { naviView.rootView }.getOrNull() ?: naviView
+        val screenWidth = (naviView.width.takeIf { it > 0 } ?: root.width).takeIf { it > 0 } ?: return
+        val targetWidth = (screenWidth * INTERSECTION_WIDTH_RATIO).toInt()
+        val targetHeight = (targetWidth * INTERSECTION_ASPECT_RATIO).toInt()
+        val visited = HashSet<View>()
+        fun walk(view: View) {
+            if (!visited.add(view)) return
+            if (view.javaClass.name.endsWith("ZoomInIntersectionView") &&
+                view.layoutParams != null &&
+                (view.width != targetWidth || view.height != targetHeight)
+            ) {
+                val lp = view.layoutParams
+                lp.width = targetWidth
+                lp.height = targetHeight
+                if (lp is FrameLayout.LayoutParams) {
+                    lp.gravity = Gravity.BOTTOM or Gravity.START
+                    lp.leftMargin = dp(12)
+                    lp.bottomMargin = dp(12)
+                }
+                view.layoutParams = lp
+                view.requestLayout()
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    walk(view.getChildAt(index))
+                }
+            }
+        }
+        walk(root)
     }
 
     private fun startFunnyTurnHints() {
@@ -651,6 +689,7 @@ class RideNaviViewHost(
         lastFunnyHintKey = key
         hint.text = funnyTurnPrompt(naviInfo.iconType)
         hint.visibility = View.VISIBLE
+        hint.bringToFront()
         funnyHintHideJob?.cancel()
         funnyHintHideJob = scope.launch {
             delay(3200L)
@@ -720,6 +759,8 @@ class RideNaviViewHost(
         const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.675f
         const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.5f
+        const val INTERSECTION_WIDTH_RATIO = 0.30f
+        const val INTERSECTION_ASPECT_RATIO = 0.62f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
         val SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS = longArrayOf(0L, 120L, 350L, 900L, 1800L)
