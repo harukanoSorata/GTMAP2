@@ -8,17 +8,14 @@ package com.gtapp.gtmap
 import android.content.Context
 import android.os.Bundle
 import com.gtapp.gtmap.core.GtLog
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.TextView
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
 import com.amap.api.navi.AMapNaviViewOptions
-import com.amap.api.navi.view.TrafficProgressBar
 import com.amap.api.navi.enums.MapStyle
 import com.amap.api.navi.model.AMapNaviLocation
 import kotlinx.coroutines.CoroutineScope
@@ -60,10 +57,6 @@ class RideNaviViewHost(
     private var lastUiNavigating = false
     private var syncJob: Job? = null
     private var lastSecondaryCenterY: Int? = null
-    private var funnyTurnHintView: TextView? = null
-    private var funnyHintHideJob: Job? = null
-    private var lastFunnyHintKey: String? = null
-    private var customTrafficBar: TrafficProgressBar? = null
 
     fun create(savedInstanceState: Bundle?) {
         if (started) {
@@ -83,12 +76,9 @@ class RideNaviViewHost(
         applyInitialViewOptions()
         RideNaviSession.attachView(viewId)
         observeSession()
-        startFunnyTurnHints()
+        startSecondaryTweakLoop()
         syncGpsInfoVisibility(force = true)
         syncCurrentViewState()
-        if (isSecondaryDisplay) {
-            naviView.post { installCustomTrafficBar() }
-        }
         diag("create done")
     }
 
@@ -202,8 +192,9 @@ class RideNaviViewHost(
             options.setRouteListButtonShow(false)
             options.setAutoLockCar(true)
             options.setScreenAlwaysBright(true)
-            // Replaced by the custom tall TrafficProgressBar installed lazily.
-            options.setTrafficBarEnabled(false)
+            // Hide the blue lane-guidance strip; the black turn card is enough.
+            options.setLaneInfoShow(false)
+            options.setTrafficBarEnabled(true)
             optionsChanged = true
         }
         state.naviMode?.let { mode ->
@@ -417,8 +408,9 @@ class RideNaviViewHost(
             options.setRouteListButtonShow(false)
             options.setAutoLockCar(true)
             options.setScreenAlwaysBright(true)
-            // Replaced by the custom tall TrafficProgressBar installed lazily.
-            options.setTrafficBarEnabled(false)
+            // Hide the blue lane-guidance strip; the black turn card is enough.
+            options.setLaneInfoShow(false)
+            options.setTrafficBarEnabled(true)
             optionsChanged = true
         }
         if (optionsChanged) {
@@ -573,7 +565,8 @@ class RideNaviViewHost(
         if (!isSecondaryDisplay) {
             return
         }
-        installCustomTrafficBar()
+        stretchTrafficProgressBar()
+        hideLaneGuidanceByClass()
         hideViewIfPresent(com.amap.api.navi.R.id.exit)
         hideViewIfPresent(com.amap.api.navi.R.id.exit_layout)
         hideViewIfPresent(com.amap.api.navi.R.id.cancel_navi_tv)
@@ -616,55 +609,23 @@ class RideNaviViewHost(
     }
 
     /**
-     * AMap documents TrafficProgressBar as a hostable "lazy" view: the caller
-     * decides its position and size, the SDK keeps it updated. A taller bar
-     * gives the secondary display a longer route overview.
+     * Keep the SDK's built-in route overview bar but make it taller. The
+     * built-in TrafficProgressBar is a normal view; its height can be extended
+     * without replacing the SDK's update pipeline.
      */
-    private fun installCustomTrafficBar() {
-        if (!isSecondaryDisplay || customTrafficBar != null) return
-        val parent = naviView.parent as? ViewGroup ?: return
-        if (parent.height <= 0) return
-        val height = (parent.height * TRAFFIC_BAR_HEIGHT_RATIO).toInt()
-        val bar = TrafficProgressBar(context)
-        val lp = FrameLayout.LayoutParams(
-            dp(14),
-            height,
-            Gravity.END or Gravity.CENTER_VERTICAL,
-        ).apply {
-            rightMargin = dp(8)
-        }
-        parent.addView(bar, lp)
-        runCatching { naviView.setLazyTrafficProgressBarView(bar) }
-        customTrafficBar = bar
-        diag("custom traffic bar installed height=$height")
-    }
-
-    /**
-     * The SDK's zoom-in intersection picture covers too much of the secondary
-     * map. Keep it, but turn it into a small corner thumbnail.
-     */
-    private fun shrinkIntersectionView() {
+    private fun stretchTrafficProgressBar() {
         if (!isSecondaryDisplay) return
         val root = runCatching { naviView.rootView }.getOrNull() ?: naviView
-        val screenWidth = (naviView.width.takeIf { it > 0 } ?: root.width).takeIf { it > 0 } ?: return
-        val targetWidth = (screenWidth * INTERSECTION_WIDTH_RATIO).toInt()
-        val targetHeight = (targetWidth * INTERSECTION_ASPECT_RATIO).toInt()
+        val targetHeight = (root.height * TRAFFIC_BAR_HEIGHT_RATIO).toInt()
+        if (targetHeight <= 0) return
         val visited = HashSet<View>()
         fun walk(view: View) {
             if (!visited.add(view)) return
-            if (view.javaClass.name.endsWith("ZoomInIntersectionView") &&
+            if (view.javaClass.name.endsWith("TrafficProgressBar") &&
                 view.layoutParams != null &&
-                (view.width != targetWidth || view.height != targetHeight)
+                view.layoutParams.height != targetHeight
             ) {
-                val lp = view.layoutParams
-                lp.width = targetWidth
-                lp.height = targetHeight
-                if (lp is FrameLayout.LayoutParams) {
-                    lp.gravity = Gravity.BOTTOM or Gravity.START
-                    lp.leftMargin = dp(12)
-                    lp.bottomMargin = dp(12)
-                }
-                view.layoutParams = lp
+                view.layoutParams = (view.layoutParams).apply { height = targetHeight }
                 view.requestLayout()
             }
             if (view is ViewGroup) {
@@ -676,68 +637,67 @@ class RideNaviViewHost(
         walk(root)
     }
 
-    private fun startFunnyTurnHints() {
+    /** Hide the blue lane-guidance strip even on SDK builds that ignore the option. */
+    private fun hideLaneGuidanceByClass() {
+        if (!isSecondaryDisplay) return
+        val root = runCatching { naviView.rootView }.getOrNull() ?: naviView
+        val visited = HashSet<View>()
+        fun walk(view: View) {
+            if (!visited.add(view)) return
+            val name = view.javaClass.name
+            if (name.endsWith("DriveWayView") || name.endsWith("DirectionView")) {
+                view.visibility = View.GONE
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    walk(view.getChildAt(index))
+                }
+            }
+        }
+        walk(root)
+    }
+
+    /**
+     * The SDK's zoom-in intersection picture covers too much of the secondary
+     * map. Keep it, but scale it down to a bottom-left thumbnail. Using
+     * scaleX/scaleY survives SDK re-layout of the view's layoutParams.
+     */
+    private fun shrinkIntersectionView() {
+        if (!isSecondaryDisplay) return
+        val root = runCatching { naviView.rootView }.getOrNull() ?: naviView
+        val visited = HashSet<View>()
+        fun walk(view: View) {
+            if (!visited.add(view)) return
+            val name = view.javaClass.name
+            if ((name.contains("ZoomInIntersection") || name.contains("CrossDisplay")) &&
+                view.width > 0 && view.height > 0
+            ) {
+                if (view.scaleX != INTERSECTION_SCALE) {
+                    view.pivotX = 0f
+                    view.pivotY = view.height.toFloat()
+                    view.scaleX = INTERSECTION_SCALE
+                    view.scaleY = INTERSECTION_SCALE
+                }
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    walk(view.getChildAt(index))
+                }
+            }
+        }
+        walk(root)
+    }
+
+    private fun startSecondaryTweakLoop() {
         if (!isSecondaryDisplay) return
         scope.launch {
-            RideNaviSession.uiState.collect { state ->
-                updateFunnyTurnHint(state)
+            while (isActive) {
+                if (naviView.width > 0 && naviView.height > 0) {
+                    applySecondaryUiTweaks()
+                }
+                delay(500L)
             }
         }
-    }
-
-    private fun ensureFunnyTurnHint() {
-        if (!isSecondaryDisplay || funnyTurnHintView != null) return
-        val parent = naviView.parent as? ViewGroup ?: return
-        val hint = TextView(context).apply {
-            setTextColor(0xFFFFFFFF.toInt())
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setBackgroundColor(0xCC111827.toInt())
-            visibility = View.GONE
-            isSingleLine = true
-        }
-        val lp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-        ).apply {
-            bottomMargin = dp(48)
-        }
-        parent.addView(hint, lp)
-        funnyTurnHintView = hint
-    }
-
-    private fun updateFunnyTurnHint(state: RideNaviUiState) {
-        if (!isSecondaryDisplay) return
-        ensureFunnyTurnHint()
-        val hint = funnyTurnHintView ?: return
-        val naviInfo = state.naviInfo
-        if (!state.naviStarted || naviInfo == null) {
-            hint.visibility = View.GONE
-            lastFunnyHintKey = null
-            return
-        }
-        val key = "${naviInfo.iconType}:${naviInfo.nextRoadName}"
-        if (key == lastFunnyHintKey && hint.visibility == View.VISIBLE) return
-        lastFunnyHintKey = key
-        hint.text = funnyTurnPrompt(naviInfo.iconType)
-        hint.visibility = View.VISIBLE
-        hint.bringToFront()
-        funnyHintHideJob?.cancel()
-        funnyHintHideJob = scope.launch {
-            delay(3200L)
-            if (lastFunnyHintKey == key) {
-                hint.visibility = View.GONE
-            }
-        }
-    }
-
-    private fun funnyTurnPrompt(iconType: Int): String = when (iconType) {
-        2, 3, 4, 8 -> "前方左转，别拐错啦～"
-        5, 6, 7, 9 -> "前方右转，跟着箭头走就对啦"
-        1 -> "直行，稳住别飘～"
-        else -> "注意看仪表指示，别走神～"
     }
 
     private fun applyFineZoom(zoom: Float) {
@@ -793,8 +753,7 @@ class RideNaviViewHost(
         const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.675f
         const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.5f
-        const val INTERSECTION_WIDTH_RATIO = 0.30f
-        const val INTERSECTION_ASPECT_RATIO = 0.62f
+        const val INTERSECTION_SCALE = 0.42f
         const val TRAFFIC_BAR_HEIGHT_RATIO = 0.78f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
