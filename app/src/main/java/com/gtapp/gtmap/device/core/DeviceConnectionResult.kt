@@ -11,8 +11,6 @@ import com.gtapp.gtmap.device.instrument.pairing.InstrumentQrCodeParser
 import com.gtapp.gtmap.device.tbox.pairing.TboxCodeParser
 import com.gtapp.gtmap.device.tbox.pairing.TboxIdentifier
 import java.util.Locale
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 sealed interface DeviceConnectionResult {
     data class Connected(
@@ -280,17 +278,19 @@ data class DevicePairingRequest(
 
 /**
  * Android/OEM BLE stacks are prone to GATT 133 and callback cross-talk when
- * two modules create a GATT at the same instant. This gate serializes only
- * the connection-establishment critical section; normal LAN and protocol
- * monitoring remain independent.
+ * two modules create a GATT at the same instant. This gate serializes only the
+ * instant `connectGatt` call; it must never cover discovery, authentication or
+ * provisioning waits, otherwise the bike lock and the instrument block each
+ * other instead of connecting concurrently.
  */
 internal object BluetoothOperationGate {
-    private val mutex = Mutex()
+    private val lock = Any()
+
     @Volatile
     var isBusy: Boolean = false
         private set
 
-    suspend fun <T> withConnectionStart(block: suspend () -> T): T = mutex.withLock {
+    fun <T> withConnectionStart(block: () -> T): T = synchronized(lock) {
         isBusy = true
         try {
             block()

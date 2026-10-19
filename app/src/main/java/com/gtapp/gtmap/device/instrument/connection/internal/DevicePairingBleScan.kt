@@ -71,6 +71,7 @@ private const val BLE_TAG = "GtPairing"
 private const val BLE_SCAN_WINDOW_MS = 6000L
 private const val BLE_SCAN_PAUSE_MS = 1000L
 private const val BLE_PROVISION_COOLDOWN_MS = 2000L
+private const val BLE_HANDOVER_GUARD_MS = 15_000L
 
 internal fun DevicePairingCoordinator.startTargetBleScanLoop(
     appContext: Context,
@@ -92,6 +93,15 @@ internal fun DevicePairingCoordinator.startTargetBleScanLoop(
             if (_state.value.status == PairingStatus.DeviceReady) {
                 stopActiveBleScan()
                 delay(BLE_SCAN_PAUSE_MS)
+                continue
+            }
+            // Waiting for the ESP32 to leave BLE and join the hotspot. A second
+            // provisioning pass during this window restarts its Wi-Fi attempt.
+            if (bleHandoverStartedAtMillis > 0L &&
+                System.currentTimeMillis() - bleHandoverStartedAtMillis < BLE_HANDOVER_GUARD_MS
+            ) {
+                stopActiveBleScan()
+                delay(300L)
                 continue
             }
             if (bleProvisioningInFlight) {
@@ -203,6 +213,13 @@ internal fun DevicePairingCoordinator.handleTargetBleScanResult(
     ) {
         return
     }
+    // After the END chunk the instrument switches from BLE to Wi-Fi. Do not
+    // start a second provisioning pass until the handover window expires.
+    if (bleHandoverStartedAtMillis > 0L &&
+        System.currentTimeMillis() - bleHandoverStartedAtMillis < BLE_HANDOVER_GUARD_MS
+    ) {
+        return
+    }
     val now = System.currentTimeMillis()
     if (now - lastBleProvisionAttemptAtMillis < BLE_PROVISION_COOLDOWN_MS) {
         return
@@ -220,25 +237,23 @@ internal fun DevicePairingCoordinator.handleTargetBleScanResult(
         connectionRetryCount = currentConnectionRetryCount(),
     )
     scope.launch {
-        BluetoothOperationGate.withConnectionStart {
-            provisionDeviceOverBle(
-                appContext = appContext,
-                adapter = adapter,
-                payload = payload,
-                hotspotSsid = hotspotSsid,
-                hotspotPassword = hotspotPassword,
-                sessionToken = sessionToken,
-                generation = generation,
-                scannedDevice = result.device,
-            )
-            withTimeoutOrNull(15_000L) {
-                while (isActive && bleProvisioningInFlight) delay(50L)
-            } ?: run {
-                GtLog.w(BLE_TAG, "BLE provisioning gate timeout deviceId=${payload.deviceId} generation=$generation")
-                if (generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
-                    bleProvisioningInFlight = false
-                    stopGatt()
-                }
+        provisionDeviceOverBle(
+            appContext = appContext,
+            adapter = adapter,
+            payload = payload,
+            hotspotSsid = hotspotSsid,
+            hotspotPassword = hotspotPassword,
+            sessionToken = sessionToken,
+            generation = generation,
+            scannedDevice = result.device,
+        )
+        withTimeoutOrNull(15_000L) {
+            while (isActive && bleProvisioningInFlight) delay(50L)
+        } ?: run {
+            GtLog.w(BLE_TAG, "BLE provisioning gate timeout deviceId=${payload.deviceId} generation=$generation")
+            if (generation == activeConnectionGeneration && expectedDeviceId == payload.deviceId) {
+                bleProvisioningInFlight = false
+                stopGatt()
             }
         }
     }
@@ -506,6 +521,7 @@ internal suspend fun DevicePairingCoordinator.provisionDeviceOverBle(
 
 internal fun DevicePairingCoordinator.markBleHandoverWaiting() {
     bleProvisioningInFlight = false
+    bleHandoverStartedAtMillis = System.currentTimeMillis()
     if (_state.value.status == PairingStatus.DeviceReady) {
         GtLog.d(PROVISION_TAG, "Handover wait ignored because device is already ready")
         return
@@ -762,6 +778,37 @@ internal fun DevicePairingCoordinator.startLocalOnlyHotspotCompat(
     callback: WifiManager.LocalOnlyHotspotCallback,
     forcePlainStart: Boolean,
 ) {
+    // Stable credentials let an already-provisioned instrument rejoin the
+    // recreated hotspot without another BLE provisioning pass. The system API
+    // to force SSID/passphrase exists from Android 11; older devices keep the
+    // random LocalOnlyHotspot behaviour.
+    if (!forcePlainStart && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val ssid = fixedHotspotSsid
+        val passphrase = fixedHotspotPassword
+        if (ssid.isNotBlank() && passphrase.isNotBlank()) {
+            val config = buildStableSoftApConfiguration(ssid, passphrase)
+            if (config != null) {
+                runCatching {
+                    wifiManager.startLocalOnlyHotspotWithConfiguration(
+                        config,
+                        { command -> callbackHandler.post(command) },
+                        callback,
+                    )
+                }.onSuccess {
+                    GtLog.i(
+                        PROVISION_TAG,
+                        "LocalOnlyHotspot requested with stable ssid=$ssid band=2.4GHz"
+                    )
+                    return
+                }.onFailure { error ->
+                    GtLog.w(
+                        PROVISION_TAG,
+                        "Stable LocalOnlyHotspot request failed, falling back: ${error.message}"
+                    )
+                }
+            }
+        }
+    }
     if (Build.VERSION.SDK_INT >= 36 && !forcePlainStart) {
         val channels = SparseIntArray().apply {
             put(SoftApConfiguration.BAND_2GHZ, 0)

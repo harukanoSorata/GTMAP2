@@ -31,6 +31,44 @@ import java.util.Locale
 internal fun isLocalOnlyHotspotSupported(): Boolean {
     return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
 }
+
+/**
+ * Builds a stable 2.4GHz SoftApConfiguration using reflection.
+ *
+ * The SDK 36 `android.jar` only exposes a tiny subset of
+ * SoftApConfiguration.Builder (constructor/build/setChannels), while the
+ * runtime methods setSsid/setPassphrase/setBand are public on Android 11+.
+ * Reflection keeps this working across the SDK stub differences and falls back
+ * to the system-generated hotspot when anything is unavailable.
+ */
+internal fun buildStableSoftApConfiguration(
+    ssid: String,
+    passphrase: String,
+): SoftApConfiguration? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    return runCatching {
+        val builder = SoftApConfiguration.Builder()
+        val setSsid = builder.javaClass.methods.firstOrNull {
+            it.name == "setSsid" && it.parameterTypes.size == 1
+        } ?: return null
+        setSsid.invoke(builder, ssid)
+        val securityType = runCatching {
+            SoftApConfiguration::class.java
+                .getField("SECURITY_TYPE_WPA2_PSK")
+                .getInt(null)
+        }.getOrDefault(1)
+        builder.javaClass.methods.firstOrNull {
+            it.name == "setPassphrase" && it.parameterTypes.size == 2
+        }?.invoke(builder, passphrase, securityType)
+        val band2Ghz = runCatching {
+            SoftApConfiguration::class.java.getField("BAND_2GHZ").getInt(null)
+        }.getOrDefault(1)
+        builder.javaClass.methods.firstOrNull {
+            it.name == "setBand" && it.parameterTypes.size == 1
+        }?.invoke(builder, band2Ghz)
+        builder.build()
+    }.getOrNull()
+}
 internal fun unsupportedLocalOnlyHotspotText(): String {
     return "当前手机系统版本过低，APP 本地热点配网需要 Android 8.0 或更高版本"
 }

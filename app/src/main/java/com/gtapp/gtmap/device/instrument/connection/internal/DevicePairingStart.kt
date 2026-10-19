@@ -78,6 +78,7 @@ internal fun DevicePairingCoordinator.startInternal(
     }
     activeConnectionGeneration += 1L
     val generation = activeConnectionGeneration
+    bleHandoverStartedAtMillis = 0L
     GtLog.i(START_TAG, "Start connection generation=$generation deviceId=${payload.deviceId} autoRecovery=$autoRecovery")
     ensureControlListenerStarted()
 
@@ -100,6 +101,19 @@ internal fun DevicePairingCoordinator.startInternal(
         START_TAG,
         "Start provisioning deviceId=${payload.deviceId} wifiMac=${payload.wifiMac} bleMac=${payload.bleMac} auto=$autoRecovery attempt=$autoProvisioningAttempt"
     )
+    val priorEndpoint = remembered.any { it.deviceId.equals(payload.deviceId, ignoreCase = true) }
+    val stableCredentials = InstrumentLocalHotspotCredentials.ensure(appContext)
+    fixedHotspotSsid = stableCredentials.first
+    fixedHotspotPassword = stableCredentials.second
+    val bleScanGraceMs = when {
+        autoRecovery -> BLE_RECOVERY_GRACE_MS
+        // Fixed hotspot credentials (and therefore silent Wi-Fi rejoin) are
+        // only available from Android 13. On older systems the hotspot SSID is
+        // random, so waiting before BLE provisioning would only slow startup.
+        priorEndpoint && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+            HOTSPOT_REJOIN_GRACE_MS
+        else -> 0L
+    }
     val wifiManager = appContext.getSystemService(WifiManager::class.java)
     if (wifiManager == null) {
         emitError(payload, "手机无线网络服务不可用，无法创建本地热点")
@@ -170,7 +184,7 @@ internal fun DevicePairingCoordinator.startInternal(
             hotspotSsid = reusableHotspotSsid,
             hotspotPassword = reusableHotspotPassword,
             sessionToken = expectedSessionToken.orEmpty(),
-            bleScanDelayMs = if (autoRecovery) BLE_RECOVERY_GRACE_MS else 0L,
+            bleScanDelayMs = bleScanGraceMs,
         )
         return
     }
@@ -230,7 +244,7 @@ internal fun DevicePairingCoordinator.startInternal(
                         hotspotSsid = hotspotSsid,
                         hotspotPassword = hotspotPassword,
                         sessionToken = expectedSessionToken.orEmpty(),
-                        bleScanDelayMs = if (autoRecovery) BLE_RECOVERY_GRACE_MS else 0L,
+                        bleScanDelayMs = bleScanGraceMs,
                     )
                 }
 

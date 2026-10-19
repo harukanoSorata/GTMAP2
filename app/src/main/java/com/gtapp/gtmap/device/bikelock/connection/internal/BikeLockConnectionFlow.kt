@@ -130,6 +130,11 @@ internal fun BikeLockCoordinator.connect(
                 }
             }
             _state.value = _state.value.copy(status = BikeLockStatus.Authenticating)
+            // The direct-fallback protocol is: static handshake first, wait
+            // 500 ms, then the dynamic time-based handshake. There is no
+            // protocol-mandated wait between "notify enabled" and the static
+            // handshake, so start authentication immediately; the old 500 ms
+            // settle delay only made startup slower.
             val frames = BikeLockProtocol.authenticationFrames(
                 profile = device.profile,
                 systemBonded = useSystemConnectionAuthentication
@@ -138,7 +143,7 @@ internal fun BikeLockCoordinator.connect(
                 if (!connected.write(frame)) {
                     throw BikeLockGattException("AUTH_WRITE_FAILED", "车锁认证数据发送失败")
                 }
-                if (index < frames.lastIndex) delay(180L)
+                if (index < frames.lastIndex) delay(500L)
             }
 
             val cached = savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
@@ -295,12 +300,12 @@ internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnec
     _state.value = _state.value.copy(isRefreshingVehicleState = false)
     if (trackConnectionHealth) {
         consecutiveHealthFailures += 1
-        val silentFor = SystemClock.elapsedRealtime() - lastHealthyResponseAt
-        if (consecutiveHealthFailures >= 3 ||
-            (consecutiveHealthFailures >= 2 && silentFor >= HEALTH_DISCONNECT_TIMEOUT_MS)
-        ) {
-            handleConnectionLost("车锁状态查询连续超时（错误代码：PROTOCOL_HEALTH_TIMEOUT）")
-        }
+        // Status-query timeouts are not a transport disconnect. The old watchdog
+        // closed a healthy GATT link after ~4 s of missing status replies, which
+        // produced a disconnect/reconnect loop every 5–10 s on unbonded phones.
+        // Only the real onDisconnected callback or a failed GATT session should
+        // tear the connection down.
+        GtLog.w(FLOW_TAG, "vehicle state query timeout failures=$consecutiveHealthFailures address=${active.address}")
     }
     return false
 }
@@ -330,8 +335,11 @@ internal fun BikeLockCoordinator.startVehicleStateMonitor(address: String) {
             if (!current.isReady || current.activeDevice?.address?.equals(address, ignoreCase = true) != true) {
                 return@launch
             }
-            if (SystemClock.elapsedRealtime() - lastHealthyResponseAt >= HEALTH_DISCONNECT_TIMEOUT_MS) {
-                handleConnectionLost("车锁状态查询超过4秒没有回复（错误代码：PROTOCOL_HEALTH_TIMEOUT）")
+            // Do not infer a transport disconnect from protocol silence. Some
+            // BCM firmwares accept a connection but do not answer every poll;
+            // actual disconnects are delivered by BikeLockGattClient.
+            if (session?.isConnected != true) {
+                handleConnectionLost("车锁蓝牙连接已断开（错误代码：GATT_DISCONNECTED）")
                 return@launch
             }
         }
@@ -367,6 +375,9 @@ internal fun BikeLockCoordinator.recordReceivedFrame(frame: ByteArray) {
     val message = "RX  ${frame.toHexLog()}（$meaning）"
     GtLog.d("BikeLockWire", message)
     appendCommunicationLog(message)
+    BikeLockProtocol.parseModuleConfigReply(frame)?.let { (command, success) ->
+        resolveModuleAck(command, success)
+    }
     applyRealtimeVehicleState(frame)
     applyCommandAcknowledgement(frame)
 }
@@ -391,6 +402,16 @@ internal fun BikeLockCoordinator.applyRealtimeVehicleState(frame: ByteArray) {
             parsed.doorsLocked ?: _state.value.doorsLocked
         },
         armed = parsed.armed ?: _state.value.armed,
+        shakeLevel = parsed.shakeLevel ?: _state.value.shakeLevel,
+        autoSensingLevel = parsed.autoSensingLevel ?: _state.value.autoSensingLevel,
+        alarmEnabled = parsed.alarmEnabled ?: _state.value.alarmEnabled,
+        autoLockEnabled = parsed.autoLockEnabled ?: _state.value.autoLockEnabled,
+        leavePowerOff = parsed.leavePowerOff ?: _state.value.leavePowerOff,
+        vibrationScanEnabled = parsed.vibrationScanEnabled ?: _state.value.vibrationScanEnabled,
+        batteryVoltage = parsed.batteryVoltage ?: _state.value.batteryVoltage,
+        tpmsPressure = parsed.tpmsPressure ?: _state.value.tpmsPressure,
+        tpmsRaw = parsed.tpmsRaw ?: _state.value.tpmsRaw,
+        hostSettingsLoaded = parsed.hasHostSettings || _state.value.hostSettingsLoaded,
         isRefreshingVehicleState = false
     )
 }
@@ -399,7 +420,9 @@ internal fun BikeLockCoordinator.applyCommandAcknowledgement(frame: ByteArray) {
     if (frame.size != 5 || (frame[0].toInt() and 0xff) != 0x05 ||
         (frame[2].toInt() and 0xff) != 0x01 || (frame[4].toInt() and 0xff) != 0x0a) return
     val command = frame[1].toInt() and 0xff
-    if ((frame[3].toInt() and 0xff) != 0x01) {
+    val ackSuccess = (frame[3].toInt() and 0xff) == 0x01
+    resolveSettingAck(command, ackSuccess)
+    if (!ackSuccess) {
         pendingStateByCommand.remove(command)
         return
     }

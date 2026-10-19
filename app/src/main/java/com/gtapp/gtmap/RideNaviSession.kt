@@ -17,7 +17,6 @@ import com.amap.api.navi.SimpleNaviListener
 import com.amap.api.navi.enums.AMapNaviViewShowMode
 import com.amap.api.navi.enums.NaviType
 import com.amap.api.navi.enums.TransportType
-import com.amap.api.navi.enums.TravelStrategy
 import com.amap.api.navi.model.AMapCalcRouteResult
 import com.amap.api.navi.model.AMapNaviLocation
 import com.amap.api.navi.model.AMapNaviPath
@@ -69,7 +68,9 @@ object RideNaviSession {
                 navi.setIsNaviTravelView(true)
                 navi.addAMapNaviListener(naviListener)
                 navi.setUseInnerVoice(true, true)
-                navi.setTravelInfo(AMapTravelInfo(TransportType.Ride))
+                // 当前使用免费标准驾车算路（不走高速）作为摩托导航的临时方案。
+                // 摩托车专属算路开通后，再恢复 AMapCarInfo(carType=11) + MOTOR_MULTIPLE_DEFAULT。
+                navi.setTravelInfo(AMapTravelInfo(TransportType.Drive))
                 aMapNavi = navi
             }
             _uiState.value = _uiState.value.copy(initFailed = false)

@@ -15,12 +15,10 @@ import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.SimpleNaviListener
 import com.amap.api.navi.enums.AMapNaviViewShowMode
 import com.amap.api.navi.enums.NaviType
-import com.amap.api.navi.enums.TransportType
-import com.amap.api.navi.enums.TravelStrategy
+import com.amap.api.navi.enums.PathPlanningStrategy
 import com.amap.api.navi.model.AMapCalcRouteResult
 import com.amap.api.navi.model.AMapNaviLocation
 import com.amap.api.navi.model.AMapNaviPath
-import com.amap.api.navi.model.AMapTravelInfo
 import com.amap.api.navi.model.NaviInfo
 import com.amap.api.navi.model.NaviLatLng
 import com.amap.api.navi.model.NaviPoi
@@ -71,7 +69,7 @@ internal fun RideNaviSession.requestRouteIfPossible() {
     activeRouteAttemptId = attemptId
     // 体检打点：记录每次真实发给高德 SDK 的算路请求，方便和回调/errorCode 对齐。
     diag(
-        "routeRequest#$attemptId start strategy=MULTIPLE from=${formatLatLng(fromPoi.coordinate)} " +
+        "routeRequest#$attemptId start strategy=DRIVING_MULTIPLE_ROUTES_AVOID_HIGHSPEED from=${formatLatLng(fromPoi.coordinate)} " +
             "to=${formatLatLng(destination)} location=${locationDiagnostic(naviLocation)}"
     )
     _uiState.value = state.copy(
@@ -82,19 +80,32 @@ internal fun RideNaviSession.requestRouteIfPossible() {
         selectedRouteId = null,
         initFailed = false
     )
-    val success = runCatching {
-        navi.calculateRideRoute(fromPoi, toPoi, TravelStrategy.MULTIPLE)
+    val success =  runCatching {
+        navi.calculateDriveRoute(
+            fromPoi,
+            toPoi,
+            emptyList<NaviPoi>(),
+            PathPlanningStrategy.DRIVING_MULTIPLE_ROUTES_AVOID_HIGHSPEED,
+        )
     }.onFailure { error ->
-        diag("routeRequest#$attemptId calculateRideRoute MULTIPLE threw ${error.javaClass.simpleName}:${error.message}")
+        diag("routeRequest#$attemptId calculateDriveRoute AVOID_HIGHSPEED threw ${error.javaClass.simpleName}:${error.message}")
     }.getOrDefault(false)
-    diag("routeRequest#$attemptId calculateRideRoute MULTIPLE returned=$success")
+    diag("routeRequest#$attemptId calculateDriveRoute AVOID_HIGHSPEED returned=$success")
     if (!success) {
-        val fallback = runCatching { navi.calculateRideRoute(destination) }
+        val fromLatLng = NaviLatLng(fromPoi.coordinate.latitude, fromPoi.coordinate.longitude)
+        val toLatLng = NaviLatLng(destination.latitude, destination.longitude)
+        val fallback = runCatching {
+            navi.calculateDriveRoute(
+                listOf(fromLatLng),
+                listOf(toLatLng),
+                PathPlanningStrategy.DRIVING_MULTIPLE_ROUTES_AVOID_HIGHSPEED,
+            )
+        }
             .onFailure { error ->
-                diag("routeRequest#$attemptId calculateRideRoute latLngFallback threw ${error.javaClass.simpleName}:${error.message}")
+                diag("routeRequest#$attemptId calculateDriveRoute latLngFallback threw ${error.javaClass.simpleName}:${error.message}")
             }
             .getOrDefault(false)
-        diag("routeRequest#$attemptId calculateRideRoute latLngFallback returned=$fallback")
+        diag("routeRequest#$attemptId calculateDriveRoute latLngFallback returned=$fallback")
         if (!fallback) {
             diag("routeRequest#$attemptId failed before callback both request methods returned false")
             activeRouteAttemptId = null

@@ -14,6 +14,7 @@ object GeneralSettings {
     private const val KEY_ADVANCED_OPTIONS_UNLOCKED = "advanced_options_unlocked"
     private const val KEY_SHOW_BIKE_LOCK_COMMUNICATION_LOGS = "show_bike_lock_communication_logs"
     private const val KEY_EXPERIENCE_PLAN_ENABLED = "experience_plan_enabled"
+    private const val KEY_OPEN_LAST_VEHICLE_ON_LAUNCH = "open_last_vehicle_on_launch"
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -72,6 +73,19 @@ object GeneralSettings {
         context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_EXPERIENCE_PLAN_ENABLED, enabled)
+            .apply()
+    }
+
+    /** 启动后是否直接进入上次使用的车辆容器；默认开启。 */
+    fun isOpenLastVehicleOnLaunchEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_OPEN_LAST_VEHICLE_ON_LAUNCH, true)
+    }
+
+    fun setOpenLastVehicleOnLaunchEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OPEN_LAST_VEHICLE_ON_LAUNCH, enabled)
             .apply()
     }
 

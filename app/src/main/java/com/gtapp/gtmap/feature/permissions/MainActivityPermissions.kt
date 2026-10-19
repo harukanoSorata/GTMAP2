@@ -754,7 +754,7 @@ internal fun MainActivity.showLocationPermissionPrompt(onRequest: (() -> Unit)? 
     showPrompt(
         AppPromptState(
             title = "需要定位权限",
-            message = "没有定位权限时，地图无法定位当前位置，也不能正常规划和开始骑行导航。",
+            message = "没有定位权限时，地图无法定位当前位置，也不能正常规划和开始摩托导航。",
             tone = AppPromptTone.Warning,
             confirmLabel = if (openSettings) "去设置" else "开启权限",
             dismissLabel = "稍后",

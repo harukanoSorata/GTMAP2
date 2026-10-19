@@ -247,15 +247,22 @@ class CloudVehicleRepository(
             require(vehicleIds.add(vehicleId)) { "服务器返回了重复车辆 id" }
                 val displayCode = value.optString("displayCode").trim()
             require(displayCode.isNotEmpty()) { "服务器返回的车辆缺少编号" }
+            // The server snapshot replaces the local vehicle rows on every
+            // sync. Preserve local-only usage metadata, otherwise the garage
+            // loses "上次使用" and the next launch can no longer pick the
+            // vehicle that was used last.
+            val previousVehicle = previous.vehicles.firstOrNull {
+                it.id == vehicleId || it.serverVehicleId == vehicleId
+            }
             vehicles += VehicleEntity(
                 id = vehicleId,
                 accountId = accountId,
                 displayCode = displayCode,
                 displayName = value.optString("displayName").takeIf { it.isNotBlank() },
                 profileKey = value.optString("profileKey").takeIf { it.isNotBlank() },
-                createdAt = now,
+                createdAt = previousVehicle?.createdAt ?: now,
                 updatedAt = value.optLong("updatedAt", now),
-                lastUsedAt = null,
+                lastUsedAt = previousVehicle?.lastUsedAt,
                 serverVehicleId = vehicleId,
                 syncState = "SYNCED",
                 lastServerSyncAt = now,

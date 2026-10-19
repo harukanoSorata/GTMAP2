@@ -34,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
@@ -218,29 +218,6 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
             }
         }
 
-        if (args.hasTboxModule) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("4G/GPS 车辆定位", color = titleColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(modifier = Modifier.weight(1f))
-                TextButton(
-                    onClick = args.onRefreshTboxLocation,
-                    enabled = !args.tboxLocationRefreshing,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text(
-                        text = if (args.tboxLocationRefreshing) "查询中…" else "查询位置",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 3.dp),
-                    )
-                }
-            }
-        }
-
         // 主展示区域：底层为地图，搜索后搜索列表覆盖地图直到卡片底部
         Box(
             modifier = Modifier
@@ -257,6 +234,7 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
                     userLocation = args.currentLocation,
                     lastUpdatedAt = args.tboxLocationUpdatedAt,
                     refreshing = args.tboxLocationRefreshing,
+                    onRefreshLocation = args.onRefreshTboxLocation,
                 )
             } else {
                 InstrumentNavigationMap(
@@ -303,10 +281,12 @@ internal fun InstrumentNavigationCard(args: BikeLockBrandPageArgs) {
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 contentPadding = PaddingValues(vertical = 4.dp)
                             ) {
-                                items(
+                                itemsIndexed(
                                     items = args.instrumentSearchResults,
-                                    key = { it.address.ifBlank { "${it.name}:${it.lat}:${it.lng}" } },
-                                ) { item ->
+                                    key = { index, item ->
+                                        "$index:${item.name}:${item.lat}:${item.lng}:${item.address}"
+                                    },
+                                ) { _, item ->
                                     val isSelected = item == args.selectedInstrumentDestination
                                     Row(
                                         modifier = Modifier

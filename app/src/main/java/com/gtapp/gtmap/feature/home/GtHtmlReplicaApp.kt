@@ -157,8 +157,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -180,6 +181,11 @@ import com.gtapp.gtmap.ota.OtaUpdateStage
 import com.gtapp.gtmap.ota.OtaUpdateUiState
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxStatus
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxUiState
+import com.gtapp.gtmap.device.tbox.domain.TboxHostSettings
+import com.gtapp.gtmap.garage.vehicle.bikelock.HostSettingsSnapshot
+import com.gtapp.gtmap.garage.vehicle.bikelock.HostSettingsStore
+import com.gtapp.gtmap.garage.vehicle.bikelock.CachedHostSettings
+import com.gtapp.gtmap.garage.vehicle.bikelock.VehicleTelemetry
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockStatus
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockDevice
@@ -228,6 +234,7 @@ import com.gtapp.gtmap.vehicle.runtime.bcm.BcmLockState
 import com.gtapp.gtmap.vehicle.runtime.bcm.BcmPowerState
 import com.gtapp.gtmap.vehicle.runtime.bcm.BcmControlRuntimeBridge
 import com.gtapp.gtmap.vehicle.ui.GarageViewModel
+import com.gtapp.gtmap.vehicle.ui.GarageVehicleSummary
 import com.gtapp.gtmap.garage.GarageScreenReplica
 import com.gtapp.gtmap.garage.GarageVehicleUi
 import com.gtapp.gtmap.garage.navigation.SystemCapabilityInspector
@@ -236,8 +243,64 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import com.gtapp.gtmap.vehicle.ui.GarageUiState
+
+private fun TboxHostSettings.toHostSettingsSnapshot(): HostSettingsSnapshot =
+    HostSettingsSnapshot(
+        shakeLevel = shakeLevel,
+        autoSensingLevel = autoSensingLevel,
+        alarmEnabled = alarmEnabled,
+        autoLockEnabled = autoLockEnabled,
+        leavePowerOff = leavePowerOff,
+        vibrationScanEnabled = vibrationScanEnabled,
+    )
+
+private data class TboxPairingHint(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+)
+
+private fun tboxQueryTitle(method: String): String = when (method) {
+    "queryShakeLevel" -> "4G/GPS 模块 震动灵敏度"
+    "queryAutoSensingLevel" -> "4G/GPS 模块 自动感应等级"
+    "queryAlarmState" -> "4G/GPS 模块 防盗报警状态"
+    "queryAutoLockState" -> "4G/GPS 模块 离开锁车状态"
+    "queryInductionType" -> "4G/GPS 模块 感应类型"
+    "queryVibrationScanState" -> "4G/GPS 模块 震动扫描状态"
+    else -> "4G/GPS 模块 状态"
+}
+
+private fun tboxPairingHint(method: String): TboxPairingHint = when (method) {
+    "pairRemoteKey" -> TboxPairingHint(
+        title = "配对遥控器",
+        message = "将让主机进入遥控器配对模式。请保持车辆通电，然后按遥控器配对键。",
+        confirmLabel = "开始配对",
+    )
+    "pairNfc" -> TboxPairingHint(
+        title = "配对 NFC 卡片",
+        message = "将让主机进入 NFC 学习模式。请把 NFC 卡片贴近主机感应区域。",
+        confirmLabel = "开始配对",
+    )
+    "startPairing" -> TboxPairingHint(
+        title = "开始配对流程",
+        message = "将启动主机配对流程，请按后续提示操作遥控器或 NFC 卡片。",
+        confirmLabel = "开始",
+    )
+    "clearPairing" -> TboxPairingHint(
+        title = "取消配对流程",
+        message = "将清除当前配对流程，未完成的配对数据会被放弃。",
+        confirmLabel = "取消配对",
+    )
+    "completePairing" -> TboxPairingHint(
+        title = "完成配对流程",
+        message = "确认遥控器或 NFC 卡片已经完成配对？",
+        confirmLabel = "完成配对",
+    )
+    else -> TboxPairingHint("配对", "确定执行该配对操作？", "确定")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -414,6 +477,11 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     LaunchedEffect(accountScope, selectedGarageVehicle?.tboxModuleId) {
         persistedTboxSnapshot = selectedGarageVehicle?.tboxModuleId?.let { vehicleRepository.tboxSnapshot(it) }
     }
+    LaunchedEffect(selectedTboxDevice?.locationUpdatedAt) {
+        if (selectedTboxDevice?.locationUpdatedAt != null) {
+            persistedTboxSnapshot = selectedGarageVehicle?.tboxModuleId?.let { vehicleRepository.tboxSnapshot(it) }
+        }
+    }
     val selectedInstrumentRuntime = selectedGarageVehicle?.instrumentModuleId?.let { moduleId ->
         vehicleRuntimeStates[selectedVehicleId]?.moduleStates?.get(moduleId)
     }
@@ -440,6 +508,96 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     var pendingVehicleNaming by remember { mutableStateOf<VehicleBindingOutcome?>(null) }
     var activeSavedPlaceCategory by remember { mutableStateOf<SavedPlaceCategory?>(null) }
     var showPermissionManager by rememberSaveable { mutableStateOf(false) }
+    val cachedHostSettings = remember(selectedVehicleId) {
+        selectedVehicleId?.let { HostSettingsStore.load(context, it) } ?: CachedHostSettings()
+    }
+    var hostSettings by remember(selectedVehicleId) { mutableStateOf(cachedHostSettings.values) }
+    var hostSettingsLastSetAt by remember(selectedVehicleId) { mutableStateOf(cachedHostSettings.lastSetAt) }
+    var hostSettingsLastUpdatedAt by remember(selectedVehicleId) { mutableStateOf(cachedHostSettings.lastUpdatedAt) }
+    var hostSettingFailures by remember(selectedVehicleId) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var hostSettingsLoading by remember(selectedVehicleId) { mutableStateOf(false) }
+    var vehicleTelemetry by remember(selectedVehicleId) { mutableStateOf(VehicleTelemetry()) }
+    fun applyQueriedHostSettings(snapshot: HostSettingsSnapshot) {
+        val at = System.currentTimeMillis()
+        hostSettings = snapshot
+        hostSettingsLastUpdatedAt = at
+        selectedVehicleId?.let { vehicleId ->
+            HostSettingsStore.saveAll(context, vehicleId, snapshot, at, hostSettingsLastSetAt)
+        }
+    }
+    fun applyLocalHostSetting(command: Int, value: Int) {
+        val current = hostSettings
+        val updated = when (command) {
+            0x31 -> current.copy(shakeLevel = value.coerceIn(0, 3))
+            0x32 -> current.copy(autoSensingLevel = value.coerceIn(0, 4))
+            0x33 -> current.copy(alarmEnabled = value != 0)
+            0x36 -> current.copy(autoLockEnabled = value != 0)
+            0x37 -> current.copy(leavePowerOff = value != 0)
+            0x38 -> current.copy(vibrationScanEnabled = value != 0)
+            else -> current
+        }
+        hostSettings = updated
+        selectedVehicleId?.let { vehicleId ->
+            HostSettingsStore.saveAll(
+                context,
+                vehicleId,
+                updated,
+                hostSettingsLastUpdatedAt,
+                hostSettingsLastSetAt,
+            )
+        }
+    }
+    var autoTboxProbedVehicle by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedVehicleId, selectedTboxDevice?.online) {
+        val vehicleId = selectedVehicleId ?: return@LaunchedEffect
+        if (selectedTboxDevice?.online != true || autoTboxProbedVehicle == vehicleId) return@LaunchedEffect
+        autoTboxProbedVehicle = vehicleId
+        uiScope.launch {
+            // 打开 APP 后主动拿到位置、主机设置、主机状态、胎压和电压，避免用户再手动点查询。
+            tboxRuntimeAdapter.refreshLocation(accountScope, vehicleId)
+            tboxRuntimeAdapter.pollHostStatus(accountScope, vehicleId)
+            tboxRuntimeAdapter.queryHostSettingsSnapshot(accountScope, vehicleId)
+                .onSuccess { snapshot -> applyQueriedHostSettings(snapshot.toHostSettingsSnapshot()) }
+            val statusJson = tboxRuntimeAdapter.queryHostStatus(accountScope, vehicleId)
+                .getOrNull()
+                ?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            val tpmsJson = tboxRuntimeAdapter.queryTpms(accountScope, vehicleId)
+                .getOrNull()
+                ?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+            vehicleTelemetry = VehicleTelemetry(
+                tirePressure = tpmsJson?.optInt("pressure", 0)?.takeIf { it > 0 }?.toString(),
+                voltage = statusJson?.optDouble("batteryVoltage", Double.NaN)
+                    ?.takeIf { !it.isNaN() }
+                    ?.let { String.format(Locale.US, "%.1f V", it) },
+            )
+        }
+    }
+    var autoBleProbedAddress by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(
+        bikeLockState.hostSettingsLoaded,
+        bikeLockState.shakeLevel,
+        bikeLockState.autoSensingLevel,
+        bikeLockState.alarmEnabled,
+        bikeLockState.autoLockEnabled,
+        bikeLockState.leavePowerOff,
+        bikeLockState.vibrationScanEnabled,
+    ) {
+        if (!bikeLockState.hostSettingsLoaded) return@LaunchedEffect
+        val snapshot = HostSettingsSnapshot(
+            shakeLevel = bikeLockState.shakeLevel ?: 0,
+            autoSensingLevel = bikeLockState.autoSensingLevel ?: 2,
+            alarmEnabled = bikeLockState.alarmEnabled == true,
+            autoLockEnabled = bikeLockState.autoLockEnabled == true,
+            leavePowerOff = bikeLockState.leavePowerOff == true,
+            vibrationScanEnabled = bikeLockState.vibrationScanEnabled == true,
+        )
+        val at = System.currentTimeMillis()
+        hostSettings = snapshot
+        hostSettingsLastUpdatedAt = at
+        selectedVehicleId?.let { vehicleId ->
+            HostSettingsStore.saveAll(context, vehicleId, snapshot, at, hostSettingsLastSetAt)
+        }
+    }
 
     LaunchedEffect(accountScope, isAuthenticated) {
         vehicleSession.switchAccount(accountScope)
@@ -495,11 +653,78 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         ?.let { id -> garageState.vehicles.firstOrNull { it.id == id } }
         ?: garageState.vehicles.maxByOrNull { it.lastUsedAt ?: Long.MIN_VALUE }
 
+    var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
+    var showAppSettings by rememberSaveable { mutableStateOf(false) }
+    var openLastVehicleOnLaunch by remember {
+        mutableStateOf(SettingsStore.isOpenLastVehicleOnLaunchEnabled(context))
+    }
+    var startupAutoEnterConsumed by rememberSaveable(accountScope) { mutableStateOf(false) }
+    // While the garage data is still loading we do not know yet whether the
+    // startup target is the vehicle container. Rendering the garage first and
+    // then replacing it made the app visibly "flash" the garage. Hold a neutral
+    // startup screen until the route decision is made.
+    var startupRouteResolving by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                // 每次重新回到前台都允许“启动进入上次车辆”再次生效，
+                // 但用户已经在车库操作时不会被强制跳转。
+                startupAutoEnterConsumed = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(accountScope, garageState.vehicles, selectedVehicleId) {
         val fallback = effectiveSelectedVehicle ?: return@LaunchedEffect
         if (selectedVehicleId != fallback.id) {
             garageViewModel.selectVehicle(fallback.id)
         }
+    }
+
+    // 启动阶段只消费一次自动进入：关闭开关后不自动跳转，但仍由下一段
+    // LaunchedEffect 激活并连接上次使用的车辆。
+    LaunchedEffect(
+        garageState.loading,
+        effectiveSelectedVehicle?.id,
+        openLastVehicleOnLaunch,
+        startupAutoEnterConsumed,
+    ) {
+        if (garageState.loading) return@LaunchedEffect
+        val vehicle = effectiveSelectedVehicle
+        if (vehicle == null) {
+            startupRouteResolving = false
+            return@LaunchedEffect
+        }
+        if (startupAutoEnterConsumed) {
+            startupRouteResolving = false
+            return@LaunchedEffect
+        }
+        startupAutoEnterConsumed = true
+        com.gtapp.gtmap.core.GtLog.i(
+            "StartupRoute",
+            "auto-enter vehicle=${vehicle.id} enabled=$openLastVehicleOnLaunch route=$selectedRoute " +
+                "selected=${selectedVehicleId} lastUsedAt=${vehicle.lastUsedAt}"
+        )
+        // The route switch must happen before the first suspension point.
+        // Suspending here (for example on the Room write) lets a key change
+        // cancel this effect before the container is opened, which made the
+        // auto-enter silently do nothing.
+        vehicleSession.selectVehicle(vehicle.id)
+        uiScope.launch {
+            runCatching { garageViewModel.selectVehicle(vehicle.id) }
+                .onFailure { error ->
+                    com.gtapp.gtmap.core.GtLog.w(
+                        "StartupRoute",
+                        "select last vehicle failed vehicle=${vehicle.id} message=${error.message}"
+                    )
+                }
+        }
+        if (openLastVehicleOnLaunch && selectedRoute == FormalGarageRoute.Garage) {
+            selectedRoute = FormalGarageRoute.Vehicle
+        }
+        startupRouteResolving = false
     }
 
     LaunchedEffect(accountScope, effectiveSelectedVehicle?.id, garageState.loading) {
@@ -526,7 +751,6 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
     }
     // VehicleDeviceActivationCoordinator owns selected-vehicle activation.
-    var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
     var showStreamStatus by rememberSaveable { mutableStateOf(false) }
     var showLoginModal by rememberSaveable { mutableStateOf(!localAccountState.loggedIn) }
     LaunchedEffect(isAuthenticated) {
@@ -621,8 +845,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val selectedBikeLockIdentity = selectedActiveBikeLock
         ?.takeIf { !it.vehicleModelCode.isNullOrBlank() || !it.vehicleBrand.isNullOrBlank() }
         ?: selectedSavedBikeLock
-    val hasSavedBikeLock = selectedBikeLockAddress != null &&
-        bikeLockState.savedDevices.any { it.address.equals(selectedBikeLockAddress, ignoreCase = true) }
+    val hasSavedBikeLock = selectedGarageVehicle?.bikeLockModuleId != null ||
+        (selectedBikeLockAddress != null &&
+            bikeLockState.savedDevices.any { it.address.equals(selectedBikeLockAddress, ignoreCase = true) })
     val hasTbox = tboxState.devices.isNotEmpty()
     val isDw01CarControl = selectedRoute == FormalGarageRoute.Vehicle &&
         (selectedGarageVehicle?.profileKey.equals("DW01A", ignoreCase = true) ||
@@ -662,6 +887,12 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             bikeLockState.status == BikeLockStatus.Connecting ||
             bikeLockState.status == BikeLockStatus.Discovering ||
             bikeLockState.status == BikeLockStatus.Authenticating)
+    LaunchedEffect(selectedBluetoothConnected, bikeLockState.activeDevice?.address) {
+        val address = bikeLockState.activeDevice?.address ?: return@LaunchedEffect
+        if (!selectedBluetoothConnected || autoBleProbedAddress == address) return@LaunchedEffect
+        autoBleProbedAddress = address
+        FormalDeviceModules.refreshBikeLockHostSettings()
+    }
     val selectedInstrumentConnected = selectedGarageVehicle?.instrumentModuleId != null &&
         selectedInstrumentRuntime?.online == true &&
         pairingState.status == PairingStatus.DeviceReady &&
@@ -863,7 +1094,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
     }
 
-    LaunchedEffect(hasSavedBikeLock, hasTboxForSelectedVehicle, hasInstrumentForSelectedVehicle, selectedRoute) {
+    LaunchedEffect(hasSavedBikeLock, hasTboxForSelectedVehicle, hasInstrumentForSelectedVehicle, selectedRoute, selectedVehicleId) {
+        if (selectedVehicleId == null) return@LaunchedEffect
         if (!hasSavedBikeLock && !hasTboxForSelectedVehicle && !hasInstrumentForSelectedVehicle && selectedRoute == FormalGarageRoute.Vehicle) {
             selectedRoute = FormalGarageRoute.Garage
         }
@@ -1030,6 +1262,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                         if (isAuthenticated) showUserProfile = true else showLoginModal = true
                     },
                     onOpenPermissionManager = { showPermissionManager = true },
+                    onOpenAppSettings = { showAppSettings = true },
                     onOpenSupport = {
                         onShowPrompt(
                             AppPromptState(
@@ -1232,6 +1465,37 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             }
 
             FormalGarageRoute.Vehicle -> {
+                val persistedTboxLocation = persistedTboxSnapshot?.takeIf {
+                    it.latitude != null && it.longitude != null
+                }
+                val selectedTboxHasLocation =
+                    selectedTboxDevice?.latitude != null && selectedTboxDevice?.longitude != null
+                val usePersistedTboxLocation = persistedTboxLocation != null && (
+                    !selectedTboxHasLocation ||
+                        (persistedTboxLocation.locationUpdatedAt ?: 0L) >
+                        (selectedTboxDevice?.locationUpdatedAt ?: 0L)
+                    )
+                val bikeLockHostSettings = if (bikeLockState.hostSettingsLoaded) {
+                    HostSettingsSnapshot(
+                        shakeLevel = bikeLockState.shakeLevel ?: 0,
+                        autoSensingLevel = bikeLockState.autoSensingLevel ?: 2,
+                        alarmEnabled = bikeLockState.alarmEnabled == true,
+                        autoLockEnabled = bikeLockState.autoLockEnabled == true,
+                        leavePowerOff = bikeLockState.leavePowerOff == true,
+                        vibrationScanEnabled = bikeLockState.vibrationScanEnabled == true,
+                    )
+                } else null
+                val effectiveHostSettings =
+                    if (selectedBluetoothConnected) bikeLockHostSettings else hostSettings
+                val effectiveTelemetry = if (selectedBluetoothConnected) {
+                    VehicleTelemetry(
+                        tirePressure = bikeLockState.tpmsPressure?.toString(),
+                        voltage = bikeLockState.batteryVoltage
+                            ?.let { String.format(Locale.US, "%.1f V", it) },
+                    )
+                } else {
+                    vehicleTelemetry
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
                     BikeLockBrandScreen(
                         args = BikeLockBrandPageArgs(
@@ -1269,11 +1533,24 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     showCommunicationLogs = advancedOptionsUnlocked && bikeLockCommunicationLogsEnabled,
                     tailgateCooldownRemaining = bikeLockState.tailgateCooldownRemaining,
                     imageAsset = activeBikeLockTemplate.imageAsset,
-                    tboxLatitude = selectedTboxDevice?.latitude ?: persistedTboxSnapshot?.latitude,
-                    tboxLongitude = selectedTboxDevice?.longitude ?: persistedTboxSnapshot?.longitude,
+                    tboxLatitude = if (usePersistedTboxLocation) {
+                        persistedTboxLocation?.latitude
+                    } else {
+                        selectedTboxDevice?.latitude ?: persistedTboxSnapshot?.latitude
+                    },
+                    tboxLongitude = if (usePersistedTboxLocation) {
+                        persistedTboxLocation?.longitude
+                    } else {
+                        selectedTboxDevice?.longitude ?: persistedTboxSnapshot?.longitude
+                    },
                     tboxLocationRefreshing = tboxState.isLocationRefreshing,
-                    tboxLocationUpdatedAt = selectedTboxDevice?.locationUpdatedAt
-                        ?: tboxState.statusUpdatedAt,
+                    tboxLocationUpdatedAt = if (usePersistedTboxLocation) {
+                        persistedTboxLocation?.locationUpdatedAt ?: tboxState.statusUpdatedAt
+                    } else {
+                        selectedTboxDevice?.locationUpdatedAt
+                            ?: persistedTboxSnapshot?.locationUpdatedAt
+                            ?: tboxState.statusUpdatedAt
+                    },
                     hasTboxModule = selectedGarageVehicle?.tboxModuleId != null,
                     tboxSerial = (selectedTboxDevice?.moduleSn ?: persistedTboxSnapshot?.moduleSn)?.takeIf { it.isNotBlank() },
                     tboxHostProductCode = selectedTboxDevice?.hostProductCode ?: persistedTboxSnapshot?.hostProductCode,
@@ -1283,10 +1560,446 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                         selectedTboxDevice?.hostVersionLow ?: persistedTboxSnapshot?.hostVersionLow,
                         selectedTboxDevice?.hostModuleVersion ?: persistedTboxSnapshot?.hostModuleVersion,
                     ).joinToString(".").takeIf { it.isNotBlank() },
+                    hostSettings = effectiveHostSettings,
+                    hostSettingsLastSetAt = hostSettingsLastSetAt,
+                    hostSettingsLastUpdatedAt = hostSettingsLastUpdatedAt,
+                    hostSettingFailures = hostSettingFailures,
+                    hostSettingsLoading = hostSettingsLoading,
+                    telemetry = effectiveTelemetry,
+                    onRefreshHostSettings = {
+                        if (!hostSettingsLoading) {
+                            if (selectedBluetoothConnected) {
+                                hostSettingsLoading = true
+                                uiScope.launch {
+                                    FormalDeviceModules.refreshBikeLockHostSettings()
+                                    withTimeoutOrNull(6_000L) {
+                                        while (!FormalDeviceModules.bikeLockState.value.hostSettingsLoaded) {
+                                            delay(100L)
+                                        }
+                                    }
+                                    hostSettingsLoading = false
+                                }
+                            } else {
+                                selectedVehicleId?.let { vehicleId ->
+                                    if (!hasTboxForSelectedVehicle) return@let
+                                    hostSettingsLoading = true
+                                    uiScope.launch {
+                                        tboxRuntimeAdapter.queryHostSettingsSnapshot(accountScope, vehicleId)
+                                            .onSuccess {
+                                                applyQueriedHostSettings(it.toHostSettingsSnapshot())
+                                            }
+                                            .onFailure { error ->
+                                                onShowPrompt(
+                                                    AppPromptState(
+                                                        title = "主机设置查询失败",
+                                                        message = error.message ?: "4G/GPS 模块 未返回主机设置",
+                                                        tone = AppPromptTone.Warning,
+                                                        confirmLabel = "知道了",
+                                                    )
+                                                )
+                                            }
+                                        hostSettingsLoading = false
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onSetHostSetting = { command, value ->
+                        applyLocalHostSetting(command, value)
+                        hostSettingFailures = hostSettingFailures - command
+                        if (selectedBluetoothConnected) {
+                            val settingId = if (
+                                command == 0x32 &&
+                                selectedBikeLockIdentity?.vehicleBrand?.equals("DW", ignoreCase = true) == true
+                            ) {
+                                "reaction_dw"
+                            } else {
+                                "host_setting"
+                            }
+                            FormalDeviceModules.sendBikeLockSettingWithAck(settingId, command, value) { success ->
+                                if (success) {
+                                    val at = System.currentTimeMillis()
+                                    hostSettingsLastSetAt = hostSettingsLastSetAt + (command to at)
+                                    hostSettingFailures = hostSettingFailures - command
+                                    selectedVehicleId?.let { id ->
+                                        HostSettingsStore.saveAll(
+                                            context,
+                                            id,
+                                            hostSettings,
+                                            hostSettingsLastUpdatedAt,
+                                            hostSettingsLastSetAt,
+                                        )
+                                    }
+                                    uiScope.launch {
+                                        delay(300L)
+                                        FormalDeviceModules.refreshBikeLockHostSettings()
+                                    }
+                                } else {
+                                    hostSettingFailures = hostSettingFailures +
+                                        (command to "设置失败：车型不支持")
+                                }
+                            }
+                        } else {
+                            selectedVehicleId?.let { vehicleId ->
+                                if (!hasTboxForSelectedVehicle) return@let
+                                uiScope.launch {
+                                    hostSettingsLoading = true
+                                    tboxRuntimeAdapter.setHostSetting(accountScope, vehicleId, command, value)
+                                        .onSuccess {
+                                            val at = System.currentTimeMillis()
+                                            hostSettingsLastSetAt = hostSettingsLastSetAt + (command to at)
+                                            hostSettingsLastUpdatedAt = at
+                                            selectedVehicleId?.let { id ->
+                                                HostSettingsStore.saveAll(
+                                                    context,
+                                                    id,
+                                                    hostSettings,
+                                                    at,
+                                                    hostSettingsLastSetAt,
+                                                )
+                                            }
+                                            tboxRuntimeAdapter.queryHostSettingsSnapshot(accountScope, vehicleId)
+                                                .onSuccess {
+                                                    applyQueriedHostSettings(it.toHostSettingsSnapshot())
+                                                }
+                                        }
+                                        .onFailure { error ->
+                                            val message = error.message.orEmpty()
+                                            val failureText = if (
+                                                message.contains("不支持") ||
+                                                message.contains("unsupported", ignoreCase = true)
+                                            ) {
+                                                "设置失败：车型不支持"
+                                            } else {
+                                                "设置失败：未收到车辆确认"
+                                            }
+                                            hostSettingFailures = hostSettingFailures + (command to failureText)
+                                            onShowPrompt(
+                                                AppPromptState(
+                                                    title = "设置下发失败",
+                                                    message = failureText,
+                                                    tone = AppPromptTone.Warning,
+                                                    confirmLabel = "知道了",
+                                                )
+                                            )
+                                        }
+                                    hostSettingsLoading = false
+                                }
+                            }
+                        }
+                    },
+                    onPairHost = { method ->
+                        val hint = tboxPairingHint(method)
+                        onShowPrompt(                            AppPromptState(
+                                title = hint.title,
+                                message = hint.message,
+                                tone = AppPromptTone.Info,
+                                confirmLabel = hint.confirmLabel,
+                                dismissLabel = "取消",
+                                onConfirm = {
+                                    if (selectedBluetoothConnected) {
+                                        val command = when (method) {
+                                            "pairRemoteKey" -> 0x34
+                                            "pairNfc" -> 0x35
+                                            "startPairing" -> 0xAB
+                                            "clearPairing" -> 0x13
+                                            "completePairing" -> 0x13
+                                            else -> 0
+                                        }
+                                        val value = when (method) {
+                                            // Protocol v2-6: 0x34/0x35 take value 0.
+                                            // Sending 1 made the BCM answer RESULT=00.
+                                            "pairRemoteKey", "pairNfc" -> 0
+                                            "clearPairing" -> 0
+                                            "completePairing" -> 1
+                                            else -> 1
+                                        }
+                                        if (command != 0) {
+                                            FormalDeviceModules.sendBikeLockSetting(method, command, value)
+                                        }
+                                    } else {
+                                        selectedVehicleId?.let { vehicleId ->
+                                            if (!hasTboxForSelectedVehicle) return@let
+                                            uiScope.launch {
+                                                tboxRuntimeAdapter.pairHost(accountScope, vehicleId, method)
+                                                    .onSuccess { summary ->
+                                                        onShowPrompt(
+                                                            AppPromptState(
+                                                                title = "${hint.title}已发送",
+                                                                message = summary,
+                                                                tone = AppPromptTone.Success,
+                                                                confirmLabel = "知道了",
+                                                            )
+                                                        )
+                                                    }
+                                                    .onFailure { error ->
+                                                        onShowPrompt(
+                                                            AppPromptState(
+                                                                title = "配对失败",
+                                                                message = error.message ?: "配对命令下发失败",
+                                                                tone = AppPromptTone.Warning,
+                                                                confirmLabel = "知道了",
+                                                            )
+                                                        )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                        )
+                    },
+                    onPairHostWithResult = { method, onResult ->
+                        if (selectedBluetoothConnected) {
+                            val command = when (method) {
+                                "pairRemoteKey" -> 0x34
+                                "pairNfc" -> 0x35
+                                "startPairing" -> 0xAB
+                                "clearPairing" -> 0x13
+                                "completePairing" -> 0x13
+                                else -> 0
+                            }
+                            val value = when (method) {
+                                // Protocol v2-6: 0x34/0x35 take value 0.
+                                "pairRemoteKey", "pairNfc" -> 0
+                                "clearPairing" -> 0
+                                else -> 1
+                            }
+                            if (command == 0) {
+                                onResult(false)
+                            } else {
+                                FormalDeviceModules.sendBikeLockSettingWithAck(method, command, value, onResult)
+                            }
+                        } else {
+                            val vehicleId = selectedVehicleId
+                            if (vehicleId != null && hasTboxForSelectedVehicle) {
+                                uiScope.launch {
+                                    tboxRuntimeAdapter.pairHost(accountScope, vehicleId, method)
+                                        .onSuccess { onResult(true) }
+                                        .onFailure { onResult(false) }
+                                }
+                            } else {
+                                onResult(false)
+                            }
+                        }
+                    },
+                    onSetBleModuleName = { name ->
+                        if (!selectedBluetoothConnected) {
+                            onShowPrompt(
+                                AppPromptState(
+                                    title = "蓝牙未连接",
+                                    message = "请先连接蓝牙车锁，再修改蓝牙广播名。",
+                                    tone = AppPromptTone.Warning,
+                                    confirmLabel = "知道了",
+                                )
+                            )
+                        } else {
+                            FormalDeviceModules.setBikeLockModuleName(name) { success ->
+                                onShowPrompt(
+                                    AppPromptState(
+                                        title = if (success) "广播名已更新" else "设置失败",
+                                        message = if (success) {
+                                            "蓝牙广播名已保存。"
+                                        } else {
+                                            "设置失败：车型不支持"
+                                        },
+                                        tone = if (success) AppPromptTone.Success else AppPromptTone.Warning,
+                                        confirmLabel = "知道了",
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    onSyncTpms = {
+                        if (selectedBluetoothConnected) {
+                            FormalDeviceModules.syncBikeLockTpms { success ->
+                                onShowPrompt(
+                                    AppPromptState(
+                                        title = if (success) "胎压模块已同步" else "胎压模块同步失败",
+                                        message = if (success) {
+                                            "主机已接收胎压模块信息。"
+                                        } else {
+                                            "请先读取胎压数据，或确认车型支持该操作。"
+                                        },
+                                        tone = if (success) AppPromptTone.Success else AppPromptTone.Warning,
+                                        confirmLabel = "知道了",
+                                    )
+                                )
+                            }
+                        } else {
+                            selectedVehicleId?.let { vehicleId ->
+                                if (hasTboxForSelectedVehicle) {
+                                uiScope.launch {
+                                    tboxRuntimeAdapter.syncTpmsFromReading(accountScope, vehicleId)
+                                        .onSuccess {
+                                            onShowPrompt(
+                                                AppPromptState(
+                                                    title = "胎压模块已同步",
+                                                    message = "主机已接收胎压模块信息。",
+                                                    tone = AppPromptTone.Success,
+                                                    confirmLabel = "知道了",
+                                                )
+                                            )
+                                        }
+                                        .onFailure { error ->
+                                            onShowPrompt(
+                                                AppPromptState(
+                                                    title = "胎压模块同步失败",
+                                                    message = error.message ?: "请先读取胎压数据后重试。",
+                                                    tone = AppPromptTone.Warning,
+                                                    confirmLabel = "知道了",
+                                                )
+                                            )
+                                        }
+                                }
+                            }
+                        }
+                        }
+                    },
+                    onSyncTboxTime = {
+                        selectedVehicleId?.let { vehicleId ->
+                            if (hasTboxForSelectedVehicle) {
+                                uiScope.launch {
+                                    tboxRuntimeAdapter.send(accountScope, vehicleId, "syncTime")
+                                        .onSuccess {
+                                            onShowPrompt(
+                                                AppPromptState(
+                                                    title = "时间同步命令已发送",
+                                                    message = "4G/GPS 模块 将使用车辆/网络时间同步主机。",
+                                                    tone = AppPromptTone.Success,
+                                                    confirmLabel = "知道了",
+                                                )
+                                            )
+                                        }
+                                        .onFailure { error ->
+                                            onShowPrompt(
+                                                AppPromptState(
+                                                    title = "时间同步失败",
+                                                    message = error.message ?: "未收到车辆确认。",
+                                                    tone = AppPromptTone.Warning,
+                                                    confirmLabel = "知道了",
+                                                )
+                                            )
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    onRebootTbox = {
+                        selectedVehicleId?.let { vehicleId ->
+                            if (hasTboxForSelectedVehicle) {
+                                onShowPrompt(
+                                    AppPromptState(
+                                        title = "重启 4G/GPS 模块",
+                                        message = "重启期间车辆会短暂离线，确定继续吗？",
+                                        tone = AppPromptTone.Warning,
+                                        confirmLabel = "重启",
+                                        dismissLabel = "取消",
+                                        onConfirm = {
+                                            uiScope.launch {
+                                                tboxRuntimeAdapter.send(accountScope, vehicleId, "reboot")
+                                                    .onSuccess {
+                                                        onShowPrompt(
+                                                            AppPromptState(
+                                                                title = "重启命令已发送",
+                                                                message = "4G/GPS 模块 正在重启。",
+                                                                tone = AppPromptTone.Success,
+                                                                confirmLabel = "知道了",
+                                                            )
+                                                        )
+                                                    }
+                                                    .onFailure { error ->
+                                                        onShowPrompt(
+                                                            AppPromptState(
+                                                                title = "重启失败",
+                                                                message = error.message ?: "未收到车辆确认。",
+                                                                tone = AppPromptTone.Warning,
+                                                                confirmLabel = "知道了",
+                                                            )
+                                                        )
+                                                    }
+                                            }
+                                        },
+                                    )
+                                )
+                            }
+                        }
+                    },
+                    onSetTboxLocationInterval = { seconds ->
+                        selectedVehicleId?.let { vehicleId ->
+                            if (hasTboxForSelectedVehicle) {
+                                uiScope.launch {
+                                    tboxRuntimeAdapter.send(
+                                        accountScope,
+                                        vehicleId,
+                                        "setLocationInterval",
+                                        org.json.JSONObject().put("seconds", seconds),
+                                    ).onSuccess {
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = "定位间隔已下发",
+                                                message = "新的位置上报间隔：$seconds 秒。",
+                                                tone = AppPromptTone.Success,
+                                                confirmLabel = "知道了",
+                                            )
+                                        )
+                                    }.onFailure { error ->
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = "定位间隔设置失败",
+                                                message = error.message ?: "未收到车辆确认。",
+                                                tone = AppPromptTone.Warning,
+                                                confirmLabel = "知道了",
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onSetTboxHeartbeatInterval = { seconds ->
+                        selectedVehicleId?.let { vehicleId ->
+                            if (hasTboxForSelectedVehicle) {
+                                uiScope.launch {
+                                    tboxRuntimeAdapter.send(
+                                        accountScope,
+                                        vehicleId,
+                                        "setHeartbeatInterval",
+                                        org.json.JSONObject().put("seconds", seconds),
+                                    ).onSuccess {
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = "心跳间隔已下发",
+                                                message = "新的心跳间隔：$seconds 秒。",
+                                                tone = AppPromptTone.Success,
+                                                confirmLabel = "知道了",
+                                            )
+                                        )
+                                    }.onFailure { error ->
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = "心跳间隔设置失败",
+                                                message = error.message ?: "未收到车辆确认。",
+                                                tone = AppPromptTone.Warning,
+                                                confirmLabel = "知道了",
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
                     isTbox = selectedBikeLockIdentity == null && selectedGarageVehicle?.tboxModuleId != null,
                     onRefreshTboxLocation = {
                         uiScope.launch {
                             selectedVehicleId?.let { tboxRuntimeAdapter.refreshLocation(accountScope, it) }
+                            // The command result is persisted through the vehicle sync API;
+                            // reload the Room snapshot so the card can fall back to the
+                            // server-persisted location even when the legacy device list
+                            // has not been refreshed.
+                            persistedTboxSnapshot = selectedGarageVehicle?.tboxModuleId?.let {
+                                vehicleRepository.tboxSnapshot(it)
+                            }
                         }
                     },
                     onQueryTboxIdentity = {
@@ -1352,6 +2065,72 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                         onShowPrompt(AppPromptState(title = "查询失败", message = error.message ?: "查询胎压数据失败", tone = AppPromptTone.Warning, confirmLabel = "知道了"))
                                     }
                             }
+                        }
+                    },
+                    onQueryTboxField = { method ->
+                        selectedVehicleId?.let { vehicleId ->
+                            uiScope.launch {
+                                tboxRuntimeAdapter.queryHostField(accountScope, vehicleId, method)
+                                    .onSuccess { summary ->
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = tboxQueryTitle(method),
+                                                message = summary,
+                                                tone = AppPromptTone.Info,
+                                                confirmLabel = "知道了",
+                                            )
+                                        )
+                                    }
+                                    .onFailure { error ->
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = "查询失败",
+                                                message = error.message ?: "查询主机状态失败",
+                                                tone = AppPromptTone.Warning,
+                                                confirmLabel = "知道了",
+                                            )
+                                        )
+                                    }
+                            }
+                        }
+                    },
+                    onPairTbox = { method ->
+                        selectedVehicleId?.let { vehicleId ->
+                            val hint = tboxPairingHint(method)
+                            onShowPrompt(
+                                AppPromptState(
+                                    title = hint.title,
+                                    message = hint.message,
+                                    tone = AppPromptTone.Info,
+                                    confirmLabel = hint.confirmLabel,
+                                    dismissLabel = "取消",
+                                    onConfirm = {
+                                        uiScope.launch {
+                                            tboxRuntimeAdapter.pairHost(accountScope, vehicleId, method)
+                                                .onSuccess { summary ->
+                                                    onShowPrompt(
+                                                        AppPromptState(
+                                                            title = "${hint.title}已发送",
+                                                            message = summary,
+                                                            tone = AppPromptTone.Success,
+                                                            confirmLabel = "知道了",
+                                                        )
+                                                    )
+                                                }
+                                                .onFailure { error ->
+                                                    onShowPrompt(
+                                                        AppPromptState(
+                                                            title = "配对失败",
+                                                            message = error.message ?: "配对命令下发失败",
+                                                            tone = AppPromptTone.Warning,
+                                                            confirmLabel = "知道了",
+                                                        )
+                                                    )
+                                                }
+                                        }
+                                    },
+                                )
+                            )
                         }
                     },
                         onBindTbox = {
@@ -1517,6 +2296,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     },
                     onBindVehicleModule = moduleBinding@{
                         val vehicleId = selectedVehicleId ?: return@moduleBinding
+                        val hasTbox = selectedGarageVehicle?.tboxModuleId != null
+                        val hasInstrument = selectedGarageVehicle?.instrumentModuleId != null
                         if (!isAuthenticated) {
                             onShowPrompt(
                                 AppPromptState(
@@ -1528,65 +2309,70 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             )
                             return@moduleBinding
                         }
-                        onStartVehicleModulePairing(
-                            { imei ->
-                                uiScope.launch {
-                                    val device = FormalDeviceModules.tboxState.value.devices.firstOrNull {
-                                        it.imei.trim() == imei.trim()
-                                    } ?: run {
-                                        onShowPrompt(
-                                            AppPromptState(
-                                                title = "4G/GPS 模块 绑定失败",
-                                                message = "配对完成后未读取到对应的 4G/GPS 模块，请稍后重试。",
-                                                tone = AppPromptTone.Warning,
-                                                confirmLabel = "知道了",
-                                            )
+                        val bindTbox: (String) -> Unit = { imei ->
+                            uiScope.launch {
+                                val device = FormalDeviceModules.tboxState.value.devices.firstOrNull {
+                                    it.imei.trim() == imei.trim()
+                                } ?: run {
+                                    onShowPrompt(
+                                        AppPromptState(
+                                            title = "4G/GPS 模块 绑定失败",
+                                            message = "配对完成后未读取到对应的 4G/GPS 模块，请稍后重试。",
+                                            tone = AppPromptTone.Warning,
+                                            confirmLabel = "知道了",
                                         )
-                                        return@launch
-                                    }
-                                    runCatching {
-                                        vehicleBindingService.bindTbox(
-                                            accountScope,
-                                            AddDeviceContext.AttachToVehicle(vehicleId),
-                                            device,
-                                            publishToCloud = true,
-                                        )
-                                    }.onFailure { error ->
-                                        onShowPrompt(
-                                            AppPromptState(
-                                                title = "无法添加到当前车辆",
-                                                message = error.message ?: "该 4G/GPS 模块 未能绑定到当前车辆。",
-                                                tone = AppPromptTone.Warning,
-                                                confirmLabel = "知道了",
-                                            )
-                                        )
-                                    }
+                                    )
+                                    return@launch
                                 }
-                            },
-                            { payload ->
-                                uiScope.launch {
-                                    runCatching {
-                                        val device = FormalDeviceModules.currentInstrumentDevice(payload.deviceId)
-                                            ?: error("仪表已配对但未取得有效局域网地址")
-                                        vehicleBindingService.bindInstrument(
-                                            accountScope = accountScope,
-                                            context = AddDeviceContext.AttachToVehicle(vehicleId),
-                                            device = device,
-                                            publishToCloud = isAuthenticated,
+                                runCatching {
+                                    vehicleBindingService.bindTbox(
+                                        accountScope,
+                                        AddDeviceContext.AttachToVehicle(vehicleId),
+                                        device,
+                                        publishToCloud = true,
+                                    )
+                                }.onFailure { error ->
+                                    onShowPrompt(
+                                        AppPromptState(
+                                            title = "无法添加到当前车辆",
+                                            message = error.message ?: "该 4G/GPS 模块 未能绑定到当前车辆。",
+                                            tone = AppPromptTone.Warning,
+                                            confirmLabel = "知道了",
                                         )
-                                    }.onFailure { error ->
-                                        onShowPrompt(
-                                            AppPromptState(
-                                                title = "无法添加到当前车辆",
-                                                message = error.message ?: "该投屏仪表未能绑定到当前车辆。",
-                                                tone = AppPromptTone.Warning,
-                                                confirmLabel = "知道了",
-                                            )
-                                        )
-                                    }
+                                    )
                                 }
-                            },
-                        )
+                            }
+                        }
+                        val bindInstrument: (InstrumentPairingCode) -> Unit = { payload ->
+                            uiScope.launch {
+                                runCatching {
+                                    val device = FormalDeviceModules.currentInstrumentDevice(payload.deviceId)
+                                        ?: error("仪表已配对但未取得有效局域网地址")
+                                    vehicleBindingService.bindInstrument(
+                                        accountScope = accountScope,
+                                        context = AddDeviceContext.AttachToVehicle(vehicleId),
+                                        device = device,
+                                        publishToCloud = isAuthenticated,
+                                    )
+                                }.onFailure { error ->
+                                    onShowPrompt(
+                                        AppPromptState(
+                                            title = "无法添加到当前车辆",
+                                            message = error.message ?: "该投屏仪表未能绑定到当前车辆。",
+                                            tone = AppPromptTone.Warning,
+                                            confirmLabel = "知道了",
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        // 绑定卡片的文案已经按缺失设备变化，扫码入口必须跟着收窄：
+                        // 只缺仪表时只扫仪表，只缺 TBOX 时只扫 TBOX，两者都缺才走通用扫码。
+                        when {
+                            hasTbox && !hasInstrument -> onStartVehicleInstrumentPairing(bindInstrument)
+                            hasInstrument && !hasTbox -> onStartVehicleTboxPairing(bindTbox)
+                            else -> onStartVehicleModulePairing(bindTbox, bindInstrument)
+                        }
                     },
                     instrumentSearchKeyword = instrumentSearchKeyword,
                     instrumentSearchResults = instrumentSearchResults,
@@ -1677,7 +2463,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             "openTrunk" -> VehicleAction.OpenTailgate
                             else -> null
                         }
-                        if (vehicleId != null && routedAction != null) {
+                        if (selectedBluetoothConnected && action != null && routedAction == null) {
+                            FormalDeviceModules.sendBikeLockSetting("vehicle_control", command, value)
+                        } else if (vehicleId != null && routedAction != null) {
                             uiScope.launch {
                                 when (val result = vehicleRuntimeRouter.sendForAccount(accountScope, vehicleId, routedAction)) {
                                     is VehicleCommandResult.Failed -> onShowPrompt(
@@ -1738,6 +2526,23 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                 }
             }
 
+            }
+        }
+
+        // Neutral startup screen: do not paint the garage for a frame and then
+        // jump into the vehicle container when auto-enter is enabled.
+        if (startupRouteResolving && openLastVehicleOnLaunch) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "正在进入车辆…",
+                    color = if (darkMode) Color.White else Color(0xFF6B7280),
+                    fontSize = 14.sp,
+                )
             }
         }
 
@@ -1990,6 +2795,21 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
 
         SlideInOverlay(
+            visible = showAppSettings,
+            darkMode = darkMode
+        ) {
+            AppGlobalSettingsScreenReplica(
+                darkMode = darkMode,
+                openLastVehicleOnLaunch = openLastVehicleOnLaunch,
+                onOpenLastVehicleOnLaunchChange = { enabled ->
+                    openLastVehicleOnLaunch = enabled
+                    SettingsStore.setOpenLastVehicleOnLaunchEnabled(context, enabled)
+                },
+                onBack = { showAppSettings = false },
+            )
+        }
+
+        SlideInOverlay(
             visible = showStreamStatus,
             darkMode = darkMode
         ) {
@@ -2172,27 +2992,53 @@ internal fun buildGarageVehicles(
     selectedActiveBikeLock: BikeLockSavedDevice?,
     bikeLockState: BikeLockUiState,
     tboxState: TboxUiState,
-): List<GarageVehicleUi> = garageState.vehicles.map { vehicle ->
+): List<GarageVehicleUi> {
+    val now = System.currentTimeMillis()
+    val recentThreshold = 3L * 24L * 60L * 60L * 1000L
+    val lastUsedFormatter = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    return garageState.vehicles
+        .sortedWith(
+            compareByDescending<GarageVehicleSummary> { it.lastUsedAt ?: Long.MIN_VALUE }
+                .thenByDescending { it.lastUsedAt ?: Long.MIN_VALUE }
+        )
+        .map { vehicle ->
                     val lockAddress = vehicle.bikeLockAddress
                     val lockConnected = lockAddress != null &&
                         lockAddress.equals(selectedActiveBikeLock?.address, ignoreCase = true) &&
                         bikeLockState.isReady
+                    // The garage is rendered while startup connects the last
+                    // vehicle in the background. Show that progress instead of
+                    // a misleading "点击连接并进入车库".
+                    val lockConnecting = lockAddress != null &&
+                        lockAddress.equals(bikeLockState.activeDevice?.address, ignoreCase = true) &&
+                        !lockConnected &&
+                        (bikeLockState.isReconnecting ||
+                            bikeLockState.status == BikeLockStatus.Connecting ||
+                            bikeLockState.status == BikeLockStatus.Discovering ||
+                            bikeLockState.status == BikeLockStatus.Authenticating)
                     val tboxConnected = vehicle.tboxHardwareKey?.let { key ->
                         val id = key.substringAfter("TBOX_ID:", "").takeIf { it != key }
                         id != null && tboxState.devices.any { it.id == id && it.online }
                     } == true
+                    val recentUseLabel = vehicle.lastUsedAt
+                        ?.takeIf { it > 0L && now - it in 0..recentThreshold }
+                        ?.let { "上次使用：${lastUsedFormatter.format(java.util.Date(it))}" }
+                        .orEmpty()
                     GarageVehicleUi(
                         id = vehicle.id,
                         name = garageDisplayName(vehicle.displayName ?: vehicle.displayCode),
-                        modelLabel = vehicle.profileKey.orEmpty(),
+                        modelLabel = recentUseLabel,
                         connectionLabel = when {
                             lockConnected -> "已连接"
+                            lockConnecting -> "蓝牙连接中…"
                             tboxConnected -> "在线"
-                            vehicle.moduleTypes.isNotEmpty() -> "已添加"
-                            else -> "未配置"
+                            vehicle.moduleTypes.isNotEmpty() -> "点击连接并进入车库"
+                            else -> "点击连接并进入车库"
                         },
                         connected = lockConnected || tboxConnected,
+                        lastUsedAt = vehicle.lastUsedAt,
                         bikeLockAddress = lockAddress,
                         moduleTypes = vehicle.moduleTypes,
                     )
                 }
+}

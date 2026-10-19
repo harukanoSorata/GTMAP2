@@ -94,8 +94,19 @@ internal class BikeLockPairingAdapter(
     fun removeSavedLock(device: BikeLockSavedDevice) = coordinator.removeSavedLock(device)
     fun disconnect() = coordinator.disconnect()
     fun refreshIdentity() = coordinator.refreshActiveDeviceIdentity()
+    fun refreshHostSettings() = coordinator.refreshHostSettings()
     fun sendSetting(settingId: String, command: Int, value: Int) =
         coordinator.sendSetting(settingId, command, value)
+    fun sendSettingWithAck(
+        settingId: String,
+        command: Int,
+        value: Int,
+        onResult: (Boolean) -> Unit,
+    ) = coordinator.sendSettingWithAck(settingId, command, value, onResult)
+    fun setBleModuleName(name: String, onResult: (Boolean) -> Unit) =
+        coordinator.setBleModuleName(name, onResult)
+    fun syncBleTpms(onResult: (Boolean) -> Unit) =
+        coordinator.syncBleTpms(onResult)
 
     override fun observeState(): StateFlow<DevicePairingState> = _state.asStateFlow()
 

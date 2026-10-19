@@ -17,6 +17,7 @@ import com.gtapp.gtmap.device.tbox.connection.internal.TboxCoordinator
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxDevice
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxStatus
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxUiState
+import com.gtapp.gtmap.device.tbox.domain.TboxHostSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -267,6 +268,23 @@ internal class TboxConnectionAdapter(
 interface TboxConnectionPort : DeviceConnectionSource
 
 /** Routes TBOX operations through a module owned by the selected vehicle. */
+private val TBOX_QUERY_FIELDS = setOf(
+    "queryShakeLevel",
+    "queryAutoSensingLevel",
+    "queryAlarmState",
+    "queryAutoLockState",
+    "queryInductionType",
+    "queryVibrationScanState",
+)
+
+private val TBOX_PAIRING_FIELDS = setOf(
+    "pairRemoteKey",
+    "pairNfc",
+    "startPairing",
+    "clearPairing",
+    "completePairing",
+)
+
 class TboxModuleRuntimeAdapter(
     private val repository: VehicleRepository,
     private val cloudRepository: CloudVehicleRepository,
@@ -280,7 +298,7 @@ class TboxModuleRuntimeAdapter(
     suspend fun refreshLocation(accountId: String, vehicleId: String): Result<Unit> =
         runCatching {
             val target = VehicleCoordinatorTargetResolver(repository).requireAnyModule(accountId, vehicleId, VehicleModuleType.TBOX)
-            val deviceId = runCatching { resolveDeviceId(target) }.getOrNull()
+            var deviceId = runCatching { resolveDeviceId(target) }.getOrNull()
             val resolvedIds = resolveServerTboxIds(repository, cloudRepository, accountId, vehicleId).getOrThrow()
             val serverVehicleId = resolvedIds.serverVehicleId
             val serverModuleId = resolvedIds.serverModuleId
@@ -295,6 +313,12 @@ class TboxModuleRuntimeAdapter(
                 }
             }
             cloudRepository.sync(accountId)
+            // The first resolve can run before the sync has filled in the
+            // server device id. Retry after sync before falling back to the
+            // legacy device list.
+            if (deviceId == null) {
+                deviceId = runCatching { resolveDeviceId(target) }.getOrNull()
+            }
             deviceId?.let { TboxCoordinator.refreshLocationForDeviceAwait(it).getOrThrow() }
         }
 
@@ -307,6 +331,60 @@ class TboxModuleRuntimeAdapter(
     suspend fun queryHostFirmware(accountId: String, vehicleId: String): Result<String> = query(accountId, vehicleId, "queryHostFirmware")
 
     suspend fun queryTpms(accountId: String, vehicleId: String): Result<String> = query(accountId, vehicleId, "queryTpms")
+
+    suspend fun queryHostField(accountId: String, vehicleId: String, method: String): Result<String> = runCatching {
+        require(method in TBOX_QUERY_FIELDS) { "不支持的 4G/GPS 模块 查询" }
+        query(accountId, vehicleId, method).getOrThrow()
+    }
+
+    suspend fun pairHost(accountId: String, vehicleId: String, method: String): Result<String> = runCatching {
+        require(method in TBOX_PAIRING_FIELDS) { "不支持的 4G/GPS 模块 配对命令" }
+        val final = executeNamed(accountId, vehicleId, method, JSONObject())
+        val response = final.optJSONObject("response")
+        val data = response?.optJSONObject("data") ?: final.optJSONObject("data") ?: response ?: final
+        data.toString(2)
+    }
+
+    suspend fun syncTpmsFromReading(accountId: String, vehicleId: String): Result<Unit> = runCatching {
+        val reading = JSONObject(query(accountId, vehicleId, "queryTpms").getOrThrow())
+        val mac = reading.optString("mac").takeIf { it.isNotBlank() }
+            ?: error("胎压模块未返回 MAC，无法同步")
+        val params = JSONObject()
+            .put("number", reading.optInt("number", 1))
+            .put("mac", mac)
+            .put("voltage", reading.optInt("voltage", 0))
+            .put("pressure", reading.optInt("pressure", 0))
+            .put("temperature", reading.optInt("temperature", 0))
+            .put("status", reading.optInt("status", 0))
+        send(accountId, vehicleId, "syncTpms", params).getOrThrow()
+    }
+
+    suspend fun queryHostSettingsSnapshot(accountId: String, vehicleId: String): Result<TboxHostSettings> = runCatching {        val main = JSONObject(query(accountId, vehicleId, "queryHostSettings").getOrThrow())
+        val auto = runCatching {
+            JSONObject(query(accountId, vehicleId, "queryAutoSensingLevel").getOrThrow())
+        }.getOrNull()
+        val induction = runCatching {
+            JSONObject(query(accountId, vehicleId, "queryInductionType").getOrThrow())
+        }.getOrNull()
+        TboxHostSettings(
+            shakeLevel = main.optInt("shakeLevel", 0).coerceIn(0, 3),
+            autoSensingLevel = auto?.optInt("autoSensingLevel", main.optInt("inductionLevel", 2))
+                ?.coerceIn(0, 4) ?: 2,
+            alarmEnabled = main.booleanOrFalse("alarmEnabled"),
+            autoLockEnabled = main.booleanOrFalse("autoLockOnLeave"),
+            leavePowerOff = main.booleanOrFalse("leavePowerOff"),
+            inductionType = induction?.optInt("inductionType", 0)?.coerceIn(0, 2) ?: 0,
+            vibrationScanEnabled = main.booleanOrFalse("shakeToPowerOn") ||
+                main.booleanOrFalse("vibrationScanEnabled"),
+        )
+    }
+
+    private fun JSONObject.booleanOrFalse(key: String): Boolean = when (val value = opt(key)) {
+        is Boolean -> value
+        is Number -> value.toInt() != 0
+        is String -> value == "1" || value.equals("true", ignoreCase = true)
+        else -> false
+    }
 
     suspend fun setHostSetting(accountId: String, vehicleId: String, command: Int, value: Int): Result<Unit> = runCatching {
         val method = when (command) {
@@ -352,7 +430,11 @@ class TboxModuleRuntimeAdapter(
         val submitted = cloudRepository.sendNamedCommand(serverVehicleId, serverModuleId, method, params, requestId)
         val commandId = submitted.optString("id").takeIf { it.isNotBlank() }
             ?: submitted.optString("commandId").takeIf { it.isNotBlank() }
-        val attempts = if (method.startsWith("query", ignoreCase = true)) 40 else 10
+        val attempts = when {
+            method.startsWith("query", ignoreCase = true) -> 40
+            method in TBOX_PAIRING_FIELDS -> 40
+            else -> 10
+        }
         val final = commandId?.let { cloudRepository.awaitCommand(it, attempts) } ?: submitted
         val status = final.optString("status", "submitted").lowercase()
         check(status in setOf("success", "succeeded", "completed")) {

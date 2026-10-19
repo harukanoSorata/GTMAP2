@@ -27,9 +27,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -184,6 +187,50 @@ internal fun DwBikeLockPageContent(
                 AnimatedControlItem(playEntrance, index = 3, modifier = Modifier.weight(1f).fillMaxHeight()) {
                     DwQuickControlPlaceholder(Modifier.fillMaxSize())
                 }
+            }
+
+            // 全功能模板：协议里的其余控制也保留入口。BCM 不支持时由回执提示。
+            Row(
+                modifier = Modifier.fillMaxWidth().alpha(barAlpha).offset(y = barOffsetY),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                BikeLockActionButton(
+                    args,
+                    "油箱锁",
+                    0x25,
+                    1,
+                    Icons.Default.Lock,
+                    Modifier.weight(1f),
+                )
+                BikeLockActionButton(
+                    args,
+                    "坐垫锁",
+                    0x26,
+                    1,
+                    Icons.Default.Lock,
+                    Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().alpha(barAlpha).offset(y = barOffsetY),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                BikeLockActionButton(
+                    args,
+                    "洗车模式",
+                    0x27,
+                    1,
+                    Icons.Default.DirectionsCar,
+                    Modifier.weight(1f),
+                )
+                BikeLockActionButton(
+                    args,
+                    "打开车门",
+                    0x28,
+                    1,
+                    Icons.Default.Search,
+                    Modifier.weight(1f),
+                )
             }
         }
     }

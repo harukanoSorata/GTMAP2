@@ -73,7 +73,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.GridView
@@ -104,6 +103,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Wifi
@@ -570,7 +570,7 @@ private fun HtmlRouteCard(
             Spacer(modifier = Modifier.height(16.dp))
             Icon(
                 imageVector = when (kind) {
-                    RideRouteOptionKind.GoodRide -> Icons.Default.DirectionsBike
+                    RideRouteOptionKind.GoodRide -> Icons.Default.TwoWheeler
                     RideRouteOptionKind.SmallRoad -> Icons.Default.AltRoute
                     RideRouteOptionKind.AvoidSmallRoad -> Icons.Default.Route
                 },
@@ -580,9 +580,9 @@ private fun HtmlRouteCard(
             )
             Text(
                 text = when (kind) {
-                    RideRouteOptionKind.GoodRide -> "好骑车"
-                    RideRouteOptionKind.SmallRoad -> "有小路"
-                    RideRouteOptionKind.AvoidSmallRoad -> "避开小路"
+                    RideRouteOptionKind.GoodRide -> "推荐路线"
+                    RideRouteOptionKind.SmallRoad -> "距离较短"
+                    RideRouteOptionKind.AvoidSmallRoad -> "大路优先"
                 },
                 color = if (darkMode) Color.White else Color(0xFF111827),
                 fontWeight = FontWeight.Bold,

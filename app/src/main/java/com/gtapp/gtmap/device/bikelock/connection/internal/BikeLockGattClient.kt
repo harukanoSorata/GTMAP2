@@ -20,6 +20,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
+import com.gtapp.gtmap.core.GtLog
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.channels.Channel
@@ -105,9 +106,8 @@ class BikeLockGattClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    suspend fun connect(device: BluetoothDevice, timeoutMillis: Long = 4_000L): Session = try {
-        BluetoothOperationGate.withConnectionStart {
-            withTimeout(timeoutMillis) {
+    suspend fun connect(device: BluetoothDevice, timeoutMillis: Long = 20_000L): Session = try {
+        withTimeout(timeoutMillis) {
             suspendCancellableCoroutine { continuation ->
             var session: Session? = null
             var gatt: BluetoothGatt? = null
@@ -130,6 +130,15 @@ class BikeLockGattClient(private val context: Context) {
                         return
                     }
                     if (newState != BluetoothGatt.STATE_CONNECTED) return
+                    // Ask for the fastest connection interval before service
+                    // discovery. Most Android stacks finish discovery much faster
+                    // this way; some OEM stacks reject the request, so keep it
+                    // best-effort and never let it break the connection.
+                    runCatching {
+                        gattValue.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                    }.onFailure {
+                        GtLog.d("BikeLockGatt", "requestConnectionPriority(HIGH) failed: ${it.message}")
+                    }
                     gattValue.discoverServices()
                 }
 
@@ -150,6 +159,11 @@ class BikeLockGattClient(private val context: Context) {
                     val notify = service?.getCharacteristic(java.util.UUID.fromString(BikeLockProtocol.NOTIFY_UUID))
                         ?: service?.characteristics?.firstOrNull { it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 }
                     if (service == null || write == null || notify == null) {
+                        // Drop the cached service list: some Android stacks keep an
+                        // incomplete cache after an interrupted discovery, which
+                        // makes every following attempt fail instantly with the
+                        // same SERVICE_CHARACTERISTIC_MISSING error.
+                        refreshGattCache(gattValue)
                         if (continuation.isActive) continuation.resumeWith(
                             Result.failure(BikeLockGattException("SERVICE_CHARACTERISTIC_MISSING", "设备缺少车锁通信特征"))
                         )
@@ -210,17 +224,20 @@ class BikeLockGattClient(private val context: Context) {
                 }
             }
             gatt = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-                } else {
-                    device.connectGatt(context, false, callback)
+                // Serialize only the instant GATT creation. Discovery and
+                // authentication run concurrently with the instrument.
+                BluetoothOperationGate.withConnectionStart {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+                    } else {
+                        device.connectGatt(context, false, callback)
+                    }
                 }
             }.getOrElse {
                 continuation.resumeWith(Result.failure(it))
                 null
             }
             continuation.invokeOnCancellation { runCatching { gatt?.close() } }
-            }
             }
         }
     } catch (_: TimeoutCancellationException) {

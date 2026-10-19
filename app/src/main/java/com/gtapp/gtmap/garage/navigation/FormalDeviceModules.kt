@@ -54,8 +54,19 @@ internal object FormalDeviceModules {
     fun removeBikeLock(device: BikeLockSavedDevice) = bikeLock.removeSavedLock(device)
     fun disconnectBikeLock() = bikeLock.disconnect()
     fun refreshBikeLockIdentity() = bikeLock.refreshIdentity()
+    fun refreshBikeLockHostSettings() = bikeLock.refreshHostSettings()
     fun sendBikeLockSetting(settingId: String, command: Int, value: Int) =
         bikeLock.sendSetting(settingId, command, value)
+    fun sendBikeLockSettingWithAck(
+        settingId: String,
+        command: Int,
+        value: Int,
+        onResult: (Boolean) -> Unit,
+    ) = bikeLock.sendSettingWithAck(settingId, command, value, onResult)
+    fun setBikeLockModuleName(name: String, onResult: (Boolean) -> Unit) =
+        bikeLock.setBleModuleName(name, onResult)
+    fun syncBikeLockTpms(onResult: (Boolean) -> Unit) =
+        bikeLock.syncBleTpms(onResult)
 
     fun prepareInstrument(context: Context) = instrument.prepareForAppLaunch(context)
     fun ensureInstrumentLoaded(context: Context) = instrument.ensureRememberedDevicesLoaded(context)

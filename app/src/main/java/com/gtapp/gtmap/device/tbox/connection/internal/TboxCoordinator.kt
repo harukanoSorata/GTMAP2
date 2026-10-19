@@ -218,10 +218,22 @@ internal object TboxCoordinator {
      * does not unnecessarily wait for an MQTT round trip.
      */
     suspend fun refreshLocationForDeviceAwait(deviceId: String): Result<TboxDevice> {
+        fun publish(updated: TboxDevice) {
+            val devices = mutableState.value.devices
+            val next = if (devices.any { it.id.equals(updated.id, ignoreCase = true) }) {
+                devices.map { if (it.id.equals(updated.id, ignoreCase = true)) updated else it }
+            } else {
+                // A vehicle container can know the TBOX before the legacy
+                // account-wide device list has loaded. Publish the fresh
+                // server snapshot so the UI can bind it by IMEI/SN/id.
+                devices + updated
+            }
+            mutableState.value = mutableState.value.copy(devices = next, error = null)
+        }
         return runCatching {
             val ctx = context ?: error("4G/GPS 模块 尚未初始化")
             val device = mutableState.value.devices.firstOrNull { it.id == deviceId }
-            updateForDevice(deviceId) { it.copy(isLocationRefreshing = true, error = null) }
+            mutableState.value = mutableState.value.copy(isLocationRefreshing = true, error = null)
             val serverDevice = withContext(Dispatchers.IO) { TboxApi.detail(ctx, deviceId) }
             if (serverDevice.latitude != null && serverDevice.longitude != null) {
                 val updated = (device ?: serverDevice).copy(
@@ -234,8 +246,7 @@ internal object TboxCoordinator {
                     // authoritative timestamp yet.
                     locationUpdatedAt = serverDevice.locationUpdatedAt ?: device?.locationUpdatedAt,
                 )
-                val devices = mutableState.value.devices.map { if (it.id == updated.id) updated else it }
-                mutableState.value = mutableState.value.copy(devices = devices, error = null)
+                publish(updated)
                 return@runCatching updated
             }
             val result = withContext(Dispatchers.IO) {
@@ -252,23 +263,50 @@ internal object TboxCoordinator {
             val location = result.data?.optJSONObject("location") ?: result.data
             val latitude = location?.doubleValue("latitude") ?: location?.doubleValue("lat")
             val longitude = location?.doubleValue("longitude") ?: location?.doubleValue("lng") ?: location?.doubleValue("lon")
-            check(latitude != null && longitude != null) { "4G/GPS 模块 未返回有效位置" }
             val updatedAt = parseTimestamp(
                 result.data?.opt("updatedAt")
                     ?: result.data?.optJSONObject("location")?.opt("updatedAt")
             )
-            val updated = (device ?: serverDevice).copy(
-                latitude = latitude,
-                longitude = longitude,
-                locationUpdatedAt = updatedAt ?: device?.locationUpdatedAt ?: serverDevice.locationUpdatedAt,
+            if (latitude != null && longitude != null) {
+                val updated = (device ?: serverDevice).copy(
+                    latitude = latitude,
+                    longitude = longitude,
+                    locationUpdatedAt = updatedAt ?: device?.locationUpdatedAt ?: serverDevice.locationUpdatedAt,
+                )
+                publish(updated)
+                mutableState.value = mutableState.value.copy(lastCommand = result)
+                return@runCatching updated
+            }
+
+            // The device ack only updates the server's device asset; the
+            // command-status payload itself does not carry latitude/longitude.
+            // Re-read the device detail after the ack so the server-persisted
+            // location is not lost.
+            val refreshed = withContext(Dispatchers.IO) {
+                repeat(5) {
+                    val candidate = runCatching { TboxApi.detail(ctx, deviceId) }.getOrNull()
+                    if (candidate?.latitude != null && candidate.longitude != null) {
+                        return@withContext candidate
+                    }
+                    delay(200L)
+                }
+                null
+            }
+            val refreshedDevice = refreshed ?: error("4G/GPS 模块 未返回有效位置")
+            val updated = (device ?: refreshedDevice).copy(
+                latitude = refreshedDevice.latitude,
+                longitude = refreshedDevice.longitude,
+                locationUpdatedAt = refreshedDevice.locationUpdatedAt
+                    ?: device?.locationUpdatedAt
+                    ?: serverDevice.locationUpdatedAt,
             )
-            val devices = mutableState.value.devices.map { if (it.id == updated.id) updated else it }
-            mutableState.value = mutableState.value.copy(devices = devices, error = null, lastCommand = result)
+            publish(updated)
+            mutableState.value = mutableState.value.copy(lastCommand = result)
             updated
         }.onFailure { error ->
             updateForDevice(deviceId) { it.copy(error = error.message ?: "位置查询失败") }
         }.also {
-            updateForDevice(deviceId) { it.copy(isLocationRefreshing = false) }
+            mutableState.value = mutableState.value.copy(isLocationRefreshing = false)
         }
     }
 

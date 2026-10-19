@@ -27,9 +27,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Coordinates independent device activation for exactly one selected vehicle. */
 internal class VehicleDeviceActivationCoordinator(
@@ -104,26 +106,54 @@ internal class VehicleDeviceActivationCoordinator(
                 generation = generation,
                 )
             }
-            aggregate.modules.mapNotNull { module ->
-                GtLog.i(TAG, "module connecting vehicle=$vehicleId module=${module.id} type=${module.type} key=${module.hardwareKey}")
-                async(Dispatchers.IO) {
-                    runCatching { connectModule(accountId, aggregate, module, generation) }
-                        .onFailure { error ->
-                            if (error is CancellationException) throw error
-                            GtLog.w(TAG, "module exception vehicle=$vehicleId module=${module.id} type=${module.type} message=${error.message}")
-                            if (session.isCurrent(generation, vehicleId)) {
-                                session.runtimeState.update(vehicleId) { state ->
-                                    state.copy(moduleStates = state.moduleStates + (module.id to ModuleRuntimeState(
-                                        connected = false,
-                                        online = false,
-                                        lastError = error.message ?: "连接失败",
-                                        receivedAt = System.currentTimeMillis(),
-                                    )))
-                                }
+            val lockModule = aggregate.modules.firstOrNull { it.type == VehicleModuleType.BIKE_LOCK }
+            val instrumentModule = aggregate.modules.firstOrNull { it.type == VehicleModuleType.INSTRUMENT }
+            val tboxModule = aggregate.modules.firstOrNull { it.type == VehicleModuleType.TBOX }
+
+            suspend fun connectSafely(module: com.gtapp.gtmap.vehicle.domain.VehicleModule) {
+                val attempts = if (module.type == VehicleModuleType.INSTRUMENT) 3 else 1
+                repeat(attempts) { attempt ->
+                    val connected = runCatching {
+                        connectModule(accountId, aggregate, module, generation)
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
+                        GtLog.w(TAG, "module exception vehicle=$vehicleId module=${module.id} type=${module.type} message=${error.message}")
+                        if (session.isCurrent(generation, vehicleId)) {
+                            session.runtimeState.update(vehicleId) { state ->
+                                state.copy(moduleStates = state.moduleStates + (module.id to ModuleRuntimeState(
+                                    connected = false,
+                                    online = false,
+                                    lastError = error.message ?: "连接失败",
+                                    receivedAt = System.currentTimeMillis(),
+                                )))
                             }
                         }
+                    }.getOrDefault(false)
+                    if (connected || !session.isCurrent(generation, vehicleId)) return
+                    if (attempt < attempts - 1) {
+                        GtLog.w(TAG, "module retry vehicle=$vehicleId module=${module.id} type=${module.type} attempt=${attempt + 1}")
+                        delay(600L)
+                    }
                 }
-            }.awaitAll()
+            }
+
+            // Load the Room endpoint before the LAN fast probe so a remembered
+            // instrument can be reached without waiting for the lock path.
+            instrumentModule?.let { rememberInstrumentEndpoint(it) }
+
+            // 蓝牙锁、TBOX 和仪表并发激活。早期版本就是并发连接；现在只把
+            // “创建 GATT 的那一瞬间”串行化，服务发现、认证和仪表配网都不再
+            // 互相阻塞。
+            val lockJob = lockModule?.let { module ->
+                async(Dispatchers.IO) { connectSafely(module) }
+            }
+            val tboxJob = tboxModule?.let { module ->
+                async(Dispatchers.IO) { connectSafely(module) }
+            }
+            val instrumentJob = instrumentModule?.let { module ->
+                async(Dispatchers.IO) { connectSafely(module) }
+            }
+            listOfNotNull(lockJob, tboxJob, instrumentJob).awaitAll()
         }
     }
 
@@ -143,12 +173,11 @@ internal class VehicleDeviceActivationCoordinator(
         scope.coroutineContext[Job]?.cancel()
     }
 
-    private suspend fun connectModule(
+    private fun deviceTarget(
         accountId: String,
         aggregate: VehicleAggregate,
         module: com.gtapp.gtmap.vehicle.domain.VehicleModule,
-        generation: Long,
-    ) {
+    ): DeviceConnectionTarget {
         val identity = when (module.type) {
             VehicleModuleType.BIKE_LOCK -> DeviceIdentity(
                 type = DeviceType.BIKE_LOCK,
@@ -172,32 +201,49 @@ internal class VehicleDeviceActivationCoordinator(
                 serialNumber = module.hardwareKey.substringAfter("TBOX_SN:", "").takeIf { module.hardwareKey.startsWith("TBOX_SN:", true) },
             )
         }
-        val target = DeviceConnectionTarget(
+        return DeviceConnectionTarget(
             identity = identity,
             accountId = accountId,
             vehicleId = aggregate.vehicle.id,
             moduleId = module.id,
         )
+    }
+
+    private suspend fun rememberInstrumentEndpoint(
+        module: com.gtapp.gtmap.vehicle.domain.VehicleModule,
+    ) {
+        val hint = repository.instrumentConnectionHint(module.id) ?: return
+        if (hint.deviceId.isBlank() || (hint.ip.isBlank() && hint.bleMac.isBlank())) return
+        val expectedSerial = module.hardwareKey
+            .substringAfter("INSTRUMENT:", "")
+            .takeIf { it.isNotBlank() }
+        if (expectedSerial != null && !hint.deviceId.equals(expectedSerial, ignoreCase = true)) return
+        runCatching {
+            DevicePairingCoordinator.rememberVehicleEndpoint(
+                context = applicationContext,
+                device = RememberedInstrumentDevice(
+                    deviceId = hint.deviceId,
+                    wifiMac = hint.wifiMac,
+                    bleMac = hint.bleMac,
+                    ip = hint.ip,
+                    port = hint.port,
+                    lastSeenAtMillis = hint.lastSeenAt,
+                ),
+            )
+        }
+    }
+
+    private suspend fun connectModule(
+        accountId: String,
+        aggregate: VehicleAggregate,
+        module: com.gtapp.gtmap.vehicle.domain.VehicleModule,
+        generation: Long,
+    ): Boolean {
+        val target = deviceTarget(accountId, aggregate, module)
         val result = when (module.type) {
             VehicleModuleType.BIKE_LOCK -> bikeLock.connect(target)
             VehicleModuleType.INSTRUMENT -> {
-                repository.instrumentConnectionHint(module.id)?.let { hint ->
-                    if (hint.deviceId.equals(identity.serialNumber, ignoreCase = true) &&
-                        (hint.ip.isNotBlank() || hint.bleMac.isNotBlank())
-                    ) {
-                        DevicePairingCoordinator.rememberVehicleEndpoint(
-                            context = applicationContext,
-                            device = RememberedInstrumentDevice(
-                                deviceId = hint.deviceId,
-                                wifiMac = hint.wifiMac,
-                                bleMac = hint.bleMac,
-                                ip = hint.ip,
-                                port = hint.port,
-                                lastSeenAtMillis = hint.lastSeenAt,
-                            ),
-                        )
-                    }
-                }
+                rememberInstrumentEndpoint(module)
                 instrument.connect(target)
             }
             VehicleModuleType.TBOX -> tbox.connect(target)
@@ -205,7 +251,7 @@ internal class VehicleDeviceActivationCoordinator(
         val failure = (result as? DeviceConnectionResult.Failed)?.error
         GtLog.i(TAG, "module result vehicle=${aggregate.vehicle.id} module=${module.id} type=${module.type} result=${result::class.simpleName} code=${failure?.code} message=${failure?.message}")
         val connected = result is DeviceConnectionResult.Connected
-        if (!session.isCurrent(generation, aggregate.vehicle.id)) return
+        if (!session.isCurrent(generation, aggregate.vehicle.id)) return false
         session.runtimeState.update(aggregate.vehicle.id) { state ->
             state.copy(moduleStates = state.moduleStates + (module.id to ModuleRuntimeState(
                 connected = connected,
@@ -214,6 +260,7 @@ internal class VehicleDeviceActivationCoordinator(
                 receivedAt = System.currentTimeMillis(),
             )))
         }
+        return connected
     }
 
     private fun launchStateObserver(
@@ -288,5 +335,6 @@ internal class VehicleDeviceActivationCoordinator(
 
     private companion object {
         const val TAG = "VehicleActivation"
+        const val INSTRUMENT_FAST_LAN_TIMEOUT_MS = 2_500L
     }
 }

@@ -502,7 +502,16 @@ class RoomVehicleRepository(private val database: VehicleDatabase) : VehicleRepo
                 usedCodes += code
                 vehicle.copy(displayCode = code, syncState = "LOCAL_ONLY", serverVehicleId = null, lastServerSyncAt = null)
             }
-            val combinedVehicles = snapshot.vehicles + normalizedRetainedVehicles
+            val combinedVehicles = snapshot.vehicles.map { incoming ->
+                // Usage metadata is local-only. Re-read it inside the
+                // transaction so a selection written after the sync request
+                // started (or after the cloud snapshot was parsed) is not lost.
+                val old = localVehicles.firstOrNull { it.id == incoming.id }
+                if (old == null) incoming else incoming.copy(
+                    createdAt = old.createdAt,
+                    lastUsedAt = old.lastUsedAt ?: incoming.lastUsedAt,
+                )
+            } + normalizedRetainedVehicles
             val combinedModules = snapshot.modules + retainedModules.filter { it.vehicleId in retainedIds }
             val combinedVehicleIds = combinedVehicles.mapTo(hashSetOf()) { it.id }
             dao.clearSelectedVehicle(normalized)
@@ -516,6 +525,7 @@ class RoomVehicleRepository(private val database: VehicleDatabase) : VehicleRepo
             for (details in retainedTboxes) dao.upsertTboxDetails(details)
             for (details in retainedInstruments) dao.upsertInstrumentDetails(details)
             val selected = previousSelected?.takeIf(combinedVehicleIds::contains)
+                ?: combinedVehicles.maxByOrNull { it.lastUsedAt ?: Long.MIN_VALUE }?.id
                 ?: combinedVehicles.firstOrNull()?.id
             if (selected != null) dao.upsertSelectedVehicle(SelectedVehicleEntity(normalized, selected, System.currentTimeMillis()))
             droppedTboxHardwareKeys

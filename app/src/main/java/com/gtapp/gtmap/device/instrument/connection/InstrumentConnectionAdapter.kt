@@ -63,6 +63,14 @@ internal class InstrumentConnectionAdapter(
     @Volatile
     private var requestedTarget: DeviceConnectionTarget? = null
 
+    /**
+     * Timestamp of the last failed LAN-only fast probe. The activation
+     * coordinator already probes once in parallel with the lock connection; do
+     * not repeat that same 1 s wait immediately afterwards.
+     */
+    @Volatile
+    private var lastKnownLanProbeFailedAtMillis: Long = 0L
+
     init {
         require(connectionTimeoutMillis > 0L) { "connectionTimeoutMillis must be positive" }
         require(knownDeviceProbeTimeoutMillis > 0L) { "knownDeviceProbeTimeoutMillis must be positive" }
@@ -129,7 +137,9 @@ internal class InstrumentConnectionAdapter(
         // A known LAN target can reconnect without creating a new hotspot.
         val appContext = appContextOrNull()
             ?: return failed(normalized, DeviceErrorCode.UNKNOWN, "投屏仪表连接缺少应用上下文")
-        if (coordinator.probeKnownCastTarget(
+        val recentlyProbedWithoutResult =
+            System.currentTimeMillis() - lastKnownLanProbeFailedAtMillis < 5_000L
+        if (!recentlyProbedWithoutResult && coordinator.probeKnownCastTarget(
                 context = appContext,
                 targetIp = remembered.ip,
                 streamPort = remembered.port,
@@ -201,8 +211,62 @@ internal class InstrumentConnectionAdapter(
         }
     }
 
-    override suspend fun disconnect(target: DeviceConnectionTarget): DeviceConnectionResult {
-        val normalized = target.normalized()
+    /**
+     * Wi-Fi-only fast path used while the bike lock is still connecting.
+     * It never creates a hotspot and never sends BLE provisioning data, so it
+     * cannot disturb the lock link. Returns true only when this exact
+     * instrument answered on the LAN.
+     */
+    override suspend fun tryKnownLan(
+        target: DeviceConnectionTarget,
+        timeoutMillis: Long,
+    ): Boolean {
+        val normalized = runCatching { target.normalized() }.getOrNull() ?: return false
+        if (normalized.identity.type != deviceType) return false
+        val deviceId = deviceIdOf(normalized) ?: return false
+        val appContext = appContextOrNull() ?: return false
+        val remembered = coordinator.state.value.rememberedDevices.firstOrNull {
+            it.deviceId.equals(deviceId, ignoreCase = true)
+        } ?: return false
+        if (remembered.ip.isBlank()) return false
+        if (!coordinator.probeKnownCastTarget(
+                context = appContext,
+                targetIp = remembered.ip,
+                streamPort = remembered.port,
+            )
+        ) {
+            lastKnownLanProbeFailedAtMillis = System.currentTimeMillis()
+            return false
+        }
+        requestedTarget = normalized
+        GtLog.i(TAG, "known LAN fast probe started deviceId=$deviceId ip=${remembered.ip}")
+        val deadline = System.currentTimeMillis() + timeoutMillis.coerceAtLeast(1L)
+        while (System.currentTimeMillis() < deadline) {
+            val snapshot = coordinator.state.value
+            if (snapshot.status == PairingStatus.DeviceReady &&
+                snapshot.deviceId.equals(deviceId, ignoreCase = true)
+            ) {
+                coordinator.monitorKnownTargetHealth(
+                    appContext = appContext,
+                    payload = InstrumentPairingCode(
+                        deviceId = deviceId,
+                        wifiMac = remembered.wifiMac,
+                        bleMac = remembered.bleMac,
+                        version = 2,
+                    ),
+                    targetIp = snapshot.discoveredIp ?: remembered.ip,
+                    streamPort = snapshot.discoveredPort,
+                )
+                lastKnownLanProbeFailedAtMillis = 0L
+                return true
+            }
+            delay(POLL_INTERVAL_MILLIS)
+        }
+        lastKnownLanProbeFailedAtMillis = System.currentTimeMillis()
+        return false
+    }
+
+    override suspend fun disconnect(target: DeviceConnectionTarget): DeviceConnectionResult {        val normalized = target.normalized()
         runCatching { normalized.requireVehicleScope() }.onFailure {
             return failed(normalized, DeviceErrorCode.INVALID_PAYLOAD, "投屏仪表断开缺少车辆或模块目标")
         }
@@ -310,7 +374,10 @@ internal class InstrumentConnectionAdapter(
     private companion object {
         const val TAG = "InstrumentTarget"
         const val DEFAULT_CONNECTION_TIMEOUT_MILLIS = 15_000L
-        const val DEFAULT_KNOWN_DEVICE_PROBE_TIMEOUT_MILLIS = 2_000L
+        // A reachable instrument answers the LAN discovery packet in well under
+        // 100 ms. Keep this probe short so an unreachable remembered endpoint
+        // does not delay the hotspot/provisioning fallback.
+        const val DEFAULT_KNOWN_DEVICE_PROBE_TIMEOUT_MILLIS = 1_000L
         const val POLL_INTERVAL_MILLIS = 50L
         val RETRYABLE_ERRORS = setOf(
             DeviceErrorCode.CONNECTION_TIMEOUT,
@@ -322,4 +389,10 @@ internal class InstrumentConnectionAdapter(
 }
 
 /** Connection boundary for the projection-instrument product. */
-interface InstrumentConnectionPort : DeviceConnectionSource
+interface InstrumentConnectionPort : DeviceConnectionSource {
+    /**
+     * Non-invasive Wi-Fi/LAN reconnect attempt. Implementations must not create
+     * a hotspot or start BLE provisioning here.
+     */
+    suspend fun tryKnownLan(target: DeviceConnectionTarget, timeoutMillis: Long = 1_500L): Boolean = false
+}

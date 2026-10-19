@@ -243,6 +243,18 @@ internal fun BikeLockPageFrame(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, bottom = 10.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (args.darkMode) Color(0xB3000000) else Color(0xD9FFFFFF))
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                VehicleTelemetryLine("胎压", args.telemetry.tirePressureLabel(), args.darkMode)
+                VehicleTelemetryLine("电压", args.telemetry.voltageLabel(), args.darkMode)
+            }
             vehicleOverlay()
         }
     }
@@ -271,6 +283,7 @@ internal fun BikeLockPageFrame(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -293,11 +306,39 @@ internal fun BikeLockPageFrame(
                         lineHeight = 18.sp
                     )
                 }
-                TboxManagementButton("查询设备信息", args.onQueryTboxIdentity)
-                TboxManagementButton("查询主机状态", args.onQueryTboxStatus)
-                TboxManagementButton("查询主机设置", args.onQueryTboxSettings)
-                TboxManagementButton("查询主机固件", args.onQueryTboxFirmware)
-                TboxManagementButton("查询胎压数据", args.onQueryTpms)
+                Text("状态查询", color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                TboxManagementRow("设备信息", args.onQueryTboxIdentity, "主机状态", args.onQueryTboxStatus)
+                TboxManagementRow("主机设置", args.onQueryTboxSettings, "主机固件", args.onQueryTboxFirmware)
+                TboxManagementRow("胎压数据", args.onQueryTpms, "震动等级", {
+                    args.onQueryTboxField("queryShakeLevel")
+                })
+                TboxManagementRow("感应等级", {
+                    args.onQueryTboxField("queryAutoSensingLevel")
+                }, "报警状态", {
+                    args.onQueryTboxField("queryAlarmState")
+                })
+                TboxManagementRow("离开锁车", {
+                    args.onQueryTboxField("queryAutoLockState")
+                }, "感应类型", {
+                    args.onQueryTboxField("queryInductionType")
+                })
+                TboxManagementRow("震动扫描", {
+                    args.onQueryTboxField("queryVibrationScanState")
+                })
+                Text("配对", color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                TboxManagementRow("配遥控器", {
+                    args.onPairTbox("pairRemoteKey")
+                }, "配 NFC 卡", {
+                    args.onPairTbox("pairNfc")
+                })
+                TboxManagementRow("开始配对", {
+                    args.onPairTbox("startPairing")
+                }, "取消配对", {
+                    args.onPairTbox("clearPairing")
+                })
+                TboxManagementRow("完成配对", {
+                    args.onPairTbox("completePairing")
+                })
                 Button(
                     onClick = {
                         tboxManagementOpen = false
@@ -580,30 +621,7 @@ internal fun BikeLockPageFrame(
                 modifier = bikeLockCardModifier(args.darkMode),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BikeLockSectionTitle("车辆定位", args.darkMode)
-                    Spacer(modifier = Modifier.weight(1f))
-                    TextButton(
-                        onClick = args.onRefreshTboxLocation,
-                        enabled = !args.tboxLocationRefreshing,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (args.tboxLocationRefreshing) "查询中…" else "查询位置",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                BikeLockSectionTitle("车辆定位", args.darkMode)
                 TboxLocationMap(
                     darkMode = args.darkMode,
                     latitude = args.tboxLatitude,
@@ -611,6 +629,7 @@ internal fun BikeLockPageFrame(
                     userLocation = args.currentLocation,
                     lastUpdatedAt = args.tboxLocationUpdatedAt,
                     refreshing = args.tboxLocationRefreshing,
+                    onRefreshLocation = args.onRefreshTboxLocation,
                 )
             }
         }
@@ -681,6 +700,45 @@ internal fun BikeLockPageFrame(
             onBack = { settingsPageOpen = false }
         )
     }
+    }
+}
+
+@Composable
+private fun VehicleTelemetryLine(label: String, value: String, darkMode: Boolean) {
+    Text(
+        text = "$label：$value",
+        color = if (darkMode) Color.White else Color(0xFF111827),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun TboxManagementRow(
+    leftLabel: String,
+    leftAction: () -> Unit,
+    rightLabel: String? = null,
+    rightAction: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        TboxManagementButton(
+            label = leftLabel,
+            onClick = leftAction,
+            modifier = Modifier.weight(1f),
+        )
+        if (rightLabel != null && rightAction != null) {
+            TboxManagementButton(
+                label = rightLabel,
+                onClick = rightAction,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
     }
 }
 

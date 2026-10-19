@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockConnectionPort
 import com.gtapp.gtmap.device.core.DeviceConnectionState
 import com.gtapp.gtmap.vehicle.runtime.bcm.BcmControlChannel
@@ -295,10 +296,17 @@ class VehicleRuntimeRouter(
 
         bcmState?.ensureSession(vehicleId)
 
+        // A control command is often issued immediately after a transient GATT
+        // reconnect. Give the auto-reconnect a short grace period instead of
+        // reporting "no control channel" while the lock is still coming back.
+        if (action != VehicleAction.RefreshLocation && ble != null && !isActiveBle(ble.hardwareKey)) {
+            awaitBleActive(ble.hardwareKey)
+        }
+
         if (action != VehicleAction.RefreshLocation && ble != null && isActiveBle(ble.hardwareKey)) {
             val command = action.toBleCommand() 
             val bleToken = bcmState?.beginAction(vehicleId, action, BcmControlChannel.BLE)
-            val bleOutcome = withTimeoutOrNull(2_000L) {
+            val bleOutcome = withTimeoutOrNull(3_500L) {
                 bikeLockConnection?.sendCommand(
                     target = com.gtapp.gtmap.device.core.DeviceConnectionTarget(
                         identity = com.gtapp.gtmap.device.core.DeviceIdentity(
@@ -338,16 +346,16 @@ class VehicleRuntimeRouter(
                 }
                 return VehicleCommandResult.BluetoothSuccess(action)
             }
-            // A connected lock can explicitly reject a command. This is a
-            // business failure, not a transport failure, so do not duplicate
-            // the action through TBOX.
+            // A connected lock answered but did not acknowledge the command.
+            // Treat this as a business-level "unsupported/no reply" result and
+            // keep the link alive; it must never look like a transport failure.
             if (bleOutcome?.isSuccess == true && bleOutcome.getOrNull() == false) {
                 bleToken?.let { token ->
                     bcmState?.dispatch(
                         BcmControlEvent.ActionRejected(token.vehicleId, token.generation, token.requestId)
                     )
                 }
-                return VehicleCommandResult.Failed("蓝牙设备拒绝了当前操作", "COMMAND_REJECTED")
+                return VehicleCommandResult.Failed("设备未响应该操作，当前主机可能不支持该功能", "COMMAND_NOT_SUPPORTED")
             }
             bleToken?.let { token ->
                 bcmState?.dispatch(
@@ -360,7 +368,14 @@ class VehicleRuntimeRouter(
             runtimeState?.update(vehicleId) { current ->
                 current.copy(receivedAt = System.currentTimeMillis())
             }
-            return VehicleCommandResult.Failed("当前车辆没有可用控制通道", "NO_SAME_VEHICLE_CHANNEL")
+            return if (ble != null) {
+                // The vehicle does have a Bluetooth control module, but its
+                // session is still reconnecting. This is a "wait" state, not a
+                // missing-channel configuration error.
+                VehicleCommandResult.Failed("蓝牙正在重连，请稍后再试", "BLE_RECONNECTING")
+            } else {
+                VehicleCommandResult.Failed("当前车辆没有可用控制通道", "NO_SAME_VEHICLE_CHANNEL")
+            }
         }
         val tboxModule = tbox
         val resolvedIds = resolveServerTboxIds(repository, cloudRepository, aggregate.vehicle.accountId, vehicleId)
@@ -466,6 +481,21 @@ class VehicleRuntimeRouter(
         val state = bikeLockConnection?.observeState()?.value ?: return false
         return state is DeviceConnectionState.Connected &&
             state.target.identity.hardwareKey.equals(hardwareKey, ignoreCase = true)
+    }
+
+    /**
+     * Waits briefly for the lock's automatic reconnect to finish. Device
+     * connections are owner-scoped, so this never moves the command to another
+     * vehicle or another module.
+     */
+    private suspend fun awaitBleActive(hardwareKey: String, timeoutMillis: Long = 5_000L): Boolean {
+        if (bikeLockConnection == null) return false
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            if (isActiveBle(hardwareKey)) return true
+            delay(150L)
+        }
+        return isActiveBle(hardwareKey)
     }
 
     private fun VehicleAction.toBleCommand(): Pair<Int, ByteArray> = when (this) {

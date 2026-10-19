@@ -41,6 +41,9 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.compose.material3.MaterialTheme
 import com.gtapp.gtmap.garage.ui.nightSurfaceBorder
 import com.gtapp.gtmap.garage.ui.nightSurfaceShadow
@@ -216,6 +219,12 @@ class AppPromptDialogController(
             setContentView(
                 ComposeView(activity).apply {
                     setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                    // Dialog 的 DecorView 不在 Activity 的 View 树内，必须显式挂载
+                    // ViewTree owners，否则 ComposeView 会抛
+                    // "ViewTreeLifecycleOwner not found" 直接崩掉。
+                    this.setViewTreeLifecycleOwner(activity)
+                    this.setViewTreeSavedStateRegistryOwner(activity)
+                    this.setViewTreeViewModelStoreOwner(activity)
                     setContent {
                         MaterialTheme {
                             AppPromptHost(

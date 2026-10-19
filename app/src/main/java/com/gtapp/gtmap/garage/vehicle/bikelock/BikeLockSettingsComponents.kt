@@ -5,6 +5,8 @@
  */
 package com.gtapp.gtmap.garage.vehicle.bikelock
 import com.gtapp.gtmap.ui.component.GtBottomSheet
+import com.gtapp.gtmap.ui.component.GtDialog
+import com.gtapp.gtmap.device.tbox.domain.TboxHostSettings
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import android.graphics.BitmapFactory
 import android.location.Location
@@ -40,6 +42,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
@@ -68,6 +71,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
@@ -221,6 +225,9 @@ internal fun BikeLockSettingsPage(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    LaunchedEffect(Unit) {
+        args.onRefreshHostSettings()
+    }
     val background = if (args.darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
     val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
@@ -262,8 +269,13 @@ internal fun BikeLockSettingsPage(
             )
         }
 
-        Column(modifier = Modifier.fillMaxWidth()) {
-            settingsContent()
+        Column(
+            modifier = bikeLockCardModifier(
+                args.darkMode,
+                padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            ),
+        ) {
+            HostSettingsCard(args)
         }
         if (hasInstrumentModule) {
             BikeLockSettingsRow(Icons.Default.Cast, "投屏仪表管理", "管理当前车辆的仪表", args.darkMode, onManageInstrument)
@@ -273,6 +285,670 @@ internal fun BikeLockSettingsPage(
             BikeLockSettingsRow(Icons.Default.SignalCellularAlt, "4G/GPS 模块 管理", "管理当前车辆的定位模块", args.darkMode, onManageTbox)
             BikeLockSettingsRow(Icons.Default.Refresh, "4G/GPS 模块 重配", "重新配对并绑定当前车辆的 4G/GPS 模块", args.darkMode, args.onBindTbox)
         }
+    }
+}
+
+@Composable
+private fun HostSettingsCard(args: BikeLockBrandPageArgs) {
+    val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
+    val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
+    val settings = args.hostSettings
+    var pairingMethod by remember { mutableStateOf<String?>(null) }
+    var pairingWaiting by remember { mutableStateOf(false) }
+    var pairingMessage by remember { mutableStateOf("") }
+
+    val updatedText = args.hostSettingsLastUpdatedAt
+        ?.takeIf { it > 0L }
+        ?.let {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(it))
+        }
+        ?: "--"
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (args.hostSettingsLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = HtmlReplicaColors.Primary,
+                strokeWidth = 2.dp,
+            )
+            Text(
+                text = "正在查询车辆状态（最后更新时间：$updatedText）",
+                color = subtitleColor,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        } else {
+            Text(
+                text = if (args.hostSettingsLastUpdatedAt == null) {
+                    "车辆状态尚未查询（最后更新时间：--）"
+                } else {
+                    "车辆状态已更新（最后更新时间：$updatedText）"
+                },
+                color = subtitleColor,
+                fontSize = 12.sp,
+            )
+        }
+    }
+
+    val lastSetAt = args.hostSettingsLastSetAt.values.maxOrNull()
+    Text(
+        text = "最后设置时间：" + (
+            lastSetAt?.let {
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                    .format(java.util.Date(it))
+            } ?: "--"
+            ),
+        color = subtitleColor,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(bottom = 8.dp),
+    )
+
+    if (settings == null) {
+        Button(
+            onClick = args.onRefreshHostSettings,
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            shape = BikeLockButtonShape,
+            colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+        ) {
+            Text("查询车辆状态", fontWeight = FontWeight.Bold)
+        }
+        return
+    }
+
+    BikeLockSliderSection(
+        args,
+        "震动灵敏度",
+        listOf("关闭", "低", "中", "高"),
+        settings.shakeLevel.coerceIn(0, 3),
+    ) { value -> args.onSetHostSetting(0x31, value) }
+    BikeLockSettingDivider(args.darkMode)
+    BikeLockSliderSection(
+        args,
+        "自动感应距离",
+        listOf("超近", "近", "中", "远", "超远"),
+        settings.autoSensingLevel.coerceIn(0, 4),
+    ) { value -> args.onSetHostSetting(0x32, value) }
+    BikeLockSettingDivider(args.darkMode)
+    BikeLockChoiceSection(
+        args,
+        "防盗报警",
+        listOf("关", "开"),
+        if (settings.alarmEnabled) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x33, value) }
+    BikeLockSettingDivider(args.darkMode)
+    BikeLockChoiceSection(
+        args,
+        "自动设防时锁车",
+        listOf("关", "开"),
+        if (settings.autoLockEnabled) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x36, value) }
+    BikeLockSettingDivider(args.darkMode)
+    BikeLockChoiceSection(
+        args,
+        "离开自动断电",
+        listOf("关", "开"),
+        if (settings.leavePowerOff) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x37, value) }
+    BikeLockSettingDivider(args.darkMode)
+    BikeLockChoiceSection(
+        args,
+        "震动触发扫描",
+        listOf("关", "开"),
+        if (settings.vibrationScanEnabled) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x38, value) }
+    BikeLockSettingDivider(args.darkMode)
+
+    BikeLockPlainSettingRow(Icons.Default.Key, "配遥控器", args.darkMode) {
+        pairingMethod = "pairRemoteKey"
+        pairingWaiting = false
+        pairingMessage = ""
+    }
+    BikeLockSettingDivider(args.darkMode)
+    BikeLockPlainSettingRow(Icons.Default.CreditCard, "配 NFC 卡片", args.darkMode) {
+        pairingMethod = "pairNfc"
+        pairingWaiting = false
+        pairingMessage = ""
+    }
+
+    pairingMethod?.let { method ->
+        val methodTitle = if (method == "pairNfc") "配 NFC 卡片" else "配遥控器"
+        GtDialog(
+            darkMode = args.darkMode,
+            onDismiss = { pairingMethod = null },
+        ) {
+            Text(methodTitle, color = titleColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            if (!pairingWaiting && pairingMessage.isBlank()) {
+                Text(
+                    text = if (method == "pairNfc") {
+                        "点击开始后，请将 NFC 卡片贴近主机感应区域。"
+                    } else {
+                        "点击开始后，请按遥控器配对键。"
+                    },
+                    color = subtitleColor,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { pairingMethod = null },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = BikeLockButtonShape,
+                    ) { Text("取消") }
+                    Button(
+                        onClick = {
+                            pairingWaiting = true
+                            args.onPairHostWithResult(method) { success ->
+                                if (!success) {
+                                    pairingWaiting = false
+                                    pairingMessage = "设置失败：车型不支持"
+                                } else {
+                                    pairingMessage = "已进入配对模式，请完成用户操作。"
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = BikeLockButtonShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                    ) { Text("开始配对", fontWeight = FontWeight.Bold) }
+                }
+            } else if (pairingWaiting || pairingMessage.startsWith("已进入配对模式")) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = HtmlReplicaColors.Primary,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = pairingMessage.ifBlank { "等待用户操作…" },
+                        color = subtitleColor,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            args.onPairHostWithResult("clearPairing") { }
+                            pairingMethod = null
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = BikeLockButtonShape,
+                    ) { Text("取消配对") }
+                    Button(
+                        onClick = {
+                            args.onPairHostWithResult("completePairing") { }
+                            pairingMethod = null
+                        },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = BikeLockButtonShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                    ) { Text("完成配对", fontWeight = FontWeight.Bold) }
+                }
+            } else {
+                Text(
+                    text = pairingMessage,
+                    color = Color(0xFFDC2626),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                Button(
+                    onClick = { pairingMethod = null },
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp).height(48.dp),
+                    shape = BikeLockButtonShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                ) { Text("关闭", fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BikeLockPlainSettingRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    darkMode: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (darkMode) Color.White else Color(0xFF111827),
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            color = if (darkMode) Color.White else Color(0xFF111827),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f).padding(start = 16.dp),
+        )
+        Icon(
+            Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@Composable
+private fun BikeLockSettingDivider(darkMode: Boolean) {
+    HorizontalDivider(
+        color = if (darkMode) HtmlReplicaColors.BorderDark else Color(0xFFF3F4F6),
+    )
+}
+
+@Composable
+private fun LegacyHostSettingsCard(args: BikeLockBrandPageArgs) {
+    var showBleNameDialog by remember { mutableStateOf(false) }
+    var bleName by remember { mutableStateOf("") }
+    var intervalKind by remember { mutableStateOf<Int?>(null) }
+    var intervalText by remember { mutableStateOf("") }
+    val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
+    val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
+    val settings = args.hostSettings
+    val isQuerying = args.hostSettingsLoading
+    val updatedText = args.hostSettingsLastUpdatedAt
+        ?.takeIf { it > 0L }
+        ?.let {
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(it))
+        }
+        ?: "--"
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isQuerying) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = HtmlReplicaColors.Primary,
+                strokeWidth = 2.dp,
+            )
+            Text(
+                text = "正在查询车辆状态（最后更新时间：$updatedText）",
+                color = subtitleColor,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+        } else {
+            Text(
+                text = if (args.hostSettingsLastUpdatedAt == null) {
+                    "车辆状态尚未查询（最后更新时间：--）"
+                } else {
+                    "车辆状态已更新（最后更新时间：$updatedText）"
+                },
+                color = subtitleColor,
+                fontSize = 12.sp,
+            )
+        }
+    }
+    if (settings == null) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("尚未读取主机设置", color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "点击下方按钮通过蓝牙或 4G/GPS 模块 查询",
+                color = subtitleColor,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 5.dp),
+            )
+            Button(
+                onClick = args.onRefreshHostSettings,
+                modifier = Modifier.padding(top = 14.dp),
+                shape = BikeLockButtonShape,
+                colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+            ) {
+                Text("查询主机设置", fontWeight = FontWeight.SemiBold)
+            }
+        }
+        return
+    }
+
+    BikeLockSliderSection(
+        args,
+        "震动灵敏度",
+        listOf("关闭", "低", "中", "高"),
+        settings.shakeLevel.coerceIn(0, 3),
+    ) { value -> args.onSetHostSetting(0x31, value) }
+    HostSettingLastSet(args, 0x31)
+    BikeLockSliderSection(
+        args,
+        "自动感应距离",
+        listOf("超近", "近", "中", "远", "超远"),
+        settings.autoSensingLevel.coerceIn(0, 4),
+    ) { value -> args.onSetHostSetting(0x32, value) }
+    HostSettingLastSet(args, 0x32)
+    BikeLockChoiceSection(
+        args,
+        "防盗报警",
+        listOf("关", "开"),
+        if (settings.alarmEnabled) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x33, value) }
+    HostSettingLastSet(args, 0x33)
+    BikeLockChoiceSection(
+        args,
+        "自动设防时锁车",
+        listOf("关", "开"),
+        if (settings.autoLockEnabled) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x36, value) }
+    HostSettingLastSet(args, 0x36)
+    BikeLockChoiceSection(
+        args,
+        "离开自动断电",
+        listOf("关", "开"),
+        if (settings.leavePowerOff) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x37, value) }
+    HostSettingLastSet(args, 0x37)
+    BikeLockChoiceSection(
+        args,
+        "震动触发扫描",
+        listOf("关", "开"),
+        if (settings.vibrationScanEnabled) 1 else 0,
+    ) { value -> args.onSetHostSetting(0x38, value) }
+    HostSettingLastSet(args, 0x38)
+    Text(
+        "配对",
+        color = titleColor,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    BikeLockSettingsRow(
+        Icons.Default.Key,
+        "配遥控器",
+        "让主机进入遥控器学码模式",
+        args.darkMode,
+    ) { args.onPairHost("pairRemoteKey") }
+    BikeLockSettingsRow(
+        Icons.Default.CreditCard,
+        "配 NFC 卡片",
+        "让主机进入 NFC 学码模式",
+        args.darkMode,
+    ) { args.onPairHost("pairNfc") }
+    BikeLockSettingsRow(
+        Icons.Default.Key,
+        "开始配对流程",
+        "启动主机的完整配对流程",
+        args.darkMode,
+    ) { args.onPairHost("startPairing") }
+    BikeLockSettingsRow(
+        Icons.Default.Close,
+        "取消配对流程",
+        "放弃当前未完成的配对",
+        args.darkMode,
+    ) { args.onPairHost("clearPairing") }
+    BikeLockSettingsRow(
+        Icons.Default.Key,
+        "完成配对流程",
+        "确认当前配对已完成",
+        args.darkMode,
+    ) { args.onPairHost("completePairing") }
+    if (args.hasTboxModule) {
+        Text(
+            "车辆信息查询",
+            color = titleColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        BikeLockSettingsRow(
+            Icons.Default.SignalCellularAlt,
+            "查询设备信息",
+            "读取 4G/GPS 模块 身份",
+            args.darkMode,
+            args.onQueryTboxIdentity,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Tune,
+            "查询主机状态",
+            "读取主机系统状态",
+            args.darkMode,
+            args.onQueryTboxStatus,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Refresh,
+            "查询主机设置",
+            "重新读取主机设置",
+            args.darkMode,
+            args.onQueryTboxSettings,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Settings,
+            "查询主机固件",
+            "读取主机固件版本",
+            args.darkMode,
+            args.onQueryTboxFirmware,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Refresh,
+            "查询胎压数据",
+            "读取胎压模块数据",
+            args.darkMode,
+            args.onQueryTpms,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Refresh,
+            "同步胎压模块",
+            "将当前胎压模块信息写回主机",
+            args.darkMode,
+            args.onSyncTpms,
+        )
+        Text(
+            "系统/高级",
+            color = titleColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Refresh,
+            "同步主机时间",
+            "使用车辆/网络时间同步主机",
+            args.darkMode,
+            args.onSyncTboxTime,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.PowerSettingsNew,
+            "重启 4G/GPS 模块",
+            "远程重启定位模块",
+            args.darkMode,
+            args.onRebootTbox,
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Settings,
+            "定位上报间隔",
+            "设置位置上报间隔",
+            args.darkMode,
+        ) {
+            intervalText = ""
+            intervalKind = 0
+        }
+        BikeLockSettingsRow(
+            Icons.Default.Settings,
+            "心跳间隔",
+            "设置 MQTT 心跳间隔",
+            args.darkMode,
+        ) {
+            intervalText = ""
+            intervalKind = 1
+        }
+    }
+    if (args.hasBikeLockModule) {
+        Text(
+            "蓝牙模组",
+            color = titleColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        BikeLockSettingsRow(
+            Icons.Default.Bluetooth,
+            "蓝牙广播名",
+            "自定义车锁蓝牙广播名称",
+            args.darkMode,
+        ) {
+            bleName = ""
+            showBleNameDialog = true
+        }
+    }
+
+    if (showBleNameDialog) {
+        GtDialog(darkMode = args.darkMode, onDismiss = { showBleNameDialog = false }) {
+            Text("蓝牙广播名", color = titleColor, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "名称最多 6 个字符，保存后蓝牙广播会重启。",
+                color = subtitleColor,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            OutlinedTextField(
+                value = bleName,
+                onValueChange = { bleName = it.take(6) },
+                singleLine = true,
+                label = { Text("广播名称") },
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { showBleNameDialog = false },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = BikeLockButtonShape,
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = {
+                        val name = bleName.trim()
+                        if (name.isNotEmpty()) {
+                            args.onSetBleModuleName(name)
+                            showBleNameDialog = false
+                        }
+                    },
+                    enabled = bleName.trim().isNotEmpty(),
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = BikeLockButtonShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                ) {
+                    Text("保存")
+                }
+            }
+        }
+    }
+
+    intervalKind?.let { kind ->
+        val isLocation = kind == 0
+        val lower = if (isLocation) 10 else 60
+        val upper = 1800
+        val seconds = intervalText.toIntOrNull()
+        GtDialog(darkMode = args.darkMode, onDismiss = { intervalKind = null }) {
+            Text(
+                if (isLocation) "定位上报间隔" else "心跳间隔",
+                color = titleColor,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                "请输入 $lower ~ $upper 秒。",
+                color = subtitleColor,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            OutlinedTextField(
+                value = intervalText,
+                onValueChange = { intervalText = it.filter(Char::isDigit).take(4) },
+                singleLine = true,
+                label = { Text("秒") },
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { intervalKind = null },
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = BikeLockButtonShape,
+                ) {
+                    Text("取消")
+                }
+                Button(
+                    onClick = {
+                        val value = seconds
+                        if (value != null && value in lower..upper) {
+                            if (isLocation) {
+                                args.onSetTboxLocationInterval(value)
+                            } else {
+                                args.onSetTboxHeartbeatInterval(value)
+                            }
+                            intervalKind = null
+                        }
+                    },
+                    enabled = seconds != null && seconds in lower..upper,
+                    modifier = Modifier.weight(1f).height(48.dp),
+                    shape = BikeLockButtonShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = HtmlReplicaColors.Primary),
+                ) {
+                    Text("保存")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostSettingLastSet(args: BikeLockBrandPageArgs, command: Int) {
+    val at = args.hostSettingsLastSetAt[command]
+    val text = if (at != null && at > 0L) {
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(at))
+    } else {
+        "--"
+    }
+    Text(
+        text = "最后设置时间：$text",
+        color = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+        fontSize = 11.sp,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 3.dp),
+    )
+    val failure = args.hostSettingFailures[command]
+    if (failure != null) {
+        Text(
+            text = failure,
+            color = Color(0xFFDC2626),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 5.dp),
+        )
+    } else {
+        Spacer(modifier = Modifier.height(5.dp))
     }
 }
 
@@ -307,13 +983,14 @@ private fun BikeLockSettingsRow(
 internal fun TboxManagementButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Button(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(46.dp),
+        modifier = modifier.fillMaxWidth().height(46.dp),
         shape = BikeLockChoiceShape,
     ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -327,7 +1004,6 @@ private fun BikeLockToggleSection(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
-    val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -336,10 +1012,13 @@ private fun BikeLockToggleSection(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = if (args.darkMode) Color.White else Color(0xFF111827), modifier = Modifier.size(22.dp))
-        Column(modifier = Modifier.weight(1f).padding(start = 16.dp, end = 12.dp)) {
-            Text(title, color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = subtitleColor, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-        }
+        Text(
+            text = title,
+            color = titleColor,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f).padding(start = 16.dp, end = 12.dp),
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -373,8 +1052,7 @@ private fun BikeLockSettingsSlider(
         ) {
             Icon(icon, contentDescription = null, tint = if (args.darkMode) Color.White else Color(0xFF111827), modifier = Modifier.size(22.dp))
             Column(modifier = Modifier.weight(1f).padding(start = 16.dp, end = 12.dp)) {
-                Text(title, color = titleColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(subtitle, color = subtitleColor, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                Text(title, color = titleColor, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             Box(
                 modifier = Modifier
@@ -407,7 +1085,7 @@ private fun BikeLockSettingsSlider(
                         option,
                         color = if (index == safeSelected) HtmlReplicaColors.Primary else subtitleColor,
                         fontSize = 11.sp,
-                        fontWeight = if (index == safeSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.weight(1f)
                     )

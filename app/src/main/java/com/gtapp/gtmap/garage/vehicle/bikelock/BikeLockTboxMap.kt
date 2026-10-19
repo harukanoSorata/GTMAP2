@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -181,6 +182,7 @@ internal fun TboxLocationMap(
     userLocation: Location?,
     lastUpdatedAt: Long?,
     refreshing: Boolean,
+    onRefreshLocation: () -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     if (expanded) BackHandler { expanded = false }
@@ -239,6 +241,7 @@ internal fun TboxLocationMap(
     val userKey = userPoint?.let { "%.6f,%.6f".format(Locale.US, it.latitude, it.longitude) }
     val markerKey = "$vehicleKey|$userKey"
 
+    Column(modifier = Modifier.fillMaxWidth()) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -301,26 +304,6 @@ internal fun TboxLocationMap(
                     view.map.mapType = if (darkMode) 3 else 1
                 }
             )
-            // Camera shortcuts live on the map; the refresh action lives in the card header.
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MapActionButton(
-                    icon = Icons.Default.DirectionsCar,
-                    contentDescription = "定位车辆",
-                    enabled = vehiclePoint != null,
-                    onClick = { vehiclePoint?.let { map.map.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 16f)) } },
-                )
-                MapActionButton(
-                    icon = Icons.Default.MyLocation,
-                    contentDescription = "定位我的位置",
-                    enabled = userPoint != null,
-                    onClick = { userPoint?.let { map.map.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 16f)) } },
-                )
-            }
         } ?: Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
@@ -353,17 +336,48 @@ internal fun TboxLocationMap(
                 modifier = Modifier.size(24.dp)
             )
         }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, start = 3.dp, end = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             text = "最后更新：${lastUpdatedAt?.let(::formatTboxUpdateTime) ?: "暂无"}",
-            color = if (darkMode) Color(0xFFE5E7EB) else Color(0xFF374151),
+            color = if (darkMode) Color(0xFF9CA3AF) else Color(0xFF6B7280),
             fontSize = 11.sp,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(10.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (darkMode) Color(0xAA111214) else Color(0xAAFFFFFF))
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+            modifier = Modifier.weight(1f),
         )
+        MapActionButton(
+            icon = Icons.Default.Refresh,
+            contentDescription = "查询位置",
+            enabled = !refreshing,
+            onClick = onRefreshLocation,
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        MapActionButton(
+            icon = Icons.Default.TwoWheeler,
+            contentDescription = "定位车辆",
+            enabled = vehiclePoint != null,
+            onClick = {
+                vehiclePoint?.let {
+                    mapView?.map?.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 16f))
+                }
+            },
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        MapActionButton(
+            icon = Icons.Default.MyLocation,
+            contentDescription = "定位我的位置",
+            enabled = userPoint != null,
+            onClick = {
+                userPoint?.let {
+                    mapView?.map?.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 16f))
+                }
+            },
+        )
+    }
     }
 }
 

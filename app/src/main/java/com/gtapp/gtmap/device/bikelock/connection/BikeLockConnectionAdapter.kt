@@ -314,9 +314,9 @@ internal class BikeLockConnectionAdapter(
         const val TAG = "BikeLockTarget"
         // Includes GATT setup, application authentication and the first state reply.
         // It is an upper bound only; a nearby lock completes without this delay.
-        const val DEFAULT_CONNECTION_TIMEOUT_MILLIS = 7_000L
+        const val DEFAULT_CONNECTION_TIMEOUT_MILLIS = 30_000L
         const val POLL_INTERVAL_MILLIS = 25L
-        const val COMMAND_TIMEOUT_MILLIS = 2_000L
+        const val COMMAND_TIMEOUT_MILLIS = 3_000L
         val MAC_PATTERN = Regex("^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
         val RETRYABLE_ERRORS = setOf(
             DeviceErrorCode.GATT_ERROR,

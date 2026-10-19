@@ -34,7 +34,17 @@ data class BikeLockVehicleState(
     val poweredOn: Boolean? = null,
     val doorsLocked: Boolean? = null,
     val armed: Boolean? = null,
-    val hasDirectDoorState: Boolean = false
+    val hasDirectDoorState: Boolean = false,
+    val shakeLevel: Int? = null,
+    val autoSensingLevel: Int? = null,
+    val alarmEnabled: Boolean? = null,
+    val autoLockEnabled: Boolean? = null,
+    val leavePowerOff: Boolean? = null,
+    val vibrationScanEnabled: Boolean? = null,
+    val batteryVoltage: Double? = null,
+    val tpmsPressure: Int? = null,
+    val tpmsRaw: ByteArray? = null,
+    val hasHostSettings: Boolean = false,
 )
 
 data class BikeLockDevice(
@@ -167,6 +177,39 @@ object BikeLockProtocol {
 
     fun hostStateQueryFrame(): ByteArray = controlFrame(0x14, byteArrayOf(0x01))
 
+    fun hostSettingsQueryFrame(): ByteArray = controlFrame(0x1F, byteArrayOf(0x01))
+
+    /**
+     * 蓝牙模组配置帧：55 AA 00 CMD 00 LEN DATA CRC。
+     * CRC = 前面所有字节求和 mod 256。
+     */
+    fun moduleConfigFrame(command: Int, data: ByteArray): ByteArray {
+        val header = byteArrayOf(
+            0x55,
+            0xAA.toByte(),
+            0x00,
+            command.toByte(),
+            0x00,
+            data.size.toByte(),
+        )
+        val body = header + data
+        val crc = body.sumOf { it.toInt() and 0xff } and 0xff
+        return body + crc.toByte()
+    }
+
+    fun broadcastNameFrame(name: String): ByteArray {
+        val data = name.toByteArray(Charsets.UTF_8).copyOfRange(0, minOf(6, name.toByteArray(Charsets.UTF_8).size))
+        return moduleConfigFrame(0x21, data)
+    }
+
+    fun parseModuleConfigReply(frame: ByteArray): Pair<Int, Boolean>? {
+        if (frame.size < 8 || (frame[0].toInt() and 0xff) != 0x55 ||
+            (frame[1].toInt() and 0xff) != 0xBB
+        ) return null
+        val command = frame[3].toInt() and 0xff
+        return command to (frame[6].toInt() and 0xff == 0x01)
+    }
+
     fun legacyHostStateQueryFrame(): ByteArray = shortControlFrame(0xba, byteArrayOf(0x01))
 
     fun parseVehicleStateResponse(bytes: ByteArray): BikeLockVehicleState? {
@@ -193,7 +236,33 @@ object BikeLockProtocol {
                 val systemBits = payload[2].toInt() and 0xff
                 BikeLockVehicleState(
                     poweredOn = systemBits and 0x02 != 0,
-                    armed = systemBits and 0x04 != 0
+                    armed = systemBits and 0x04 != 0,
+                    batteryVoltage = if (payload[0].toInt() and 0xff == 0xFF &&
+                        payload[1].toInt() and 0xff == 0xFF
+                    ) {
+                        null
+                    } else {
+                        (payload[0].toInt() and 0xff) + (payload[1].toInt() and 0xff) / 10.0
+                    },
+                )
+            } else null
+            0x1F -> if (payload.size >= 2) {
+                val first = payload[0].toInt() and 0xff
+                val second = payload[1].toInt() and 0xff
+                BikeLockVehicleState(
+                    shakeLevel = second and 0x03,
+                    autoSensingLevel = (second shr 2) and 0x07,
+                    alarmEnabled = second and 0x20 != 0,
+                    autoLockEnabled = second and 0x40 != 0,
+                    leavePowerOff = first and 0x03 != 0,
+                    vibrationScanEnabled = second and 0x80 != 0,
+                    hasHostSettings = true,
+                )
+            } else null
+            0x72 -> if (payload.size >= 11) {
+                BikeLockVehicleState(
+                    tpmsPressure = payload[8].toInt() and 0xff,
+                    tpmsRaw = payload.copyOf(),
                 )
             } else null
             else -> null

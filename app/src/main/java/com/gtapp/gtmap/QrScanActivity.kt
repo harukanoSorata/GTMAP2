@@ -6,40 +6,43 @@
 package com.gtapp.gtmap
 
 import android.animation.ValueAnimator
-import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Canvas
-import android.graphics.Typeface
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
-import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.EditText
-import android.widget.FrameLayout
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.client.android.Intents
 import com.gtapp.gtmap.device.core.ScannedDeviceCode
 import com.gtapp.gtmap.device.core.parseScannedDeviceCode
 import com.gtapp.gtmap.device.tbox.pairing.TboxCodeParser
+import com.gtapp.gtmap.feature.pairing.ManualImeiOverlay
+import com.gtapp.gtmap.ui.theme.GTMAPTheme
 import com.journeyapps.barcodescanner.BarcodeCallback
 import com.journeyapps.barcodescanner.BarcodeResult
 import com.journeyapps.barcodescanner.DecoratedBarcodeView
@@ -49,7 +52,7 @@ import kotlin.math.min
 /**
  * 纯白大圆角扫码界面（安全无多余依赖，全版本兼容全屏沉浸）
  */
-class QrScanActivity : Activity() {
+class QrScanActivity : ComponentActivity() {
     private lateinit var scannerView: DecoratedBarcodeView
     private lateinit var scanCanvasView: ScanCanvasOverlayView
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -58,6 +61,9 @@ class QrScanActivity : Activity() {
     private var lastUnknownAt = 0L
     private var tboxOnly = false
     private var instrumentOnly = false
+    private var activityResumed = false
+    private lateinit var rootView: FrameLayout
+    private var manualImeiOverlay: ComposeView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         runCatching { requestWindowFeature(Window.FEATURE_NO_TITLE) }
@@ -66,6 +72,7 @@ class QrScanActivity : Activity() {
 
         tboxOnly = intent.getBooleanExtra(EXTRA_TBOX_ONLY, false)
         instrumentOnly = intent.getBooleanExtra(EXTRA_INSTRUMENT_ONLY, false)
+        val darkMode = SettingsStore.isDarkModeEnabled(this)
 
         // 1. 底层相机取景器：去除自带文案与默认取景红线
         scannerView = DecoratedBarcodeView(this).apply {
@@ -78,10 +85,10 @@ class QrScanActivity : Activity() {
         }
 
         // 2. 顶层 Canvas 动画与遮罩图层
-        scanCanvasView = ScanCanvasOverlayView(this, SettingsStore.isDarkModeEnabled(this))
+        scanCanvasView = ScanCanvasOverlayView(this, darkMode)
 
         val root = FrameLayout(this).apply {
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(if (darkMode) Color.parseColor("#111214") else Color.parseColor("#F2F4F7"))
             // 相机层
             addView(
                 scannerView,
@@ -90,7 +97,7 @@ class QrScanActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                 ),
             )
-            // Canvas 纯白大圆角遮罩及动画层（覆盖在相机之上）
+            // Canvas 纯白/纯黑大圆角遮罩及动画层（覆盖在相机之上）
             addView(
                 scanCanvasView,
                 FrameLayout.LayoutParams(
@@ -99,13 +106,17 @@ class QrScanActivity : Activity() {
                 ),
             )
             // 左上角返回按键
-            addView(buildBackButton())
+            addView(buildBackButton(darkMode))
+        }
+        rootView = root
+
+        // 仪表专用扫码入口只认二维码；手动 IMEI 只用于 TBOX 绑定入口。
+        if (!instrumentOnly) {
+            rootView.addView(buildManualInputButton())
         }
 
-        // 所有设备扫码入口都保留手动输入能力；入口模式仍由扫码结果处理逻辑校验。
-        root.addView(buildManualInputButton())
-
-        setContentView(root)
+        setContentView(rootView)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     private fun initFullScreen() {
@@ -146,10 +157,13 @@ class QrScanActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         initFullScreen()
         window.decorView.post { initFullScreen() }
-        scannerView.resume()
-        scanCanvasView.startScanAnimation()
+        if (manualImeiOverlay == null) {
+            scannerView.resume()
+            scanCanvasView.startScanAnimation()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -160,6 +174,7 @@ class QrScanActivity : Activity() {
     }
 
     override fun onPause() {
+        activityResumed = false
         scanCanvasView.stopScanAnimation()
         scannerView.pause()
         super.onPause()
@@ -215,7 +230,7 @@ class QrScanActivity : Activity() {
         finish()
     }
 
-    private fun buildBackButton(): View = FrameLayout(this).apply {
+    private fun buildBackButton(darkMode: Boolean): View = FrameLayout(this).apply {
         // Match the AddDeviceScreen header: a 44dp transparent hit area with
         // a centered 27dp-scale back glyph.
         val size = dp(44f).toInt()
@@ -228,7 +243,7 @@ class QrScanActivity : Activity() {
 
         addView(object : View(context) {
             private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#1F2937")
+                color = if (darkMode) Color.WHITE else Color.parseColor("#1F2937")
                 style = Paint.Style.STROKE
                 strokeWidth = dp(2.4f)
                 strokeCap = Paint.Cap.ROUND
@@ -250,114 +265,130 @@ class QrScanActivity : Activity() {
         }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
-    private fun buildManualInputButton(): Button = Button(this).apply {
-        val darkMode = SettingsStore.isDarkModeEnabled(this@QrScanActivity)
-        text = getString(R.string.qr_manual_imei)
-        textSize = 15f
-        setTextColor(if (darkMode) Color.WHITE else Color.parseColor("#111827"))
-        isAllCaps = false
-        elevation = dp(2f)
-        background = GradientDrawable().apply {
+    private fun buildManualInputButton(): View {
+        val darkMode = SettingsStore.isDarkModeEnabled(this)
+        val primary = Color.parseColor("#0066FF")
+        val titleColor = if (darkMode) Color.WHITE else Color.parseColor("#111827")
+        val subtitleColor = if (darkMode) Color.parseColor("#9CA3AF") else Color.parseColor("#6B7280")
+        val cardColor = if (darkMode) Color.parseColor("#202226") else Color.WHITE
+
+        val normal = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(14f)
-            setColor(if (darkMode) Color.parseColor("#202226") else Color.parseColor("#F3F4F6"))
-            setStroke(
-                dp(1.2f).toInt(),
-                if (darkMode) Color.parseColor("#3A3D42") else Color.parseColor("#E5E7EB"),
-            )
+            cornerRadius = dp(18f)
+            setColor(cardColor)
         }
-        setOnClickListener { showManualImeiDialog() }
-        layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(52f).toInt(),
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-        ).apply {
-            marginStart = dp(28f).toInt()
-            marginEnd = dp(28f).toInt()
-            bottomMargin = dp(36f).toInt()
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(18f)
+            setColor(Color.WHITE)
         }
+        val background = RippleDrawable(
+            ColorStateList.valueOf(Color.argb(40, 0, 102, 255)),
+            normal,
+            mask,
+        )
+
+        val card = FrameLayout(this).apply {
+            this.background = background
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(112f).toInt()
+            setOnClickListener { showManualImeiOverlay() }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ).apply {
+                marginStart = dp(18f).toInt()
+                marginEnd = dp(18f).toInt()
+                bottomMargin = dp(24f).toInt()
+            }
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18f).toInt(), dp(18f).toInt(), dp(18f).toInt(), dp(18f).toInt())
+        }
+
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_manual_imei)
+            imageTintList = ColorStateList.valueOf(primary)
+            layoutParams = LinearLayout.LayoutParams(dp(30f).toInt(), dp(30f).toInt())
+        }
+
+        val title = TextView(this).apply {
+            text = getString(R.string.qr_manual_imei)
+            setTextColor(titleColor)
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(16f).toInt()
+                marginEnd = dp(12f).toInt()
+            }
+        }
+
+        val chevron = ImageView(this).apply {
+            setImageResource(R.drawable.ic_chevron_right)
+            imageTintList = ColorStateList.valueOf(subtitleColor)
+            layoutParams = LinearLayout.LayoutParams(dp(24f).toInt(), dp(24f).toInt())
+        }
+
+        row.addView(icon)
+        row.addView(title)
+        row.addView(chevron)
+        card.addView(
+            row,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_VERTICAL,
+            ),
+        )
+        return card
     }
 
-    private fun showManualImeiDialog() {
+    private fun showManualImeiOverlay() {
+        if (manualImeiOverlay != null || isFinishing || isDestroyed) return
         scannerView.pause()
         scanCanvasView.stopScanAnimation()
         val darkMode = SettingsStore.isDarkModeEnabled(this)
-        val surface = if (darkMode) Color.rgb(32, 34, 38) else Color.WHITE
-        val primaryText = if (darkMode) Color.rgb(249, 250, 251) else Color.rgb(17, 24, 39)
-        val secondaryText = if (darkMode) Color.rgb(156, 163, 175) else Color.rgb(107, 114, 128)
-        val fieldFill = if (darkMode) Color.rgb(26, 28, 32) else Color.rgb(249, 250, 251)
-
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24f).toInt(), dp(22f).toInt(), dp(24f).toInt(), dp(8f).toInt())
-            addView(TextView(this@QrScanActivity).apply {
-                text = "手动添加 4G/GPS 模块"
-                textSize = 20f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(primaryText)
-            })
-            addView(TextView(this@QrScanActivity).apply {
-                text = "请输入设备上的 15 位 IMEI。"
-                textSize = 13f
-                setTextColor(secondaryText)
-                setPadding(0, dp(6f).toInt(), 0, dp(14f).toInt())
-            })
-        }
-        val input = EditText(this).apply {
-            hint = "请输入 4G/GPS 模块 IMEI"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            isSingleLine = true
-            setTextColor(primaryText)
-            setHintTextColor(secondaryText)
-            background = GradientDrawable().apply {
-                setColor(fieldFill)
-                cornerRadius = dp(16f)
-                setStroke(dp(1.2f).toInt(), if (darkMode) Color.rgb(55, 65, 81) else Color.rgb(229, 231, 235))
-            }
-            setPadding(dp(16f).toInt(), dp(12f).toInt(), dp(16f).toInt(), dp(12f).toInt())
-        }
-        content.addView(input)
-        val dialog = AlertDialog.Builder(this)
-            .setView(content)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("确认添加", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.window?.apply {
-                setBackgroundDrawable(GradientDrawable().apply {
-                    setColor(surface)
-                    cornerRadius = dp(28f)
-                })
-                setLayout(
-                    (resources.displayMetrics.widthPixels * 0.86f).toInt(),
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                )
-            }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                setTextColor(Color.rgb(0, 102, 255))
-                isAllCaps = false
-                setOnClickListener {
-                    val identifier = TboxCodeParser.parse(input.text?.toString())
-                    if (identifier == null) {
-                        input.error = "请输入 15 位有效 IMEI"
-                        return@setOnClickListener
-                    }
-                    dialog.dismiss()
-                    finishWithManualResult(identifier.value)
+        val overlay = ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                GTMAPTheme(darkTheme = darkMode, dynamicColor = false) {
+                    ManualImeiOverlay(
+                        darkMode = darkMode,
+                        onConfirm = { raw ->
+                            val identifier = TboxCodeParser.parse(raw)
+                            if (identifier != null) {
+                                accepted = true
+                                finishWithManualResult(identifier.value)
+                            }
+                        },
+                        onDismissed = { dismissManualImeiOverlay() },
+                    )
                 }
             }
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
-                setTextColor(secondaryText)
-                isAllCaps = false
-            }
         }
-        dialog.setOnDismissListener {
-            if (!accepted) {
-                scannerView.resume()
-                scanCanvasView.startScanAnimation()
-            }
+        manualImeiOverlay = overlay
+        rootView.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+
+    private fun dismissManualImeiOverlay() {
+        val overlay = manualImeiOverlay ?: return
+        manualImeiOverlay = null
+        (overlay.parent as? ViewGroup)?.removeView(overlay)
+        if (!accepted && activityResumed && !isFinishing && !isDestroyed) {
+            scannerView.resume()
+            scanCanvasView.startScanAnimation()
         }
-        dialog.show()
     }
 
     private fun finishWithManualResult(imei: String) {
@@ -385,7 +416,8 @@ class QrScanActivity : Activity() {
 }
 
 /**
- * 纯白底色大圆角 + Canvas 动态光效遮罩视图（零第三方依赖，硬件加速稳定）
+ * 大圆角遮罩 + Canvas 动态光效视图（零第三方依赖，硬件加速稳定）。
+ * 日间白色遮罩，夜间深色遮罩。
  */
 class ScanCanvasOverlayView(context: Context, private val darkMode: Boolean = false) : View(context) {
     private val scanBoxRect = RectF()
@@ -400,17 +432,17 @@ class ScanCanvasOverlayView(context: Context, private val darkMode: Boolean = fa
     private var scanAnimator: ValueAnimator? = null
     private var cornerAnimator: ValueAnimator? = null
 
-    // 1. 白底遮罩画笔
-    private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+    // 1. 遮罩画笔：日间纯白、夜间深色，避免夜间扫码仍是整屏白底
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (darkMode) Color.parseColor("#111214") else Color.parseColor("#F2F4F7")
         style = Paint.Style.FILL
     }
 
-    // 2. 扫码框极细浅灰底框边线
+    // 2. 扫码框极细底框边线
     private val boxBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = dp(1.2f)
-        color = Color.parseColor("#E5E7EB")
+        color = if (darkMode) Color.parseColor("#3A3D42") else Color.parseColor("#E5E7EB")
     }
 
     // 3. 悬浮四角圆角蓝色强调护边（带向中心聚拢动画）
@@ -509,13 +541,13 @@ class ScanCanvasOverlayView(context: Context, private val darkMode: Boolean = fa
 
         scanBoxRect.set(boxLeft, boxTop, boxRight, boxBottom)
 
-        // ----------------- Step 1: 纯白底色 + EVEN_ODD 镂空中心取景框 -----------------
+        // ----------------- Step 1: 遮罩 + EVEN_ODD 镂空中心取景框 -----------------
         // 使用高效稳定的矢量填充，避免 saveLayer 在部分机型上显存溢出或渲染异常
         maskPath.reset()
         maskPath.addRect(0f, 0f, w, h, Path.Direction.CW)
         maskPath.addRoundRect(scanBoxRect, cornerRadius, cornerRadius, Path.Direction.CW)
         maskPath.fillType = Path.FillType.EVEN_ODD
-        canvas.drawPath(maskPath, whitePaint)
+        canvas.drawPath(maskPath, maskPaint)
 
         // ----------------- Step 2: 绘制大圆角极简浅灰底框 -----------------
         canvas.drawRoundRect(scanBoxRect, cornerRadius, cornerRadius, boxBorderPaint)

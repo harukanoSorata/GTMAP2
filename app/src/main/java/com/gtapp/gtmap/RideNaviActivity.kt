@@ -238,7 +238,7 @@ class RideNaviActivity : ComponentActivity() {
         showPrompt(
             AppPromptState(
                 title = "需要定位权限",
-                message = "没有定位权限时，导航页无法拿到当前位置，也就不能正常规划路线和开始骑行导航。",
+                message = "没有定位权限时，导航页无法拿到当前位置，也就不能正常规划路线和开始摩托导航。",
                 tone = AppPromptTone.Warning,
                 confirmLabel = if (openSettings) "去设置" else "开启权限",
                 dismissLabel = "返回",

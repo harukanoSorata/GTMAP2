@@ -52,6 +52,12 @@ object SettingsStore {
     fun setShowGpsInfo(context: Context, enabled: Boolean) =
         GeneralSettings.setShowGpsInfo(context, enabled)
 
+    fun isOpenLastVehicleOnLaunchEnabled(context: Context): Boolean =
+        GeneralSettings.isOpenLastVehicleOnLaunchEnabled(context)
+
+    fun setOpenLastVehicleOnLaunchEnabled(context: Context, enabled: Boolean) =
+        GeneralSettings.setOpenLastVehicleOnLaunchEnabled(context, enabled)
+
     fun isCastEnabled(context: Context) : Boolean = CastSettings.isCastEnabled(context)
     fun setCastEnabled(context: Context, enabled: Boolean) = CastSettings.setCastEnabled(context, enabled)
     fun isStreamModeSelected(context: Context) : Boolean = CastSettings.isStreamModeSelected(context)

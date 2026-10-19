@@ -21,9 +21,9 @@
     <string name="route_request_failed">路线规划请求失败</string>
     <string name="navi_init_failed">导航初始化失败</string>
     <string name="navi_loading_hint">正在准备导航，首次进入通常需要几秒</string>
-    <string name="route_preparing_engine">正在准备骑行导航…</string>
-    <string name="route_preparing_engine_detail">首次进入会初始化高德骑行导航引擎和官方导航视图</string>
-    <string name="route_waiting_gps_fix">正在等待骑行定位…</string>
+    <string name="route_preparing_engine">正在准备摩托导航…</string>
+    <string name="route_preparing_engine_detail">首次进入会初始化高德摩托导航引擎和官方导航视图</string>
+    <string name="route_waiting_gps_fix">正在等待导航定位…</string>
     <string name="route_waiting_gps_fix_detail">需要等高德导航拿到一份可用的当前位置后才能开始算路</string>
     <string name="route_planning_multiple">正在规划路线 1 / 2 / 3…</string>
     <string name="route_planning_multiple_detail">首次规划会同时准备多条候选路线给你预览</string>
@@ -33,9 +33,9 @@
     <string name="route_option_1_badge">路线1</string>
     <string name="route_option_2_badge">路线2</string>
     <string name="route_option_3_badge">路线3</string>
-    <string name="route_option_good_ride">好骑车</string>
-    <string name="route_option_small_road">有小路</string>
-    <string name="route_option_avoid_small_road">避开小路</string>
+    <string name="route_option_good_ride">推荐路线</string>
+    <string name="route_option_small_road">距离较短</string>
+    <string name="route_option_avoid_small_road">大路优先</string>
     <string name="route_option_metric">%1$s 公里 · %2$d 分钟</string>
     <string name="route_option_unavailable">当前没有拿到这条候选路线</string>
     <string name="begin_navi_button">开始导航</string>

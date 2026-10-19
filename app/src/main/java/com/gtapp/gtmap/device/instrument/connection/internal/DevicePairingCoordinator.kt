@@ -88,6 +88,10 @@ private const val LAN_ONLINE_PROBE_INTERVAL_MS = 1000L
 private const val LAN_ONLINE_MISSING_UNSTABLE_MS = 3000L
 private const val LAN_ONLINE_MISSING_OFFLINE_MS = 8000L
 internal const val BLE_RECOVERY_GRACE_MS = 5000L
+    // When the phone already provisioned this instrument once, the hotspot is
+    // recreated with the same SSID/password. Give the instrument a short window
+    // to rejoin before falling back to BLE provisioning.
+    internal const val HOTSPOT_REJOIN_GRACE_MS = 3500L
     internal const val AUTO_REPROVISION_COOLDOWN_MS = 7000L
     private const val AUTO_REPROVISION_RETRY_DELAY_MS = 7000L
     private const val AUTO_REPROVISION_MAX_ATTEMPTS = 8
@@ -119,6 +123,12 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
     internal var reservation: WifiManager.LocalOnlyHotspotReservation? = null
 
     @Volatile
+    internal var fixedHotspotSsid: String = ""
+
+    @Volatile
+    internal var fixedHotspotPassword: String = ""
+
+    @Volatile
     internal var discoverySocket: DatagramSocket? = null
 
     @Volatile
@@ -131,6 +141,12 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
     private var lanProbeJob: Job? = null
     private var knownTargetHealthJob: Job? = null
     internal var bleScanJob: Job? = null
+    // After the provisioning END chunk is written, the instrument switches from
+    // BLE to Wi-Fi. Do not start a second BLE provisioning pass while it is
+    // handing over; duplicate writes made the handover slower and sometimes
+    // timed out.
+    @Volatile
+    internal var bleHandoverStartedAtMillis: Long = 0L
     internal var controlListenerJob: Job? = null
     internal var discoveryGenerationCounter = 0L
     @Volatile
@@ -812,11 +828,15 @@ internal const val BLE_RECOVERY_GRACE_MS = 5000L
         device: BluetoothDevice,
         callback: BluetoothGattCallback,
     ): BluetoothGatt? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-        } else {
-            @Suppress("DEPRECATION")
-            device.connectGatt(context, false, callback)
+        // Serialize only the instant GATT creation so the bike lock can keep
+        // discovery/authentication running in parallel.
+        return BluetoothOperationGate.withConnectionStart {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+            } else {
+                @Suppress("DEPRECATION")
+                device.connectGatt(context, false, callback)
+            }
         }
     }
 

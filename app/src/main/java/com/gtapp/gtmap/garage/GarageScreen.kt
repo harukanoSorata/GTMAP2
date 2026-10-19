@@ -99,6 +99,7 @@ internal data class GarageVehicleUi(
     val modelLabel: String,
     val connectionLabel: String,
     val connected: Boolean,
+    val lastUsedAt: Long? = null,
     val bikeLockAddress: String? = null,
     val moduleTypes: Set<VehicleModuleType> = emptySet(),
 )
@@ -119,6 +120,7 @@ internal fun GarageScreenReplica(
     vehicles: List<GarageVehicleUi>,
     onOpenUserProfile: () -> Unit,
     onOpenPermissionManager: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenSupport: () -> Unit,
     onOpenVehicle: (GarageVehicleUi) -> Unit,
     onRenameVehicle: (GarageVehicleUi) -> Unit,
@@ -276,6 +278,10 @@ internal fun GarageScreenReplica(
                     drawerOpen = false
                     onOpenPermissionManager()
                 },
+                onOpenAppSettings = {
+                    drawerOpen = false
+                    onOpenAppSettings()
+                },
                 onOpenSupport = {
                     drawerOpen = false
                     onOpenSupport()
@@ -312,6 +318,7 @@ internal fun GarageDrawer(
     accountSubtitle: String,
     onOpenUserProfile: () -> Unit,
     onOpenPermissionManager: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenSupport: () -> Unit,
     remoteThemeMode: RemoteThemeMode,
     remoteThemeEffectiveNight: Boolean,
@@ -378,6 +385,7 @@ internal fun GarageDrawer(
             color = if (darkMode) Color(0xFF374151) else Color(0xFFE5E7EB)
         )
 
+        GarageDrawerRow(Icons.Default.Settings, "应用全局设置", text, onOpenAppSettings, large = true)
         GarageDrawerRow(Icons.Default.Settings, "系统权限管理", text, onOpenPermissionManager, large = true)
         GarageDrawerRow(Icons.Default.Feedback, "联系在线客服", text, onOpenSupport, large = true)
 

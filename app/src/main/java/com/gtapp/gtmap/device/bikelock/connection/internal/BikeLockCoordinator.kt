@@ -69,6 +69,10 @@ internal object BikeLockCoordinator {
     private val commandMutex = Mutex()
     internal val lastSentMeaningByCommand = mutableMapOf<Int, String>()
     internal val pendingStateByCommand = mutableMapOf<Int, BikeLockVehicleState>()
+    private val pendingSettingAcks = mutableMapOf<Int, (Boolean) -> Unit>()
+    private val settingAckJobs = mutableMapOf<Int, Job>()
+    private val pendingModuleAcks = mutableMapOf<Int, (Boolean) -> Unit>()
+    private val moduleAckJobs = mutableMapOf<Int, Job>()
     internal var tailgateCooldownJob: Job? = null
     private var startupAutoConnectAttempted = false
 
@@ -324,7 +328,16 @@ internal object BikeLockCoordinator {
         val selected = if (markSelected) {
             device.copy(lastSelectedAt = System.currentTimeMillis()).also { if (persistLegacy) store.save(it) }
             } else device
-        _state.value = _state.value.copy(savedDevices = if (persistLegacy) store.load() else _state.value.savedDevices)
+        // Keep the target in the in-memory session list before the first GATT
+        // attempt. A fresh phone/account has no local saved device; without this
+        // record a failed first attempt cannot schedule the normal reconnect.
+        _state.value = _state.value.copy(
+            savedDevices = if (persistLegacy) {
+                store.load()
+            } else {
+                (_state.value.savedDevices + selected).distinctBy { it.address.uppercase() }
+            }
+        )
         val bluetoothDevice = runCatching {
             context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.getRemoteDevice(selected.address)
         }.getOrNull() ?: return
@@ -353,7 +366,10 @@ internal object BikeLockCoordinator {
             requireBond = false,
             useSystemConnectionAuthentication = false,
             bluetoothDevice = bluetoothDevice,
-            fastConnect = fastReconnect,
+            // A fresh phone/account has no successful session cache. Using the
+            // fast reconnect timeout there cuts the first GATT attempt short and
+            // makes a cross-device login look like an unsupported lock.
+            fastConnect = fastReconnect && selected.lastSuccessfulConnectionAt > 0L,
             persistLegacy = persistLegacy,
             vehicleId = vehicleId,
         )
@@ -421,6 +437,16 @@ internal object BikeLockCoordinator {
             doorsLocked = if (active) null else _state.value.doorsLocked,
             armed = if (active) null else _state.value.armed,
             tailgateOpen = if (active) null else _state.value.tailgateOpen,
+            shakeLevel = if (active) null else _state.value.shakeLevel,
+            autoSensingLevel = if (active) null else _state.value.autoSensingLevel,
+            alarmEnabled = if (active) null else _state.value.alarmEnabled,
+            autoLockEnabled = if (active) null else _state.value.autoLockEnabled,
+            leavePowerOff = if (active) null else _state.value.leavePowerOff,
+            vibrationScanEnabled = if (active) null else _state.value.vibrationScanEnabled,
+            batteryVoltage = if (active) null else _state.value.batteryVoltage,
+            tpmsPressure = if (active) null else _state.value.tpmsPressure,
+            tpmsRaw = if (active) null else _state.value.tpmsRaw,
+            hostSettingsLoaded = if (active) false else _state.value.hostSettingsLoaded,
             isRefreshingVehicleState = false,
             communicationLogs = if (active) emptyList() else _state.value.communicationLogs,
             tailgateCooldownRemaining = if (active) 0 else _state.value.tailgateCooldownRemaining,
@@ -469,7 +495,14 @@ internal object BikeLockCoordinator {
                     val sent = requestMutex.withLock { session?.write(frame) == true }
                     if (!sent) {
                         pendingStateByCommand.remove(command)
-                        handleConnectionLost("车锁通信已中断（错误代码：COMMAND_WRITE_FAILED）")
+                        // A failed write does not prove that the GATT link is
+                        // gone. The session also returns false when a previous
+                        // write is still pending or the BCM does not implement
+                        // the command. Only tear the connection down when the
+                        // transport really reports a disconnect.
+                        if (session?.isConnected != true) {
+                            handleConnectionLost("车锁通信已中断（错误代码：COMMAND_WRITE_FAILED）")
+                        }
                         onResult?.invoke(false)
                     } else {
                         val deadline = SystemClock.elapsedRealtime() + COMMAND_RESPONSE_TIMEOUT_MS
@@ -509,6 +542,30 @@ internal object BikeLockCoordinator {
         }
     }
 
+    fun refreshHostSettings() {
+        if (!_state.value.isReady) return
+        sendCommand(0x1F, byteArrayOf(0x01))
+        sendCommand(0x14, byteArrayOf(0x01))
+        sendCommand(0x72, byteArrayOf(0x01))
+    }
+
+    fun syncBleTpms(onResult: (Boolean) -> Unit) {
+        val raw = _state.value.tpmsRaw
+        if (!_state.value.isReady || raw == null || raw.isEmpty()) {
+            onResult(false)
+            return
+        }
+        val command = 0x71
+        pendingSettingAcks[command] = onResult
+        settingAckJobs.remove(command)?.cancel()
+        settingAckJobs[command] = scope.launch {
+            delay(6_000L)
+            pendingSettingAcks.remove(command)?.invoke(false)
+            settingAckJobs.remove(command)
+        }
+        sendCommand(command, raw)
+    }
+
     fun sendSetting(settingId: String, command: Int, value: Int) {
         if (settingId == "reaction_dw") {
             if (value == 0) {
@@ -527,6 +584,61 @@ internal object BikeLockCoordinator {
             return
         }
         sendCommand(command, byteArrayOf(value.toByte()))
+    }
+
+    fun sendSettingWithAck(
+        settingId: String,
+        command: Int,
+        value: Int,
+        onResult: (Boolean) -> Unit,
+    ) {
+        if (!_state.value.isReady) {
+            onResult(false)
+            return
+        }
+        pendingSettingAcks[command] = onResult
+        settingAckJobs.remove(command)?.cancel()
+        settingAckJobs[command] = scope.launch {
+            delay(6_000L)
+            pendingSettingAcks.remove(command)?.invoke(false)
+            settingAckJobs.remove(command)
+        }
+        sendSetting(settingId, command, value)
+    }
+
+    internal fun resolveSettingAck(command: Int, success: Boolean) {
+        settingAckJobs.remove(command)?.cancel()
+        pendingSettingAcks.remove(command)?.invoke(success)
+    }
+
+    fun setBleModuleName(name: String, onResult: (Boolean) -> Unit) {
+        if (!_state.value.isReady) {
+            onResult(false)
+            return
+        }
+        val command = 0x21
+        pendingModuleAcks[command] = onResult
+        moduleAckJobs.remove(command)?.cancel()
+        moduleAckJobs[command] = scope.launch {
+            delay(6_000L)
+            pendingModuleAcks.remove(command)?.invoke(false)
+            moduleAckJobs.remove(command)
+        }
+        val frame = BikeLockProtocol.broadcastNameFrame(name)
+        scope.launch {
+            val written = requestMutex.withLock { session?.write(frame) == true }
+            if (written) {
+                recordSentFrame(frame)
+            } else {
+                moduleAckJobs.remove(command)?.cancel()
+                pendingModuleAcks.remove(command)?.invoke(false)
+            }
+        }
+    }
+
+    internal fun resolveModuleAck(command: Int, success: Boolean) {
+        moduleAckJobs.remove(command)?.cancel()
+        pendingModuleAcks.remove(command)?.invoke(success)
     }
 
     fun changePairingPassword(password: String) {
@@ -576,7 +688,9 @@ internal object BikeLockCoordinator {
         scope.launch {
             if (!_state.value.isReady) return@launch
             if (requestMutex.withLock { session?.write(frame) != true }) {
-                handleConnectionLost("车锁通信已中断（错误代码：COMMAND_WRITE_FAILED）")
+                if (session?.isConnected != true) {
+                    handleConnectionLost("车锁通信已中断（错误代码：COMMAND_WRITE_FAILED）")
+                }
             }
         }
     }
@@ -693,8 +807,14 @@ internal suspend fun BikeLockCoordinator.connectGattFast(
     reconnecting: Boolean = false
 ): BikeLockGattClient.Session {
     var lastError: Throwable? = null
-    val maxAttempts = if (reconnecting) 1 else 2
-    val timeoutMillis = if (reconnecting) RECONNECT_GATT_TIMEOUT_MS else 4_000L
+    val maxAttempts = if (reconnecting) 2 else 2
+    // Android can take noticeably longer than 4 s to finish service discovery
+    // and descriptor writes while the app is rendering or another BLE device is
+    // being connected. The old 4 s upper bound aborted healthy sessions in the
+    // middle of setup and produced a disconnect/reconnect loop every few
+    // seconds. Keep a generous upper bound; a nearby lock still returns as soon
+    // as the notification channel is ready.
+    val timeoutMillis = 20_000L
     repeat(maxAttempts) { attempt ->
         try {
             return client.connect(device, timeoutMillis)
@@ -767,6 +887,9 @@ internal fun BikeLockCoordinator.scheduleReconnect(device: BikeLockSavedDevice) 
         while (isActive && !_state.value.isReady) {
             // Let the previous GATT close settle before creating another one.
             // Without this gap some Android stacks enter a permanent GATT 133 loop.
+            // Keep retrying aggressively while the selected vehicle stays
+            // active; the user expects the lock to come back as soon as it is
+            // in range again.
             if (!firstAttempt) delay(RECONNECT_INTERVAL_MS)
             firstAttempt = false
             if (!isActive || _state.value.isReady) break
@@ -885,6 +1008,16 @@ data class BikeLockUiState(
     val doorsLocked: Boolean? = null,
     val armed: Boolean? = null,
     val tailgateOpen: Boolean? = null,
+    val shakeLevel: Int? = null,
+    val autoSensingLevel: Int? = null,
+    val alarmEnabled: Boolean? = null,
+    val autoLockEnabled: Boolean? = null,
+    val leavePowerOff: Boolean? = null,
+    val vibrationScanEnabled: Boolean? = null,
+    val batteryVoltage: Double? = null,
+    val tpmsPressure: Int? = null,
+    val tpmsRaw: ByteArray? = null,
+    val hostSettingsLoaded: Boolean = false,
     val isRefreshingVehicleState: Boolean = false,
     val communicationLogs: List<String> = emptyList(),
     val tailgateCooldownRemaining: Int = 0,
