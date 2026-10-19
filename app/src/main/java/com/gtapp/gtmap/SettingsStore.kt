@@ -58,6 +58,12 @@ object SettingsStore {
     fun setOpenLastVehicleOnLaunchEnabled(context: Context, enabled: Boolean) =
         GeneralSettings.setOpenLastVehicleOnLaunchEnabled(context, enabled)
 
+    fun isDevSimEnabled(context: Context): Boolean =
+        GeneralSettings.isDevSimEnabled(context)
+
+    fun setDevSimEnabled(context: Context, enabled: Boolean) =
+        GeneralSettings.setDevSimEnabled(context, enabled)
+
     fun isCastEnabled(context: Context) : Boolean = CastSettings.isCastEnabled(context)
     fun setCastEnabled(context: Context, enabled: Boolean) = CastSettings.setCastEnabled(context, enabled)
     fun isStreamModeSelected(context: Context) : Boolean = CastSettings.isStreamModeSelected(context)

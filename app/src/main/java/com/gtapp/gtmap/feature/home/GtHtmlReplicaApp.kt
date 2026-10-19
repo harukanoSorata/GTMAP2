@@ -768,7 +768,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     var bikeLockCommunicationLogsEnabled by rememberSaveable {
         mutableStateOf(SettingsStore.isBikeLockCommunicationLogsEnabled(context))
     }
-    var devSimEnabled by rememberSaveable { mutableStateOf(false) }
+    var devSimEnabled by rememberSaveable {
+        mutableStateOf(SettingsStore.isDevSimEnabled(context))
+    }
     var routeLoadingVisible by remember { mutableStateOf(false) }
     var routeLoadingStartAt by remember { mutableStateOf(0L) }
     val bikeLockPaired = bikeLockState.isReady &&
@@ -2756,7 +2758,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     SettingsStore.setBikeLockCommunicationLogsEnabled(context, enabled)
                 },
                 devSimEnabled = devSimEnabled,
-                onDevSimEnabledChange = { devSimEnabled = it },
+                onDevSimEnabledChange = {
+                    devSimEnabled = it
+                    SettingsStore.setDevSimEnabled(context, it)
+                },
                 showGpsInfo = showGpsInfo,
                 onShowGpsInfoChange = onShowGpsInfoChange,
                 castJpegQuality = castJpegQuality,

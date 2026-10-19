@@ -18,6 +18,7 @@ import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.navi.AMapNaviView
 import com.amap.api.navi.AMapNaviViewListener
 import com.amap.api.navi.AMapNaviViewOptions
+import com.amap.api.navi.view.TrafficProgressBar
 import com.amap.api.navi.enums.MapStyle
 import com.amap.api.navi.model.AMapNaviLocation
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +63,7 @@ class RideNaviViewHost(
     private var funnyTurnHintView: TextView? = null
     private var funnyHintHideJob: Job? = null
     private var lastFunnyHintKey: String? = null
+    private var customTrafficBar: TrafficProgressBar? = null
 
     fun create(savedInstanceState: Bundle?) {
         if (started) {
@@ -84,6 +86,9 @@ class RideNaviViewHost(
         startFunnyTurnHints()
         syncGpsInfoVisibility(force = true)
         syncCurrentViewState()
+        if (isSecondaryDisplay) {
+            naviView.post { installCustomTrafficBar() }
+        }
         diag("create done")
     }
 
@@ -197,6 +202,8 @@ class RideNaviViewHost(
             options.setRouteListButtonShow(false)
             options.setAutoLockCar(true)
             options.setScreenAlwaysBright(true)
+            // Replaced by the custom tall TrafficProgressBar installed lazily.
+            options.setTrafficBarEnabled(false)
             optionsChanged = true
         }
         state.naviMode?.let { mode ->
@@ -410,6 +417,8 @@ class RideNaviViewHost(
             options.setRouteListButtonShow(false)
             options.setAutoLockCar(true)
             options.setScreenAlwaysBright(true)
+            // Replaced by the custom tall TrafficProgressBar installed lazily.
+            options.setTrafficBarEnabled(false)
             optionsChanged = true
         }
         if (optionsChanged) {
@@ -564,6 +573,7 @@ class RideNaviViewHost(
         if (!isSecondaryDisplay) {
             return
         }
+        installCustomTrafficBar()
         hideViewIfPresent(com.amap.api.navi.R.id.exit)
         hideViewIfPresent(com.amap.api.navi.R.id.exit_layout)
         hideViewIfPresent(com.amap.api.navi.R.id.cancel_navi_tv)
@@ -603,6 +613,30 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
+    }
+
+    /**
+     * AMap documents TrafficProgressBar as a hostable "lazy" view: the caller
+     * decides its position and size, the SDK keeps it updated. A taller bar
+     * gives the secondary display a longer route overview.
+     */
+    private fun installCustomTrafficBar() {
+        if (!isSecondaryDisplay || customTrafficBar != null) return
+        val parent = naviView.parent as? ViewGroup ?: return
+        if (parent.height <= 0) return
+        val height = (parent.height * TRAFFIC_BAR_HEIGHT_RATIO).toInt()
+        val bar = TrafficProgressBar(context)
+        val lp = FrameLayout.LayoutParams(
+            dp(14),
+            height,
+            Gravity.END or Gravity.CENTER_VERTICAL,
+        ).apply {
+            rightMargin = dp(8)
+        }
+        parent.addView(bar, lp)
+        runCatching { naviView.setLazyTrafficProgressBarView(bar) }
+        customTrafficBar = bar
+        diag("custom traffic bar installed height=$height")
     }
 
     /**
@@ -761,6 +795,7 @@ class RideNaviViewHost(
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.5f
         const val INTERSECTION_WIDTH_RATIO = 0.30f
         const val INTERSECTION_ASPECT_RATIO = 0.62f
+        const val TRAFFIC_BAR_HEIGHT_RATIO = 0.78f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
         val SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS = longArrayOf(0L, 120L, 350L, 900L, 1800L)

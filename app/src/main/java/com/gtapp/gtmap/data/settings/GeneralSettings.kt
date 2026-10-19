@@ -15,6 +15,7 @@ object GeneralSettings {
     private const val KEY_SHOW_BIKE_LOCK_COMMUNICATION_LOGS = "show_bike_lock_communication_logs"
     private const val KEY_EXPERIENCE_PLAN_ENABLED = "experience_plan_enabled"
     private const val KEY_OPEN_LAST_VEHICLE_ON_LAUNCH = "open_last_vehicle_on_launch"
+    private const val KEY_DEV_SIM_ENABLED = "dev_sim_enabled"
 
     fun isShowGpsInfo(context: Context): Boolean {
         return context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
@@ -86,6 +87,19 @@ object GeneralSettings {
         context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_OPEN_LAST_VEHICLE_ON_LAUNCH, enabled)
+            .apply()
+    }
+
+    /** 是否显示控制页的“模拟”按钮；调试时希望跨启动保留。 */
+    fun isDevSimEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DEV_SIM_ENABLED, false)
+    }
+
+    fun setDevSimEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(GT_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DEV_SIM_ENABLED, enabled)
             .apply()
     }
 
