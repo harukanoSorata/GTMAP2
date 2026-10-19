@@ -62,14 +62,10 @@ internal fun BikeLockCoordinator.connect(
     }
     connectionGeneration += 1
     val generation = connectionGeneration
-    val mode = if (fromReconnect) {
-        BikeLockConnectionModePolicy.modeAfterConfirmedDisconnect()
-    } else {
-        BikeLockConnectionModePolicy.initialMode(
-            systemTransportAvailable = useSystemConnectionAuthentication && systemTransportProvider.isAvailable(),
-            systemTransportConnected = useSystemConnectionAuthentication,
-        )
-    }
+    // The mode was decided once when this app session first touched this lock.
+    // Reconnects must keep using the same mode, even if Android later obtains
+    // a system connection on its own.
+    val mode = sessionConnectionMode(device.address)
     val leaseVehicleId = vehicleId ?: connectionLease?.vehicleId
     connectionLease = BikeLockConnectionLease(leaseVehicleId, device.address, mode, generation)
     systemDisconnectJob?.cancel()
@@ -137,7 +133,7 @@ internal fun BikeLockCoordinator.connect(
             // settle delay only made startup slower.
             val frames = BikeLockProtocol.authenticationFrames(
                 profile = device.profile,
-                systemBonded = useSystemConnectionAuthentication
+                systemBonded = mode == BikeLockConnectionMode.SYSTEM
             )
             frames.forEachIndexed { index, frame ->
                 if (!connected.write(frame)) {

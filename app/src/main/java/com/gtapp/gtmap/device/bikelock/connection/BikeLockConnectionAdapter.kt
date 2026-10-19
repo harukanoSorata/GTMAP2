@@ -10,6 +10,7 @@ import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockCoordinator
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockStatus
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockUiState
+import com.gtapp.gtmap.device.bikelock.connection.internal.scheduleReconnect
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
 import com.gtapp.gtmap.device.core.DeviceConnectionResult
 import com.gtapp.gtmap.device.core.DeviceConnectionState
@@ -137,7 +138,12 @@ internal class BikeLockConnectionAdapter(
             coordinator.setLegacyPersistenceEnabled(false)
         }
         if (terminal == null) {
-            if (isCurrentAddress(address)) coordinator.disconnect()
+            // Do not call disconnect() here: it cancels the coordinator's
+            // background reconnect job. A timeout means "not yet", not "stop
+            // trying", so keep (or restart) the retry loop.
+            if (isCurrentAddress(address)) {
+                coordinator.state.value.activeDevice?.let { coordinator.scheduleReconnect(it) }
+            }
             val error = DeviceError(
                 code = DeviceErrorCode.CONNECTION_TIMEOUT,
                 message = "蓝牙车锁连接超时（错误代码：CONNECTION_TIMEOUT）",

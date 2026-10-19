@@ -86,9 +86,21 @@ internal object BikeLockCoordinator {
     internal var connectionLease: BikeLockConnectionLease? = null
     internal val systemTransportProvider: SystemBikeLockTransportProvider =
         object : SystemBikeLockTransportProvider {
+            override fun isAvailable(): Boolean = true
             override fun isConnected(address: String): Boolean = client.connectedDevices(setOf(address))
                 .any { it.address.equals(address, ignoreCase = true) }
         }
+
+    /**
+     * Connection mode is decided once per lock address per app launch:
+     * - system bond is a precondition;
+     * - the deciding condition is whether Android really holds a GATT
+     *   connection right now.
+     * Reconnects must reuse this decision for the whole app session; they may
+     * not switch between SYSTEM and APP_DIRECT even if the system connects
+     * later.
+     */
+    internal val sessionConnectionModes = mutableMapOf<String, BikeLockConnectionMode>()
     internal var systemDisconnectJob: Job? = null
     internal var reconnectAttempt = 0
     internal var lastHealthyResponseAt = 0L
@@ -341,12 +353,9 @@ internal object BikeLockCoordinator {
         val bluetoothDevice = runCatching {
             context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.getRemoteDevice(selected.address)
         }.getOrNull() ?: return
-        val systemConnected = systemTransportProvider.isAvailable() &&
-            systemTransportProvider.isConnected(selected.address)
-        val mode = BikeLockConnectionModePolicy.initialMode(
-            systemTransportAvailable = systemTransportProvider.isAvailable(),
-            systemTransportConnected = systemConnected,
-        )
+        val systemConnected = systemTransportProvider.isConnected(selected.address)
+        val bonded = isSystemBonded(selected.address)
+        val mode = sessionConnectionMode(selected.address)
         val existing = connectionLease
         val sameTarget = existing?.address.equals(selected.address, ignoreCase = true)
         val alreadyActive = _state.value.status in setOf(
@@ -356,7 +365,7 @@ internal object BikeLockCoordinator {
             BikeLockStatus.Ready,
         ) || _state.value.isReconnecting
         if (sameTarget && alreadyActive) return
-        GtLog.i("BikeLockTarget", "connectSavedLock address=${selected.address} mode=$mode systemConnected=$systemConnected providerAvailable=${systemTransportProvider.isAvailable()}")
+        GtLog.i("BikeLockTarget", "connectSavedLock address=${selected.address} mode=$mode bonded=$bonded systemConnected=$systemConnected providerAvailable=${systemTransportProvider.isAvailable()}")
         connect(
             BikeLockDevice(selected.address, selected.name, selected.profile),
             // Bond only proves that the lock was authorized when it was added.
@@ -788,6 +797,29 @@ internal fun BikeLockCoordinator.isSystemBonded(address: String): Boolean {
     }.getOrDefault(false)
 }
 
+/**
+ * One-time per app launch, cached per lock address. A = system bonded must be
+ * true; B = Android actually reports a live GATT connection. Only then use the
+ * system path. The decision is never recomputed for the rest of the process.
+ */
+internal fun BikeLockCoordinator.sessionConnectionMode(address: String): BikeLockConnectionMode {
+    val key = address.trim().uppercase()
+    sessionConnectionModes[key]?.let { return it }
+    val bonded = isSystemBonded(address)
+    val systemConnected = bonded && systemTransportProvider.isConnected(address)
+    val mode = if (bonded && systemConnected) {
+        BikeLockConnectionMode.SYSTEM
+    } else {
+        BikeLockConnectionMode.APP_DIRECT
+    }
+    sessionConnectionModes[key] = mode
+    GtLog.i(
+        "BikeLockTarget",
+        "session mode decided address=$address bonded=$bonded systemConnected=$systemConnected mode=$mode"
+    )
+    return mode
+}
+
 internal fun BikeLockCoordinator.controlFrameForActiveVehicle(command: Int, payload: ByteArray): ByteArray {
     val brand = _state.value.activeDevice?.vehicleBrand?.trim()?.uppercase()
     return if (brand == "BN" || brand == "WS") {
@@ -867,12 +899,15 @@ internal fun BikeLockCoordinator.handleConnectionLost(message: String) {
 }
 
 internal fun BikeLockCoordinator.switchToAppDirect(reason: String) {
-    val current = connectionLease ?: return
-    if (current.mode != BikeLockConnectionMode.APP_DIRECT) {
-        val directMode = BikeLockConnectionModePolicy.modeAfterConfirmedDisconnect()
-        connectionLease = current.copy(mode = directMode)
-        _state.value = _state.value.copy(connectionMode = directMode)
-        GtLog.w("BikeLockTarget", "mode transition address=${current.address} SYSTEM->APP_DIRECT generation=${current.generation} reason=$reason")
+    // The system/app-direct choice is fixed for the whole app session. A
+    // disconnect may be transient (the lock comes back into range), so keep the
+    // original mode instead of silently switching transports mid-session.
+    val current = connectionLease
+    if (current?.mode == BikeLockConnectionMode.SYSTEM) {
+        GtLog.w(
+            "BikeLockTarget",
+            "keeping session SYSTEM mode after disconnect address=${current.address} generation=${current.generation} reason=$reason"
+        )
     }
     systemDisconnectJob?.cancel()
     systemDisconnectJob = null
