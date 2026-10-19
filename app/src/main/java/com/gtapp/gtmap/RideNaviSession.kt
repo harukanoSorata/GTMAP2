@@ -765,7 +765,7 @@ object RideNaviSession {
     internal const val SINGLE_ROUTE_FALLBACK_ID = -1
     private const val DEFAULT_NAVI_TILT = 55
     private const val NAVI_THEME_TOGGLE_BACK_DELAY_MS = 120L
-    const val DEFAULT_NAVI_ZOOM = 16f
+    const val DEFAULT_NAVI_ZOOM = 18.5f
     const val MIN_NAVI_ZOOM = 14.1f
     const val MAX_NAVI_ZOOM = 20.5f
     const val NAVI_ZOOM_STEP = 0.1f

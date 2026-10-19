@@ -616,8 +616,8 @@ internal fun ZoomSliderReplica(
         darkMode = darkMode,
         icon = Icons.Default.Map,
         iconTint = HtmlReplicaColors.Primary,
-        title = "视距",
-        subtitle = "拖动调整副屏导航地图视距",
+        title = "地图视野大小",
+        subtitle = "",
         valueLabel = String.format(Locale.US, "%.1f", normalizedZoom),
         value = normalizedZoom,
         valueRange = RideNaviSession.MIN_NAVI_ZOOM..RideNaviSession.MAX_NAVI_ZOOM,
@@ -747,12 +747,14 @@ private fun SliderSettingReplica(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Text(
-                        text = subtitle,
-                        color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            color = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
                 }
             }
             Box(

@@ -8,8 +8,10 @@ package com.gtapp.gtmap
 import android.content.Context
 import android.os.Bundle
 import com.gtapp.gtmap.core.GtLog
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
@@ -57,6 +59,9 @@ class RideNaviViewHost(
     private var lastUiNavigating = false
     private var syncJob: Job? = null
     private var lastSecondaryCenterY: Int? = null
+    private var funnyTurnHintView: TextView? = null
+    private var funnyHintHideJob: Job? = null
+    private var lastFunnyHintKey: String? = null
 
     fun create(savedInstanceState: Bundle?) {
         if (started) {
@@ -76,6 +81,7 @@ class RideNaviViewHost(
         applyInitialViewOptions()
         RideNaviSession.attachView(viewId)
         observeSession()
+        startFunnyTurnHints()
         syncGpsInfoVisibility(force = true)
         syncCurrentViewState()
         diag("create done")
@@ -572,6 +578,12 @@ class RideNaviViewHost(
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_nextRoad_exit_expand)
         hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
         hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
+        // The secondary dashboard does not need AMap's telemetry speedometer.
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_navi_speed)
+        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_navi_speed)
+        hideViewIfPresent(com.amap.api.navi.R.id.autonavi_speed_mode)
+        hideViewIfPresent(com.amap.api.navi.R.id.autonavi_speed_click_frame)
+        hideViewIfPresent(com.amap.api.navi.R.id.sim_speed)
         scaleOfficialNaviInfoPanels()
 
         val map = runCatching { naviView.map }.getOrNull() ?: return
@@ -590,6 +602,69 @@ class RideNaviViewHost(
 
     private fun hideViewIfPresent(id: Int) {
         naviView.findViewById<View>(id)?.visibility = View.GONE
+    }
+
+    private fun startFunnyTurnHints() {
+        if (!isSecondaryDisplay) return
+        scope.launch {
+            RideNaviSession.uiState.collect { state ->
+                updateFunnyTurnHint(state)
+            }
+        }
+    }
+
+    private fun ensureFunnyTurnHint() {
+        if (!isSecondaryDisplay || funnyTurnHintView != null) return
+        val parent = naviView.parent as? ViewGroup ?: return
+        val hint = TextView(context).apply {
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setBackgroundColor(0xCC111827.toInt())
+            visibility = View.GONE
+            isSingleLine = true
+        }
+        val lp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+        ).apply {
+            bottomMargin = dp(48)
+        }
+        parent.addView(hint, lp)
+        funnyTurnHintView = hint
+    }
+
+    private fun updateFunnyTurnHint(state: RideNaviUiState) {
+        if (!isSecondaryDisplay) return
+        ensureFunnyTurnHint()
+        val hint = funnyTurnHintView ?: return
+        val naviInfo = state.naviInfo
+        if (!state.naviStarted || naviInfo == null) {
+            hint.visibility = View.GONE
+            lastFunnyHintKey = null
+            return
+        }
+        val key = "${naviInfo.iconType}:${naviInfo.nextRoadName}"
+        if (key == lastFunnyHintKey && hint.visibility == View.VISIBLE) return
+        lastFunnyHintKey = key
+        hint.text = funnyTurnPrompt(naviInfo.iconType)
+        hint.visibility = View.VISIBLE
+        funnyHintHideJob?.cancel()
+        funnyHintHideJob = scope.launch {
+            delay(3200L)
+            if (lastFunnyHintKey == key) {
+                hint.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun funnyTurnPrompt(iconType: Int): String = when (iconType) {
+        2, 3, 4, 8 -> "前方左转，别拐错啦～"
+        5, 6, 7, 9 -> "前方右转，跟着箭头走就对啦"
+        1 -> "直行，稳住别飘～"
+        else -> "注意看仪表指示，别走神～"
     }
 
     private fun applyFineZoom(zoom: Float) {
@@ -644,7 +719,7 @@ class RideNaviViewHost(
         const val VIEW_SYNC_INTERVAL_MS = 500L
         const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.675f
         const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
-        const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.74f
+        const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.5f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
         val SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS = longArrayOf(0L, 120L, 350L, 900L, 1800L)

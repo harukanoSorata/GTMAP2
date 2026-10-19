@@ -2547,10 +2547,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
 
         if (instrumentNavigationControlOpen && selectedRoute == FormalGarageRoute.Vehicle) {
-            val sheetHeight = (
-                LocalConfiguration.current.screenHeightDp.dp -
-                    WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                ).coerceAtLeast(1.dp)
+            val sheetHeight = LocalConfiguration.current.screenHeightDp.dp
             ModalBottomSheet(
                 onDismissRequest = {
                     instrumentNavigationControlOpen = false
@@ -2562,7 +2559,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             ) {
                 ControlScreenReplica(
                     modifier = Modifier.height(sheetHeight),
-                    showTopSystemInset = false,
+                    showTopSystemInset = true,
                     darkMode = darkMode,
                     sessionRunning = sessionRunning,
                     sessionStats = sessionStats,

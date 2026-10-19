@@ -270,6 +270,11 @@ internal fun ControlScreenReplica(
         "距离当前位置约 ${"%.1f".format(distance)} 公里"
     } ?: "距离当前位置约 -- 公里"
     val startRunning = rideNaviState.naviStarted && !rideNaviState.isSimulating
+    LaunchedEffect(Unit) {
+        // Each entry into the control page starts from the configured default;
+        // the user can still adjust it during this session.
+        onZoomChange(RideNaviSession.DEFAULT_NAVI_ZOOM)
+    }
 
     Box(
         modifier = modifier
@@ -279,9 +284,6 @@ internal fun ControlScreenReplica(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                // Keep header, preview and the fixed bottom action bar all
-                // inside the visible area; only the middle card scrolls.
-                .padding(bottom = bottomActionReserve)
         ) {
             Row(
                 modifier = Modifier
@@ -335,9 +337,9 @@ internal fun ControlScreenReplica(
 
             Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
+                    .padding(bottom = bottomActionReserve)
             ) {
                 HtmlCard(
                     darkMode = darkMode,
@@ -428,18 +430,18 @@ internal fun ControlScreenReplica(
                         modifier = Modifier.padding(top = 12.dp)
                     )
                 }
-            }
 
-            // The live preview stays fixed above the action bar and shows the
-            // complete 800x480 frame; only the settings card above scrolls.
-            PreviewWindowReplica(
-                darkMode = darkMode,
-                sessionRunning = sessionRunning,
-                sessionStats = sessionStats,
-                showGpsOverlay = showGpsOverlay,
-                gpsOverlayText = gpsOverlayText,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+                // Inline preview inside the page content. The previous fixed
+                // placement made it look like a floating window.
+                PreviewWindowReplica(
+                    darkMode = darkMode,
+                    sessionRunning = sessionRunning,
+                    sessionStats = sessionStats,
+                    showGpsOverlay = showGpsOverlay,
+                    gpsOverlayText = gpsOverlayText,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
         }
 
         Row(
@@ -511,7 +513,7 @@ internal fun ControlScreenReplica(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = if (startRunning) "导航推流中..." else "开始导航",
+                    text = if (startRunning) "已导航中，请看仪表。" else "开始导航",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
                     modifier = Modifier.padding(start = 6.dp)
