@@ -309,7 +309,6 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val onDarkModeChange = args.onDarkModeChange
     val mapContent = args.mapContent
     val showPhoneNavigationControl = args.showPhoneNavigationControl
-    val previewImage = args.previewImage
     val rideNaviState = args.rideNaviState
     val statusText = args.statusText
     val routeOptions = args.routeOptions
@@ -2565,7 +2564,6 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     modifier = Modifier.height(sheetHeight),
                     showTopSystemInset = false,
                     darkMode = darkMode,
-                    previewImage = previewImage,
                     sessionRunning = sessionRunning,
                     sessionStats = sessionStats,
                     rideNaviState = rideNaviState,
@@ -2609,7 +2607,6 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         ) {
             ControlScreenReplica(
                 darkMode = darkMode,
-                previewImage = previewImage,
                 sessionRunning = sessionRunning,
                 sessionStats = sessionStats,
                 rideNaviState = rideNaviState,

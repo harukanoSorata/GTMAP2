@@ -11,6 +11,7 @@ import com.gtapp.gtmap.ui.component.LeadingBadge
 import com.gtapp.gtmap.ui.component.SectionTitle
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import android.location.Location
+import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -138,6 +139,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -149,6 +151,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -177,6 +180,9 @@ import androidx.compose.ui.window.Dialog
 import com.gtapp.gtmap.ota.OtaUpdateStage
 import com.gtapp.gtmap.ota.OtaUpdateUiState
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxUiState
 import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockStatus
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockSavedDevice
@@ -195,6 +201,7 @@ import com.gtapp.gtmap.device.instrument.connection.internal.PairingUiState
 import com.gtapp.gtmap.device.instrument.domain.RememberedInstrumentDevice
 import com.gtapp.gtmap.device.instrument.pairing.InstrumentPairingCode
 import com.gtapp.gtmap.device.instrument.connection.internal.RemoteThemeMode
+import com.gtapp.gtmap.screencast.ScreencastSession
 import com.gtapp.gtmap.screencast.ScreencastStats
 import com.gtapp.gtmap.screencast.ScreencastProtocol
 import com.gtapp.gtmap.screencast.TransportMode
@@ -543,16 +550,39 @@ private fun MetricTileReplica(
     }
 }
 
+private const val PREVIEW_FRAME_INTERVAL_MS = 80L
+
 @Composable
 internal fun PreviewWindowReplica(
     darkMode: Boolean,
-    previewImage: ImageBitmap?,
     sessionRunning: Boolean,
     sessionStats: ScreencastStats,
     showGpsOverlay: Boolean,
     gpsOverlayText: String,
     modifier: Modifier = Modifier
 ) {
+    // Decode only inside this leaf composable. Updating the image at ~12 fps
+    // must not recompose the whole navigation-control page.
+    val previewImage by produceState<ImageBitmap?>(initialValue = null) {
+        var lastDecodedAt = 0L
+        ScreencastSession.previewJpeg.collect { bytes ->
+            if (bytes == null) {
+                value = null
+                lastDecodedAt = 0L
+                return@collect
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastDecodedAt < PREVIEW_FRAME_INTERVAL_MS) {
+                return@collect
+            }
+            lastDecodedAt = now
+            value = withContext(Dispatchers.Default) {
+                runCatching {
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -565,9 +595,10 @@ internal fun PreviewWindowReplica(
             dotAlpha = 0.14f,
             spacing = 15.dp
         )
-        if (previewImage != null) {
+        val currentPreview = previewImage
+        if (currentPreview != null) {
             Image(
-                bitmap = previewImage,
+                bitmap = currentPreview,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 // 完整显示 800x480 的副屏画面，不再裁掉上下。

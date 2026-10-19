@@ -239,7 +239,6 @@ data class GtHtmlReplicaArgs(
     val onDarkModeChange: (Boolean) -> Unit,
     val mapContent: @Composable BoxScope.() -> Unit,
     val showPhoneNavigationControl: Boolean,
-    val previewImage: ImageBitmap?,
     val rideNaviState: RideNaviUiState,
     val statusText: String,
     val routeOptions: List<RideRouteOption>,

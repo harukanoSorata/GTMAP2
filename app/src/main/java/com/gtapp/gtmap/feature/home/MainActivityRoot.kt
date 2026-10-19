@@ -162,8 +162,6 @@ import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 import com.gtapp.gtmap.screencast.*
 
-private const val PREVIEW_MIN_FRAME_INTERVAL_MS = 350L
-
 @Composable
 internal fun MainActivity.MainActivityRoot() {
     val host = this
@@ -871,30 +869,6 @@ internal fun MainActivity.MainActivityRoot() {
             val permissionItems = remember(permissionVersion, hasLocationPermission) {
                 activity.buildManagedPermissionItems()
             }
-            // 预览帧只在控制页/状态页需要低帧率展示。不要把它收集成
-            // MainActivityRoot 的 Compose 状态：每帧都会让整个页面重组，
-            // 叠加 JPEG 解码后控制页会明显卡顿。这里内部消费 StateFlow，
-            // 限制到约 3 帧/秒，并把解码放到后台线程。
-            val previewImage by produceState<ImageBitmap?>(initialValue = null) {
-                var lastDecodedAt = 0L
-                ScreencastSession.previewJpeg.collect { bytes ->
-                    if (bytes == null) {
-                        value = null
-                        lastDecodedAt = 0L
-                        return@collect
-                    }
-                    val now = System.currentTimeMillis()
-                    if (now - lastDecodedAt < PREVIEW_MIN_FRAME_INTERVAL_MS) {
-                        return@collect
-                    }
-                    lastDecodedAt = now
-                    value = withContext(Dispatchers.Default) {
-                        runCatching {
-                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                        }.getOrNull()
-                    }
-                }
-            }
             LaunchedEffect(sessionRunning) {
                 if (sessionRunning) {
                     secondaryCastRequested = true
@@ -1437,7 +1411,6 @@ internal fun MainActivity.MainActivityRoot() {
                     }
                 },
                 showPhoneNavigationControl = showPhoneNavigationControl,
-                previewImage = previewImage,
                 rideNaviState = rideNaviState,
                 statusText = buildRideNaviStatusText(context, rideNaviState),
                 routeOptions = rideNaviState.routeOptions,

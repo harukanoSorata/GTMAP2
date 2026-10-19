@@ -240,7 +240,6 @@ internal fun ControlScreenReplica(
     modifier: Modifier = Modifier,
     showTopSystemInset: Boolean = true,
     darkMode: Boolean,
-    previewImage: ImageBitmap?,
     sessionRunning: Boolean,
     sessionStats: ScreencastStats,
     rideNaviState: RideNaviUiState,
@@ -435,7 +434,6 @@ internal fun ControlScreenReplica(
             // complete 800x480 frame; only the settings card above scrolls.
             PreviewWindowReplica(
                 darkMode = darkMode,
-                previewImage = previewImage,
                 sessionRunning = sessionRunning,
                 sessionStats = sessionStats,
                 showGpsOverlay = showGpsOverlay,
