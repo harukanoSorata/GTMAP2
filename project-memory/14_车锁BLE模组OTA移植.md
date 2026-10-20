@@ -1,6 +1,6 @@
 # 14 · 车锁 BLE 模组 OTA（NS-IUS DFU）移植
 
-> 建立：2026-10-20。状态：**进行中**（M0/M1/M2 完成；M1 真机冒烟待做，下一步 M3 UI/编排）。
+> 建立：2026-10-20。状态：**代码完成，待真机测试**（M0/M1/M2/M3 完成；入口：应用全局设置 → 蓝牙高级选项）。
 > 分支：`feature/ble-ota`（基线 commit `4483db9`，tag `checkpoint-ble-ota-baseline`，起点即 `refactor/baseline`）。
 > 相关文档：`docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
 > `docs/2026-10-20_车锁BLE模组OTA_实施记录.md`（实现日志）、`docs/_bikelock_ota_analysis/`（原始证据笔记）。
@@ -80,8 +80,8 @@ device/bikelock/ota/
   packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0 ✅
   engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2 ✅
   transport/  OtaGattTransport.kt + BikeLockOtaTransport.kt    ← M1 ✅
-  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3
-feature/bikelockota/  FirmwareOtaScreen.kt …                   ← M3
+  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3 ✅
+feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入口：应用全局设置 → 蓝牙高级选项）
 ```
 
 - 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ M1 提交（含既有蓝牙栈改动，tag 见下）。
@@ -123,8 +123,10 @@ feature/bikelockota/  FirmwareOtaScreen.kt …                   ← M3
 
 - ✅ M0：`OtaCrc32` / `OtaProtocol` / `OtaPackageParser` + 单测（31 个）。
 - ✅ M2：`OtaSession` 8 步状态机 + FakeTransport 单测（12 个）；`OtaGattTransport` 接口。
-- ✅ M1：`BikeLockGattClient` 的 MTU/二次发现/raw 写/通知订阅 + `OtaLease` + `BikeLockOtaTransport`。
-  真机冒烟（MTU=131、CC/RC UUID、0x03 回包、RC 写类型）待做。
-- ⏳ M3：`OtaCoordinator`（编排/租约/进度/预期重启）、`OtaPackageStore`、`OtaUiState`、UI 页面 + 设置页入口。
-- ⏳ M4/M5：真机全流程 + 抓包对照 → 失败恢复/日志/验收。
+- ✅ M1/M2：传输层 + 租约 + 8 步状态机；单测 95 个全绿。
+- ✅ M3：`OtaCoordinator` + `OtaPackageStore` + `BluetoothAdvancedOptionsScreen`
+  （应用全局设置 → 蓝牙高级选项：选包 / 连接自检 / 开始升级 / 取消 / 进度 / LOG 框）。
+- ⏳ M4（当前）：真机安装 `app/build/outputs/apk/debug/app-debug.apk` → 连接自检（MTU/特征）→ 真实升级；
+  日志 tag `BikeLockOta`；必要时抓 HCI log 与旧 APK 对照。
+- ⏳ M5：失败恢复/文案/日志导出/验收。
 - 每个里程碑更新 `docs/2026-10-20_车锁BLE模组OTA_实施记录.md` 并 commit（`feat(lockota): Mx ...`）。

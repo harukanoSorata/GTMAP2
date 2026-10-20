@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Tune
@@ -44,6 +45,7 @@ internal fun AppGlobalSettingsScreenReplica(
     openLastVehicleOnLaunch: Boolean,
     onOpenLastVehicleOnLaunchChange: (Boolean) -> Unit,
     onOpenCastAdvancedOptions: () -> Unit,
+    onOpenBluetoothAdvancedOptions: () -> Unit,
     onBack: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -110,6 +112,44 @@ internal fun AppGlobalSettingsScreenReplica(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
                     )
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = subtitleColor,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+
+            HtmlCard(darkMode = darkMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenBluetoothAdvancedOptions)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LeadingBadge(
+                        darkMode = darkMode,
+                        icon = Icons.Default.Bluetooth,
+                        tint = HtmlReplicaColors.Primary,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
+                    ) {
+                        Text(
+                            text = "蓝牙高级选项",
+                            color = textColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "车锁蓝牙模组固件升级（OTA）与运行日志",
+                            color = subtitleColor,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowRight,
                         contentDescription = null,

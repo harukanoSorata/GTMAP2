@@ -655,6 +655,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
 
     var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
     var showAppSettings by rememberSaveable { mutableStateOf(false) }
+    var showBluetoothAdvancedPanel by rememberSaveable { mutableStateOf(false) }
     var openLastVehicleOnLaunch by remember {
         mutableStateOf(SettingsStore.isOpenLastVehicleOnLaunchEnabled(context))
     }
@@ -2813,7 +2814,22 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     showAppSettings = false
                     showAdvancedPanel = true
                 },
+                onOpenBluetoothAdvancedOptions = {
+                    showAppSettings = false
+                    showBluetoothAdvancedPanel = true
+                },
                 onBack = { showAppSettings = false },
+            )
+        }
+
+        SlideInOverlay(
+            visible = showBluetoothAdvancedPanel,
+            darkMode = darkMode
+        ) {
+            BluetoothAdvancedOptionsScreen(
+                darkMode = darkMode,
+                bikeLockState = bikeLockState,
+                onBack = { showBluetoothAdvancedPanel = false },
             )
         }
 
