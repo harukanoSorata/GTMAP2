@@ -197,13 +197,15 @@ internal fun BluetoothAdvancedOptionsScreen(
 
 // ---------------------------------------------------------------- 步骤标题
 
-/** 步骤标题：数字圆点 + 标题，一眼看清 1/2/3/4 的顺序。 */
+/** 步骤标题：数字圆点 + 标题（可带括号后缀，如「（自动循环OTA跳过此步）」），一眼看清 1/2/3/4 的顺序。 */
 @Composable
 private fun StepHeader(
     number: Int,
     title: String,
     textColor: Color,
     modifier: Modifier = Modifier,
+    suffix: String? = null,
+    suffixColor: Color = textColor,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -229,6 +231,14 @@ private fun StepHeader(
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 10.dp),
         )
+        suffix?.let {
+            Text(
+                text = it,
+                color = suffixColor,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
     }
 }
 
@@ -314,7 +324,13 @@ private fun DeviceStep(
     subtitleColor: Color,
     subCardColor: Color,
 ) {
-    StepHeader(number = 2, title = "目标设备", textColor = textColor)
+    StepHeader(
+        number = 2,
+        title = "目标设备",
+        textColor = textColor,
+        suffix = "（自动循环OTA跳过此步）",
+        suffixColor = subtitleColor,
+    )
     if (otaState.connectionMode == OtaConnectionMode.APP_CONNECTED) {
         SubCard(color = subCardColor) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -472,21 +488,6 @@ private fun UpgradeStep(
 
     SubCard(color = subCardColor) {
         SwitchLine(
-            title = "自动循环 OTA",
-            checked = otaState.autoLoop,
-            textColor = textColor,
-            onCheckedChange = { checked ->
-                when {
-                    !checked -> OtaCoordinator.setAutoLoop(false)
-                    otaState.hasPackage -> OtaCoordinator.setAutoLoop(true)
-                    else -> {
-                        OtaCoordinator.setAutoLoop(true) // 内部写提示：请先选择固件包
-                        onRequestPackage()
-                    }
-                }
-            },
-        )
-        SwitchLine(
             title = "每台人工确认",
             checked = otaState.manualConfirm,
             textColor = textColor,
@@ -547,13 +548,46 @@ private fun UpgradeStep(
         }
         OutlinedButton(
             onClick = onCancel,
-            enabled = otaState.isBusy,
+            enabled = otaState.isBusy || otaState.autoLoop,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
         ) {
             Text("取消升级", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
+    }
+
+    // 自动循环 = 大按钮（和「开始升级」一样是"点击开始"的一次性动作，不是开关）；
+    // 运行中按钮禁用，停止用同一行的「取消升级」。
+    Button(
+        onClick = {
+            when {
+                otaState.hasPackage -> OtaCoordinator.setAutoLoop(true)
+                else -> {
+                    OtaCoordinator.setAutoLoop(true) // 内部写提示：请先选择固件包
+                    onRequestPackage()
+                }
+            }
+        },
+        enabled = !otaState.autoLoop,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .height(50.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color(0xFF166534),
+            contentColor = Color.White,
+            disabledContainerColor = Color(0xFF166534).copy(alpha = 0.4f),
+            disabledContentColor = Color.White,
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = "自动循环 OTA",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+        )
     }
 
     if (otaState.stage == OtaStage.RUNNING || otaState.stage == OtaStage.SUCCESS) {

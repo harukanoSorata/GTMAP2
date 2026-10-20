@@ -566,6 +566,12 @@ object OtaCoordinator {
     }
 
     fun cancel() {
+        // 自动循环中：取消 = 立刻停掉循环 + 取消当前这台（连/刷），并回到扫描列表。
+        if (_state.value.autoLoop) {
+            appendLog("取消升级：停止自动循环")
+            cancelCurrentDevice()
+            return
+        }
         val engine = activeSession
         if (engine == null) {
             appendLog("当前没有进行中的升级")
