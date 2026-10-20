@@ -661,7 +661,12 @@ internal object BikeLockCoordinator {
         value: Int,
         onResult: (Boolean) -> Unit,
     ) {
-        if (!_state.value.isReady) {
+        val ready = _state.value.isReady
+        GtLog.i(
+            "BikeLockAck",
+            "request setting=$settingId cmd=0x${Integer.toHexString(command)} value=$value ready=$ready"
+        )
+        if (!ready) {
             onResult(false)
             return
         }
@@ -669,15 +674,23 @@ internal object BikeLockCoordinator {
         settingAckJobs.remove(command)?.cancel()
         settingAckJobs[command] = scope.launch {
             delay(6_000L)
+            GtLog.w("BikeLockAck", "timeout cmd=0x${Integer.toHexString(command)}")
             pendingSettingAcks.remove(command)?.invoke(false)
             settingAckJobs.remove(command)
         }
         sendSetting(settingId, command, value)
     }
 
+    internal fun hasPendingSettingAck(command: Int): Boolean = pendingSettingAcks.containsKey(command)
+
     internal fun resolveSettingAck(command: Int, success: Boolean) {
         settingAckJobs.remove(command)?.cancel()
-        pendingSettingAcks.remove(command)?.invoke(success)
+        val pending = pendingSettingAcks.remove(command)
+        GtLog.i(
+            "BikeLockAck",
+            "response cmd=0x${Integer.toHexString(command)} success=$success pending=${pending != null}"
+        )
+        pending?.invoke(success)
     }
 
     fun setBleModuleName(name: String, onResult: (Boolean) -> Unit) {

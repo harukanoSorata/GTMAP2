@@ -1709,9 +1709,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                             else -> 0
                                         }
                                         val value = when (method) {
-                                            // Protocol v2-6: 0x34/0x35 take value 0.
-                                            // Sending 1 made the BCM answer RESULT=00.
-                                            "pairRemoteKey", "pairNfc" -> 0
+                                            // 协议 v2-6：0x34 / 0x35 的 Data 位都固定为 0x00。
+                                            "pairRemoteKey" -> 0
+                                            "pairNfc" -> 0
                                             "clearPairing" -> 0
                                             "completePairing" -> 1
                                             else -> 1
@@ -1762,8 +1762,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                                 else -> 0
                             }
                             val value = when (method) {
-                                // Protocol v2-6: 0x34/0x35 take value 0.
-                                "pairRemoteKey", "pairNfc" -> 0
+                                // 协议 v2-6：0x34 / 0x35 的 Data 位都固定为 0x00。
+                                "pairRemoteKey" -> 0
+                                "pairNfc" -> 0
                                 "clearPairing" -> 0
                                 else -> 1
                             }
@@ -2465,7 +2466,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             "openTrunk" -> VehicleAction.OpenTailgate
                             else -> null
                         }
-                        if (selectedBluetoothConnected && action != null && routedAction == null) {
+                        // 车辆动作（锁/解锁/上电…）走云端/TBOX；其余 BCM 指令
+                        // （重配遥控器 0x34、重配 NFC 0x35 等）没有 action 映射，
+                        // 但只要蓝牙车锁已连接，就必须走 BLE，否则点确认后是空操作。
+                        if (selectedBluetoothConnected && routedAction == null) {
                             FormalDeviceModules.sendBikeLockSetting("vehicle_control", command, value)
                         } else if (vehicleId != null && routedAction != null) {
                             uiScope.launch {

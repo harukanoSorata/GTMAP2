@@ -435,7 +435,19 @@ internal fun BikeLockCoordinator.applyRealtimeVehicleState(frame: ByteArray) {
 
 internal fun BikeLockCoordinator.applyCommandAcknowledgement(frame: ByteArray) {
     if (frame.size != 5 || (frame[0].toInt() and 0xff) != 0x05 ||
-        (frame[2].toInt() and 0xff) != 0x01 || (frame[4].toInt() and 0xff) != 0x0a) return
+        (frame[2].toInt() and 0xff) != 0x01 || (frame[4].toInt() and 0xff) != 0x0a) {
+        // 等待回执的指令如果收到的是非标准 5 字节回执，记录原始帧，便于区分
+        // “没有回执（超时）”和“回执格式不符（判失败）”。
+        val pendingCommand = frame.getOrNull(1)?.toInt()?.and(0xff)
+        if (pendingCommand != null && hasPendingSettingAck(pendingCommand)) {
+            GtLog.w(
+                "BikeLockAck",
+                "non-ack response cmd=0x${Integer.toHexString(pendingCommand)} " +
+                    "size=${frame.size} data=${frame.toHexLog()}"
+            )
+        }
+        return
+    }
     val command = frame[1].toInt() and 0xff
     val ackSuccess = (frame[3].toInt() and 0xff) == 0x01
     resolveSettingAck(command, ackSuccess)
