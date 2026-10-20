@@ -114,6 +114,13 @@ class FakeOtaGattTransport(
     val rcWrites = mutableListOf<ByteArray>()
     val suppressedCommands = mutableSetOf<Int>()
     var lastMtuTarget: Int? = null
+    private var open = true
+
+    override val isConnected: Boolean get() = open
+
+    override fun close() {
+        open = false
+    }
 
     private val pending = LinkedHashMap<Int, ArrayDeque<OtaNotification>>()
     private var signatureSize = 0

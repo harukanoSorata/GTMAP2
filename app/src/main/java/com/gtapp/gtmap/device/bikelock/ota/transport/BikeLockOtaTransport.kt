@@ -33,6 +33,9 @@ class BikeLockOtaTransport(
     private var cc: BluetoothGattCharacteristic? = null
     private var rc: BluetoothGattCharacteristic? = null
 
+    override val isConnected: Boolean
+        get() = session.isConnected
+
     private val inbox = Channel<OtaNotification>(Channel.UNLIMITED)
     private var lastNotification: OtaNotification? = null
 
@@ -138,7 +141,7 @@ class BikeLockOtaTransport(
     }
 
     /** 释放监听（不关闭 GATT：会话归 Coordinator 所有）。 */
-    fun close() {
+    override fun close() {
         session.onCharacteristicNotification = null
         inbox.close()
     }

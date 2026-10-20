@@ -58,7 +58,7 @@ class OtaStandaloneTransport(
     private var pendingNotify: CancellableContinuation<Boolean>? = null
     private var pendingWrite: CancellableContinuation<Boolean>? = null
 
-    val isConnected: Boolean get() = connected
+    override val isConnected: Boolean get() = connected
 
     val deviceAddress: String get() = device.address
 
@@ -202,7 +202,7 @@ class OtaStandaloneTransport(
     }
 
     @SuppressLint("MissingPermission")
-    fun close() {
+    override fun close() {
         connected = false
         pendingConnect?.let { if (it.isActive) it.resume(false) }
         pendingConnect = null

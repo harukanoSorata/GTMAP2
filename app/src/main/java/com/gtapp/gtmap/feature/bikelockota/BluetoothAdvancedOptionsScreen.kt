@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gtapp.gtmap.device.bikelock.ota.OtaConnectionMode
 import com.gtapp.gtmap.device.bikelock.ota.OtaCoordinator
 import com.gtapp.gtmap.device.bikelock.ota.OtaScanDevice
 import com.gtapp.gtmap.device.bikelock.ota.OtaStage
@@ -118,45 +119,11 @@ internal fun BluetoothAdvancedOptionsScreen(
                 )
             }
 
-            // ---------------- 设备扫描/连接 ----------------
+            // ---------------- 目标设备 ----------------
             HtmlCard(darkMode = darkMode) {
-                SectionTitle(text = "目标设备")
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = { OtaCoordinator.startScan() },
-                        enabled = !otaState.scanning && !otaState.isBusy,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = HtmlReplicaColors.Primary,
-                            contentColor = Color.White,
-                            disabledContainerColor = Color(0xFFE5E7EB),
-                            disabledContentColor = Color(0xFF9CA3AF),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = if (otaState.scanning) "扫描中…" else "扫描附近设备",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { OtaCoordinator.stopScan() },
-                        enabled = otaState.scanning,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    ) {
-                        Text("停止扫描", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                }
-
-                if (otaState.connectedDeviceAddress != null) {
+                if (otaState.connectionMode == OtaConnectionMode.APP_CONNECTED) {
+                    // 已配对且已连接：不让用户选择，直接显示当前设备。
+                    SectionTitle(text = "当前已连接设备")
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -168,35 +135,106 @@ internal fun BluetoothAdvancedOptionsScreen(
                             .padding(12.dp),
                     ) {
                         Text(
-                            text = "已连接：${otaState.connectedDeviceName ?: "未知设备"}",
+                            text = "当前已连接设备：${otaState.connectedDeviceName ?: "未知设备"}",
                             color = Color(0xFF16A34A),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "${otaState.connectedDeviceAddress} · MTU=${otaState.mtu} · DFU 特征 OK",
+                            text = otaState.connectedDeviceAddress ?: "",
                             color = subtitleColor,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.padding(top = 2.dp),
                         )
-                        OutlinedButton(
-                            onClick = { OtaCoordinator.disconnectDevice() },
-                            enabled = !otaState.isBusy,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.padding(top = 8.dp),
-                        ) {
-                            Text("断开设备", fontSize = 12.sp)
-                        }
+                        Text(
+                            text = "已使用 App 车控连接，无需扫描/选择；升级时会自动独占该连接。",
+                            color = subtitleColor,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
                     }
                 } else {
-                    DeviceScanList(
-                        devices = otaState.devices,
-                        scanning = otaState.scanning,
-                        darkMode = darkMode,
-                        subtitleColor = subtitleColor,
-                        onConnect = { device -> OtaCoordinator.connect(device.address, device.name) },
-                    )
+                    SectionTitle(text = "目标设备")
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = { OtaCoordinator.startScan() },
+                            enabled = !otaState.scanning && !otaState.isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HtmlReplicaColors.Primary,
+                                contentColor = Color.White,
+                                disabledContainerColor = Color(0xFFE5E7EB),
+                                disabledContentColor = Color(0xFF9CA3AF),
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = if (otaState.scanning) "扫描中…" else "扫描附近设备",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { OtaCoordinator.stopScan() },
+                            enabled = otaState.scanning,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        ) {
+                            Text("停止扫描", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+
+                    if (otaState.connectionMode == OtaConnectionMode.SCANNED &&
+                        otaState.connectedDeviceAddress != null
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                                .background(
+                                    if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6),
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = "已连接：${otaState.connectedDeviceName ?: "未知设备"}",
+                                color = Color(0xFF16A34A),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${otaState.connectedDeviceAddress} · MTU=${otaState.mtu} · DFU 特征 OK",
+                                color = subtitleColor,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                            OutlinedButton(
+                                onClick = { OtaCoordinator.disconnectDevice() },
+                                enabled = !otaState.isBusy,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.padding(top = 8.dp),
+                            ) {
+                                Text("断开设备", fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        DeviceScanList(
+                            devices = otaState.devices,
+                            scanning = otaState.scanning,
+                            darkMode = darkMode,
+                            subtitleColor = subtitleColor,
+                            onConnect = { device -> OtaCoordinator.connect(device.address, device.name) },
+                        )
+                    }
                 }
             }
 
