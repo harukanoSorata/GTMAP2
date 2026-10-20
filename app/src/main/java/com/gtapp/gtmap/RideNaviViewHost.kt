@@ -624,20 +624,33 @@ class RideNaviViewHost(
         val root = runCatching { naviView.rootView }.getOrNull() ?: naviView
         val targetHeight = (root.height * TRAFFIC_BAR_HEIGHT_RATIO).toInt()
         if (targetHeight <= 0) return
+        // Prefer the SDK's own id: this view is the green 全程 bar even when
+        // the class is obfuscated or wrapped by a different layout.
+        val bar = root.findViewById<View>(com.amap.api.navi.R.id.navi_sdk_lbs_navi_traffic_bar)
+            ?: findTrafficBarByClass(root)
+            ?: return
+        if (bar.layoutParams != null && bar.layoutParams.height != targetHeight) {
+            bar.layoutParams = bar.layoutParams.apply { height = targetHeight }
+            bar.requestLayout()
+        }
+        val currentHeight = bar.height.takeIf { it > 0 } ?: return
+        val fullHeightScale = (targetHeight.toFloat() / currentHeight).coerceAtLeast(1f)
+        if (kotlin.math.abs(bar.scaleY - fullHeightScale) > 0.02f) {
+            bar.pivotY = currentHeight / 2f
+            bar.scaleY = fullHeightScale
+        }
+    }
+
+    private fun findTrafficBarByClass(root: View): View? {
         val visited = HashSet<View>()
+        var found: View? = null
         fun walk(view: View) {
-            if (!visited.add(view)) return
-            if (view.javaClass.name.endsWith("TrafficProgressBar")) {
-                // SDK may reset layoutParams on every traffic update, so also
-                // apply a persistent visual scale.
-                if (view.layoutParams != null && view.layoutParams.height != targetHeight) {
-                    view.layoutParams = view.layoutParams.apply { height = targetHeight }
-                    view.requestLayout()
-                }
-                if (view.scaleY != TRAFFIC_BAR_SCALE_Y) {
-                    view.pivotY = view.height / 2f
-                    view.scaleY = TRAFFIC_BAR_SCALE_Y
-                }
+            if (found != null || !visited.add(view)) return
+            if (view.javaClass.name.contains("TrafficProgressBar") ||
+                view.javaClass.name.contains("TmcBarView")
+            ) {
+                found = view
+                return
             }
             if (view is ViewGroup) {
                 for (index in 0 until view.childCount) {
@@ -646,6 +659,7 @@ class RideNaviViewHost(
             }
         }
         walk(root)
+        return found
     }
 
     /** Hide the blue lane-guidance strip even on SDK builds that ignore the option. */
@@ -680,15 +694,13 @@ class RideNaviViewHost(
         fun walk(view: View) {
             if (!visited.add(view)) return
             val name = view.javaClass.name
-            if ((name.contains("ZoomInIntersection") || name.contains("CrossDisplay")) &&
-                view.width > 0 && view.height > 0
+            if (name.contains("ZoomInIntersection") ||
+                name.contains("CrossDisplay") ||
+                name.contains("IntersectionView")
             ) {
-                if (view.scaleX != INTERSECTION_SCALE) {
-                    view.pivotX = 0f
-                    view.pivotY = view.height.toFloat()
-                    view.scaleX = INTERSECTION_SCALE
-                    view.scaleY = INTERSECTION_SCALE
-                }
+                // On the secondary dashboard this picture is not a thumbnail:
+                // it covers the map and hides the route. Hide it entirely.
+                view.visibility = View.GONE
             }
             if (view is ViewGroup) {
                 for (index in 0 until view.childCount) {
@@ -764,9 +776,7 @@ class RideNaviViewHost(
         const val SECONDARY_NAVI_INFO_PANEL_SCALE = 0.675f
         const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.5f
-        const val INTERSECTION_SCALE = 0.42f
-        const val TRAFFIC_BAR_HEIGHT_RATIO = 0.90f
-        const val TRAFFIC_BAR_SCALE_Y = 2.8f
+        const val TRAFFIC_BAR_HEIGHT_RATIO = 0.98f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
         val SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS = longArrayOf(0L, 120L, 350L, 900L, 1800L)
