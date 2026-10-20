@@ -1,10 +1,11 @@
 /**
  * 「蓝牙高级选项」页：车锁 BLE 模组固件升级（NS-IUS DFU）+ 运行日志。
  *
- * 边界：Compose/UI feature；OTA 逻辑全部在 `device/bikelock/ota`。
- * 与 App/仪表的 HTTP OTA（`com.gtapp.gtmap.ota` / 高级设置里的「OTA 升级」）**不是同一件事**。
+ * 这是**车厂工具模式**：自己扫描附近 BLE 设备 → 选中 → 直接连接 → OTA。
+ * 不需要设备已保存/已配对/在车库，也不需要 App 的车控连接。
  *
- * 入口：应用全局设置 → 蓝牙高级选项。
+ * 边界：Compose/UI feature；OTA 逻辑全部在 `device/bikelock/ota`。
+ * 与 App/仪表 HTTP OTA（`com.gtapp.gtmap.ota` / 高级设置里的「OTA 升级」）**不是同一件事**。
  */
 package com.gtapp.gtmap
 
@@ -12,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,14 +49,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockStatus
-import com.gtapp.gtmap.device.bikelock.connection.internal.BikeLockUiState
 import com.gtapp.gtmap.device.bikelock.ota.OtaCoordinator
+import com.gtapp.gtmap.device.bikelock.ota.OtaScanDevice
 import com.gtapp.gtmap.device.bikelock.ota.OtaStage
-import com.gtapp.gtmap.device.bikelock.ota.OtaUiState
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.SectionTitle
@@ -62,12 +64,15 @@ import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 @Composable
 internal fun BluetoothAdvancedOptionsScreen(
     darkMode: Boolean,
-    bikeLockState: BikeLockUiState,
     onBack: () -> Unit,
 ) {
-    BackHandler(onBack = onBack)
-    val otaState by OtaCoordinator.state.collectAsStateWithLifecycle()
+    BackHandler {
+        OtaCoordinator.onScreenClosed()
+        onBack()
+    }
     val context = LocalContext.current
+    LaunchedEffect(Unit) { OtaCoordinator.initialize(context) }
+    val otaState by OtaCoordinator.state.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -77,21 +82,15 @@ internal fun BluetoothAdvancedOptionsScreen(
 
     val textColor = if (darkMode) Color.White else Color(0xFF111827)
     val subtitleColor = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
-    val activeDevice = bikeLockState.activeDevice
-    val lockReady = bikeLockState.isReady
-    val lockStatusText = when {
-        lockReady -> "已连接（就绪）"
-        bikeLockState.status == BikeLockStatus.Connecting ||
-            bikeLockState.status == BikeLockStatus.Discovering ||
-            bikeLockState.status == BikeLockStatus.Authenticating -> "连接中…"
-        else -> "未连接"
-    }
 
     FullScreenPanel(
         darkMode = darkMode,
         title = "蓝牙高级选项",
         titleColor = textColor,
-        onBack = onBack,
+        onBack = {
+            OtaCoordinator.onScreenClosed()
+            onBack()
+        },
     ) {
         Column(
             modifier = Modifier
@@ -103,16 +102,15 @@ internal fun BluetoothAdvancedOptionsScreen(
             // ---------------- 风险提示 ----------------
             HtmlCard(darkMode = darkMode) {
                 Text(
-                    text = "车锁蓝牙模组固件升级（OTA）",
+                    text = "车锁蓝牙模组固件升级（OTA · 车厂工具）",
                     color = textColor,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     text = "仅用于升级车锁内的蓝牙模组固件（国民 N32WB03x / NS-IUS）。" +
-                        "与「投屏高级选项」里的仪表 OTA 无关。" +
-                        "升级期间必须保持车辆上电、手机靠近车锁，切勿断开蓝牙或退出应用；" +
-                        "中途失败只会停在旧固件，但需要重新开始。",
+                        "本工具不依赖车库/配对/鉴权：靠近设备即可扫描、选中、直接升级。" +
+                        "升级期间保持车辆上电、手机靠近，切勿断开蓝牙或退出应用。",
                     color = subtitleColor,
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
@@ -120,29 +118,84 @@ internal fun BluetoothAdvancedOptionsScreen(
                 )
             }
 
-            // ---------------- 当前车锁 ----------------
+            // ---------------- 设备扫描/连接 ----------------
             HtmlCard(darkMode = darkMode) {
-                SectionTitle(text = "当前车锁")
-                Text(
-                    text = activeDevice?.let { "${it.name}（${it.address}）" } ?: "尚未连接车锁",
-                    color = textColor,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                Text(
-                    text = "连接状态：$lockStatusText" +
-                        (bikeLockState.error?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
-                    color = if (lockReady) Color(0xFF16A34A) else Color(0xFFDC2626),
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                if (!lockReady) {
-                    Text(
-                        text = "请先在车控页连接车锁，再回到这里升级。",
-                        color = subtitleColor,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                SectionTitle(text = "目标设备")
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { OtaCoordinator.startScan() },
+                        enabled = !otaState.scanning && !otaState.isBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HtmlReplicaColors.Primary,
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFFE5E7EB),
+                            disabledContentColor = Color(0xFF9CA3AF),
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = if (otaState.scanning) "扫描中…" else "扫描附近设备",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { OtaCoordinator.stopScan() },
+                        enabled = otaState.scanning,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    ) {
+                        Text("停止扫描", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+
+                if (otaState.connectedDeviceAddress != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp)
+                            .background(
+                                if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = "已连接：${otaState.connectedDeviceName ?: "未知设备"}",
+                            color = Color(0xFF16A34A),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${otaState.connectedDeviceAddress} · MTU=${otaState.mtu} · DFU 特征 OK",
+                            color = subtitleColor,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                        OutlinedButton(
+                            onClick = { OtaCoordinator.disconnectDevice() },
+                            enabled = !otaState.isBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.padding(top = 8.dp),
+                        ) {
+                            Text("断开设备", fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                    DeviceScanList(
+                        devices = otaState.devices,
+                        scanning = otaState.scanning,
+                        darkMode = darkMode,
+                        subtitleColor = subtitleColor,
+                        onConnect = { device -> OtaCoordinator.connect(device.address, device.name) },
                     )
                 }
             }
@@ -204,7 +257,7 @@ internal fun BluetoothAdvancedOptionsScreen(
                 ) {
                     Button(
                         onClick = { confirmStart = true },
-                        enabled = otaState.canStart && lockReady,
+                        enabled = otaState.canStart,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(
@@ -227,22 +280,8 @@ internal fun BluetoothAdvancedOptionsScreen(
                         Text("取消升级", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        activeDevice?.address?.let(OtaCoordinator::selfTest)
-                    },
-                    enabled = lockReady && !otaState.isBusy,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                ) {
-                    Text("连接自检（MTU / DFU 特征，不写固件）", fontSize = 12.sp, maxLines = 1)
-                }
 
-                // 进度
-                if (otaState.stage == OtaStage.RUNNING || otaState.stage == OtaStage.SUCCESS ||
-                    otaState.stage == OtaStage.SELF_TESTING
-                ) {
+                if (otaState.stage == OtaStage.RUNNING || otaState.stage == OtaStage.SUCCESS) {
                     LinearProgressIndicator(
                         progress = { otaState.progressPercent.coerceIn(0, 100) / 100f },
                         modifier = Modifier
@@ -252,6 +291,8 @@ internal fun BluetoothAdvancedOptionsScreen(
                         color = HtmlReplicaColors.Primary,
                         trackColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFE5E7EB),
                     )
+                }
+                if (otaState.stepText.isNotBlank()) {
                     Text(
                         text = "${otaState.stepText}  ${otaState.progressPercent}%",
                         color = textColor,
@@ -260,7 +301,6 @@ internal fun BluetoothAdvancedOptionsScreen(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-
                 otaState.error?.let { error ->
                     Text(
                         text = error,
@@ -271,7 +311,7 @@ internal fun BluetoothAdvancedOptionsScreen(
                 }
                 if (otaState.stage == OtaStage.SUCCESS) {
                     Text(
-                        text = "升级完成：等待设备重启后，车控页会自动重连。",
+                        text = "升级完成：设备重启后可重新扫描连接查看版本。",
                         color = Color(0xFF16A34A),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -310,14 +350,15 @@ internal fun BluetoothAdvancedOptionsScreen(
             title = { Text("确认开始升级？") },
             text = {
                 Text(
-                    "升级期间请保持车辆上电、手机靠近车锁，不要断开蓝牙或退出应用。\n" +
+                    "目标：${otaState.connectedDeviceName ?: "—"}（${otaState.connectedDeviceAddress ?: "—"}）\n" +
+                        "升级期间请保持车辆上电、手机靠近车载蓝牙模组，不要断开蓝牙或退出应用。\n" +
                         "升级失败会停留在旧固件，但需要重新开始。",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmStart = false
-                    activeDevice?.address?.let(OtaCoordinator::start)
+                    OtaCoordinator.start()
                 }) {
                     Text("开始升级", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold)
                 }
@@ -326,6 +367,70 @@ internal fun BluetoothAdvancedOptionsScreen(
                 TextButton(onClick = { confirmStart = false }) { Text("取消") }
             },
         )
+    }
+}
+
+@Composable
+private fun DeviceScanList(
+    devices: List<OtaScanDevice>,
+    scanning: Boolean,
+    darkMode: Boolean,
+    subtitleColor: Color,
+    onConnect: (OtaScanDevice) -> Unit,
+) {
+    if (devices.isEmpty()) {
+        Text(
+            text = if (scanning) "正在扫描附近设备…（15~20 秒）" else "点「扫描附近设备」查找可升级的车锁蓝牙模组",
+            color = subtitleColor,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 10.dp),
+        )
+        return
+    }
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp)
+            .heightIn(max = 240.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(devices, key = { it.address }) { device ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (darkMode) Color(0xFF111827) else Color(0xFFF9FAFB),
+                        RoundedCornerShape(10.dp),
+                    )
+                    .clickable { onConnect(device) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = device.name,
+                        color = if (darkMode) Color.White else Color(0xFF111827),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${device.address}  ·  RSSI ${device.rssi} dBm",
+                        color = subtitleColor,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = if (device.looksLikeLock) "连接" else "连接",
+                    color = HtmlReplicaColors.Primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
 }
 

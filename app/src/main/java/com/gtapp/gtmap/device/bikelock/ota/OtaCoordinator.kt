@@ -1,17 +1,17 @@
 /**
- * 车锁 BLE 模组 OTA 编排器（单例）。
+ * 车锁 BLE 模组 OTA 编排器（**车厂工具模式**）。
  *
- * 边界：车锁设备域。职责：
- * 1. 选包 → 解析/校验（[OtaPackageParser]）；
- * 2. 向 [BikeLockCoordinator] 申请 OTA 独占租约（停轮询/拒普通命令），复用同一条已认证 GATT；
- * 3. 创建 [BikeLockOtaTransport] + [OtaSession] 跑 8 步状态机；
- * 4. 进度/日志/结果 → [state]（Compose 直接订阅）；
- * 5. `0x07` 前标记"预期复位"，结束后交给 Coordinator 决定重连/恢复轮询。
+ * 与普通用户链路（车库/配对/系统连接/鉴权）完全解耦：
+ * 1. 自己扫描附近 BLE 设备（不需要设备已保存/已连接/在车库）；
+ * 2. 选中设备后自己 `connectGatt`，发现 NS-IUS 服务、协商 MTU 131、订阅 CC；
+ * 3. 选择 zip 固件包（本工具只做本地包），跑 8 步 DFU；
+ * 4. 进度/日志/结果 → [state]（Compose 直接订阅）。
  *
  * 注意：与 `com.gtapp.gtmap.ota`（App/仪表 HTTP OTA）没有任何关系。
  */
 package com.gtapp.gtmap.device.bikelock.ota
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.net.Uri
 import com.gtapp.gtmap.core.GtLog
@@ -25,11 +25,12 @@ import com.gtapp.gtmap.device.bikelock.ota.engine.OtaTimingConfig
 import com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaPackage
 import com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaPackageParser
 import com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaParseResult
-import com.gtapp.gtmap.device.bikelock.ota.transport.BikeLockOtaTransport
+import com.gtapp.gtmap.device.bikelock.ota.transport.OtaStandaloneTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,23 +44,172 @@ object OtaCoordinator {
 
     private const val TAG = "BikeLockOta"
     private const val MAX_LOG_LINES = 240
+    private const val SCAN_TIMEOUT_MILLIS = 20_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(OtaUiState())
     val state: StateFlow<OtaUiState> = _state.asStateFlow()
 
     private val logBuffer = ArrayDeque<String>()
+    private var appContext: Context? = null
+    private var scanner: OtaScanner? = null
+
     private var selectedPackage: OtaPackage? = null
+    private var activeTransport: OtaStandaloneTransport? = null
     private var activeSession: OtaSession? = null
-    private var activeTransport: BikeLockOtaTransport? = null
+    private var scanJob: Job? = null
     private var job: Job? = null
 
     private var lastLoggedStep: OtaStep? = null
     private var lastLoggedBlock: Int = -1
 
+    fun initialize(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext
+            scanner = OtaScanner(context.applicationContext)
+        }
+    }
+
+    // ------------------------------------------------------------------ 扫描/连接
+
+    fun startScan() {
+        val context = appContext ?: return
+        if (_state.value.scanning || _state.value.isBusy) return
+        val activeScanner = scanner ?: OtaScanner(context).also { scanner = it }
+        update {
+            copy(
+                scanning = true,
+                devices = emptyList(),
+                stage = if (isConnected) OtaStage.PACKAGE_READY else OtaStage.IDLE,
+                error = null,
+                stepText = "扫描附近蓝牙设备…",
+            )
+        }
+        appendLog("开始扫描附近蓝牙设备（${SCAN_TIMEOUT_MILLIS / 1000}s）")
+        scanJob?.cancel()
+        scanJob = scope.launch {
+            val found = LinkedHashMap<String, OtaScanDevice>()
+            try {
+                activeScanner.scan(SCAN_TIMEOUT_MILLIS).collect { device ->
+                    found[device.address] = device
+                    val sorted = found.values.sortedWith(
+                        compareByDescending<OtaScanDevice> { it.looksLikeLock }
+                            .thenByDescending { it.rssi },
+                    )
+                    update { copy(devices = sorted) }
+                }
+            } catch (t: Throwable) {
+                appendLog("扫描失败：${t.message}")
+                update { copy(error = "扫描失败：${t.message}") }
+            } finally {
+                update { copy(scanning = false) }
+                appendLog("扫描结束，共发现 ${found.size} 个设备")
+            }
+        }
+    }
+
+    fun stopScan() {
+        scanJob?.cancel()
+        scanJob = null
+        if (_state.value.scanning) {
+            update { copy(scanning = false) }
+            appendLog("已停止扫描")
+        }
+    }
+
+    /** 直接连接扫描列表里的设备（不需要已保存/已配对）。 */
+    fun connect(address: String, name: String) {
+        if (_state.value.isBusy) return
+        val context = appContext ?: return
+        stopScan()
+        update {
+            copy(
+                stage = OtaStage.CONNECTING,
+                stepText = "连接 $name…",
+                error = null,
+                connectedDeviceName = null,
+                connectedDeviceAddress = null,
+                mtu = null,
+                channelsReady = false,
+            )
+        }
+        appendLog("开始连接设备：$name（$address）")
+        job = scope.launch {
+            // 车厂工具模式要独占 GATT：如果 App 恰好连着车锁，先断开（与车库/配对无关）。
+            if (BikeLockCoordinator.state.value.isReady) {
+                appendLog("检测到 App 已连接车锁，先断开车控连接以独占蓝牙")
+                runCatching { BikeLockCoordinator.disconnect() }
+                delay(400)
+            }
+            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+            if (adapter == null || !adapter.isEnabled) {
+                failConnect("蓝牙未开启")
+                return@launch
+            }
+            val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull()
+            if (device == null) {
+                failConnect("无法解析设备地址：$address")
+                return@launch
+            }
+            val transport = OtaStandaloneTransport(context, device, name)
+            activeTransport = transport
+            appendLog("连接中…")
+            if (!transport.connect(20_000L)) {
+                failConnect("连接失败（设备未响应或距离过远）")
+                return@launch
+            }
+            appendLog("GATT 已连接，协商 MTU…")
+            val mtu = transport.ensureMtu(131)
+            appendLog("实际 MTU = $mtu")
+            if (mtu < 131) {
+                failConnect("MTU 协商失败（实际 $mtu，需要 131），该机型可能无法升级")
+                return@launch
+            }
+            appendLog("查找 DFU 服务（11110001）…")
+            if (!transport.discoverChannels()) {
+                failConnect("未找到 DFU 服务（该设备不是可升级的蓝牙模组）")
+                return@launch
+            }
+            appendLog("订阅 DFU 通知…")
+            if (!transport.subscribeCc()) {
+                failConnect("订阅 DFU 通知失败")
+                return@launch
+            }
+            appendLog("设备就绪：$name（$address），MTU=$mtu，DFU 特征 OK")
+            update {
+                copy(
+                    stage = if (hasPackage) OtaStage.PACKAGE_READY else OtaStage.IDLE,
+                    stepText = "已连接 $name（MTU=$mtu）",
+                    connectedDeviceName = name,
+                    connectedDeviceAddress = address,
+                    mtu = mtu,
+                    channelsReady = true,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    fun disconnectDevice() {
+        val transport = activeTransport
+        activeTransport = null
+        activeSession = null
+        transport?.close()
+        update {
+            copy(
+                connectedDeviceName = null,
+                connectedDeviceAddress = null,
+                mtu = null,
+                channelsReady = false,
+                stage = if (hasPackage) OtaStage.PACKAGE_READY else OtaStage.IDLE,
+                stepText = "已断开设备",
+            )
+        }
+        appendLog("已断开设备")
+    }
+
     // ------------------------------------------------------------------ 选包
 
-    /** 选择一个 zip 固件包：读取 → 解析 → 包内一致性校验。 */
     fun selectPackage(context: Context, uri: Uri) {
         if (_state.value.isBusy) return
         scope.launch {
@@ -93,9 +243,9 @@ object OtaCoordinator {
                     appendLog(packageSummaryOf(pkg))
                     update {
                         copy(
-                            stage = OtaStage.PACKAGE_READY,
+                            stage = if (isConnected) OtaStage.PACKAGE_READY else OtaStage.IDLE,
                             progressPercent = 0,
-                            stepText = "固件包已就绪",
+                            stepText = if (isConnected) "固件包已就绪，可以开始升级" else "固件包已就绪，请连接设备",
                             packageName = pkg.displayName,
                             packageSha256 = pkg.sha256,
                             packageSummary = packageSummaryOf(pkg),
@@ -120,81 +270,31 @@ object OtaCoordinator {
         }
     }
 
-    // ------------------------------------------------------------------ 自检
-
-    /** 只做连接/MTU/特征/订阅自检，不写任何固件数据。 */
-    fun selfTest(address: String) {
-        if (_state.value.isBusy) return
-        val session = BikeLockCoordinator.beginOtaLease(address)
-        if (session == null) {
-            failBeforeStart("车锁未连接或不可用：请先在车控页连接车锁")
-            return
-        }
-        _state.value = _state.value.copy(stage = OtaStage.SELF_TESTING, stepText = "自检中…", error = null)
-        appendLog("开始自检（不写固件）")
-        job = scope.launch {
-            val transport = BikeLockOtaTransport(session)
-            var mtu = -1
-            var channels = false
-            var subscribed = false
-            try {
-                appendLog("自检：requestMtu(131)…")
-                mtu = transport.ensureMtu(131)
-                appendLog("自检：实际 MTU = $mtu")
-                channels = transport.discoverChannels()
-                appendLog("自检：DFU 服务/特征 = ${if (channels) "OK" else "缺失"}")
-                if (channels) {
-                    subscribed = transport.subscribeCc()
-                    appendLog("自检：CC 通知订阅 = ${if (subscribed) "OK" else "失败"}")
-                }
-            } catch (t: Throwable) {
-                appendLog("自检异常：${t.message}")
-            } finally {
-                transport.close()
-                BikeLockCoordinator.endOtaLease(reconnect = true)
-            }
-            val passed = mtu >= 131 && channels && subscribed
-            appendLog(if (passed) "自检通过（MTU=$mtu）" else "自检未通过（MTU=$mtu，channels=$channels）")
-            update {
-                copy(
-                    stage = if (hasPackage) OtaStage.PACKAGE_READY else OtaStage.IDLE,
-                    stepText = if (passed) "自检通过：MTU=$mtu，DFU 特征可用" else "自检未通过：MTU=$mtu，channels=$channels",
-                    error = if (passed) null else "自检未通过（MTU=$mtu，DFU=${if (channels) "有" else "无"}）",
-                )
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ 升级
 
-    fun start(address: String) {
+    fun start() {
         val pkg = selectedPackage
         if (pkg == null) {
             failBeforeStart("请先选择固件包")
             return
         }
         if (_state.value.isBusy) return
-        val session = BikeLockCoordinator.beginOtaLease(address)
-        if (session == null) {
-            failBeforeStart("车锁未连接或不可用：请先在车控页连接车锁")
+        val transport = activeTransport
+        if (transport == null || !transport.isConnected || !_state.value.channelsReady) {
+            failBeforeStart("请先扫描并连接要升级的设备")
             return
         }
         lastLoggedStep = null
         lastLoggedBlock = -1
-        _state.value = _state.value.copy(
-            stage = OtaStage.RUNNING,
-            progressPercent = 0,
-            stepText = "准备中…",
-            error = null,
-        )
-        appendLog("申请 OTA 租约成功，开始升级：${pkg.displayName}")
-        val transport = BikeLockOtaTransport(session)
+        update {
+            copy(stage = OtaStage.RUNNING, progressPercent = 0, stepText = "准备中…", error = null)
+        }
+        appendLog("开始升级：${pkg.displayName} → ${transport.deviceDisplayName}")
         val engine = OtaSession(
             transport = transport,
             timing = OtaTimingConfig.legacySafe,
             onProgress = ::onEngineProgress,
         )
-        activeTransport = transport
         activeSession = engine
         job = scope.launch {
             val result = try {
@@ -204,9 +304,7 @@ object OtaCoordinator {
                 null
             }
             activeSession = null
-            activeTransport = null
-            transport.close()
-            handleResult(result, pkg)
+            handleResult(result, transport)
         }
     }
 
@@ -225,19 +323,13 @@ object OtaCoordinator {
         _state.value = _state.value.copy(logs = emptyList())
     }
 
-    /** 退出页面/其它入口可以调用：只会取消进行中的任务，不清包。 */
     fun onScreenClosed() {
-        if (_state.value.isBusy) return
-        _state.value = _state.value.copy(stepText = "")
+        stopScan()
     }
 
     // ------------------------------------------------------------------ 内部
 
     private fun onEngineProgress(progress: OtaProgress) {
-        if (progress.step == OtaStep.ACTIVATE) {
-            // 设备即将复位：让 Coordinator 把随后的断线当作预期事件。
-            BikeLockCoordinator.markOtaExpectDeviceReboot()
-        }
         if (progress.step != lastLoggedStep) {
             lastLoggedStep = progress.step
             appendLog("阶段：${stepLabel(progress.step)}")
@@ -258,29 +350,31 @@ object OtaCoordinator {
         }
     }
 
-    private fun handleResult(result: OtaResult?, pkg: OtaPackage) {
+    private fun handleResult(result: OtaResult?, transport: OtaStandaloneTransport) {
         when (result) {
             is OtaResult.Success -> {
                 appendLog("升级成功：selection=${result.selection}，耗时 ${result.elapsedMillis / 1000}s")
-                appendLog("设备正在重启；请等待约 10 秒后重新连接查看版本")
+                appendLog("设备正在重启；约 10 秒后可重新扫描连接查看版本")
                 update {
                     copy(
                         stage = OtaStage.SUCCESS,
                         progressPercent = 100,
                         stepText = "升级完成，设备重启中",
                         error = null,
+                        connectedDeviceName = null,
+                        connectedDeviceAddress = null,
+                        mtu = null,
+                        channelsReady = false,
                     )
                 }
-                // 设备约 1s 后复位：延迟重连由 Coordinator 负责。
-                BikeLockCoordinator.endOtaLease(reconnect = true, expectDeviceReboot = true)
+                activeTransport = null
+                transport.close()
             }
 
             OtaResult.NoUpdateNeeded -> {
                 appendLog("设备返回 selection=4：当前固件不旧于该包，无需升级")
-                update {
-                    copy(stage = OtaStage.SUCCESS, progressPercent = 100, stepText = "无需升级", error = null)
-                }
-                BikeLockCoordinator.endOtaLease(reconnect = true)
+                update { copy(stage = OtaStage.SUCCESS, progressPercent = 100, stepText = "无需升级", error = null) }
+                keepOrCloseAfterFailure(transport)
             }
 
             is OtaResult.ImageUpdateRequired -> {
@@ -291,29 +385,62 @@ object OtaCoordinator {
                         error = "该包要求 ImageUpdate 路径（v1 不支持），请使用普通 APP1/APP2 包",
                     )
                 }
-                BikeLockCoordinator.endOtaLease(reconnect = true)
+                keepOrCloseAfterFailure(transport)
             }
 
             is OtaResult.Cancelled -> {
                 appendLog("升级已取消（设备仍停留在旧固件）")
                 update { copy(stage = OtaStage.CANCELLED, stepText = "已取消") }
-                BikeLockCoordinator.endOtaLease(reconnect = true)
+                keepOrCloseAfterFailure(transport)
             }
 
             is OtaResult.Failed -> {
                 val message = "${stepLabel(result.step)}：${errorLabel(result.error)}"
                 appendLog("升级失败：$message")
                 update { copy(stage = OtaStage.FAILED, error = message) }
-                BikeLockCoordinator.endOtaLease(reconnect = true)
+                keepOrCloseAfterFailure(transport)
             }
 
             null -> {
                 appendLog("升级中断：引擎异常结束")
                 update { copy(stage = OtaStage.FAILED, error = "升级中断（引擎异常，详见日志）") }
-                BikeLockCoordinator.endOtaLease(reconnect = true)
+                keepOrCloseAfterFailure(transport)
             }
         }
-        GtLog.i(TAG, "OTA finished result=$result package=${pkg.displayName}")
+        GtLog.i(TAG, "OTA finished result=$result device=${transport.deviceAddress}")
+    }
+
+    /** 非成功结果：连接还在就保留（可以重试），断线了就清空。 */
+    private fun keepOrCloseAfterFailure(transport: OtaStandaloneTransport) {
+        if (transport.isConnected) return
+        appendLog("设备连接已断开，需要重新扫描连接")
+        if (activeTransport === transport) activeTransport = null
+        transport.close()
+        update {
+            copy(
+                connectedDeviceName = null,
+                connectedDeviceAddress = null,
+                mtu = null,
+                channelsReady = false,
+            )
+        }
+    }
+
+    private fun failConnect(message: String) {
+        activeTransport?.close()
+        activeTransport = null
+        appendLog("连接失败：$message")
+        update {
+            copy(
+                stage = OtaStage.FAILED,
+                error = message,
+                stepText = "连接失败",
+                connectedDeviceName = null,
+                connectedDeviceAddress = null,
+                mtu = null,
+                channelsReady = false,
+            )
+        }
     }
 
     private fun failBeforeStart(message: String) {
@@ -341,7 +468,7 @@ object OtaCoordinator {
             "IU ${pkg.config.imageUpdateSize}B v${pkg.config.imageUpdateVersion}"
 
     private fun stepLabel(step: OtaStep): String = when (step) {
-        OtaStep.PREPARE -> "准备（租约 / MTU / DFU 服务）"
+        OtaStep.PREPARE -> "准备（MTU / DFU 服务）"
         OtaStep.SET_GAP -> "调整连接参数（0x01）"
         OtaStep.SET_MTU -> "同步 MTU（0x02）"
         OtaStep.SYNC_INFO -> "同步固件信息（0x03）"

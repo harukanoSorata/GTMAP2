@@ -55,6 +55,8 @@ object OtaProtocol {
     fun isRcCharacteristicUuid(uuid: String): Boolean =
         uuid.replace("-", "").startsWith("11110002", ignoreCase = true)
 
+    fun dfuServiceUuid(): java.util.UUID = java.util.UUID.fromString(DFU_SERVICE_UUID)
+
     /** `01` + intvMin(2) + intvMax(2) + latency(2) + timeout(2)，共 9 字节。 */
     fun gapFrame(
         minInterval: Int = GAP_MIN_INTERVAL,

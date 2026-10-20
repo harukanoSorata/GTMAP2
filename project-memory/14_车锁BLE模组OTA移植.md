@@ -1,6 +1,7 @@
 # 14 · 车锁 BLE 模组 OTA（NS-IUS DFU）移植
 
-> 建立：2026-10-20。状态：**代码完成，待真机测试**（M0/M1/M2/M3 完成；入口：应用全局设置 → 蓝牙高级选项）。
+> 建立：2026-10-20。状态：**代码完成，待真机测试**（M0~M3.5；入口：应用全局设置 → 蓝牙高级选项）。
+> **模式：车厂工具** —— 独立扫描/连接，不需要鉴权、配对、系统连接或车库；旧 Uniapp 工具同款行为。
 > 分支：`feature/ble-ota`（基线 commit `4483db9`，tag `checkpoint-ble-ota-baseline`，起点即 `refactor/baseline`）。
 > 相关文档：`docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
 > `docs/2026-10-20_车锁BLE模组OTA_实施记录.md`（实现日志）、`docs/_bikelock_ota_analysis/`（原始证据笔记）。
@@ -79,21 +80,25 @@ device/bikelock/ota/
   protocol/   OtaCrc32.kt  OtaProtocol.kt  OtaNotification.kt   ← M0 ✅
   packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0 ✅
   engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2 ✅
-  transport/  OtaGattTransport.kt + BikeLockOtaTransport.kt    ← M1 ✅
-  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3 ✅
+  transport/  OtaGattTransport.kt（接口） + BikeLockOtaTransport.kt（会话复用，M1）
+              + OtaStandaloneTransport.kt（车厂模式：独立 GATT，当前使用）
+  OtaScanner.kt（独立扫描，当前使用）
+  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3/M3.5 ✅
 feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入口：应用全局设置 → 蓝牙高级选项）
 ```
 
-- 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ M1 提交（含既有蓝牙栈改动，tag 见下）。
+- 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ `01a5d49`（M1）→ `3a81900`（M3）→ M3.5 提交。
 - 单测：`:app:testDebugUnitTest` **95 个全绿**（OTA 43 个 + 既有 52 个；真实包回归需设 `GT_OTA_TEST_PACKAGE`）。
-- 既有栈改动（已确认后落地，只增不改语义）：
-  - `BikeLockGattClient.Session`：`findService(prefix)` / `rediscoverServices()` / `requestMtu()` /
-    `writeRaw(char, bytes, type)` / `enableNotifications(char)` / `onCharacteristicNotification`；
-  - `BikeLockCoordinator`：`OtaLease` + `beginOtaLease/endOtaLease/markOtaExpectDeviceReboot`；
-    `sendCommand`/`scheduleReconnect`/`startVehicleStateMonitor`/`handleConnectionLost` 加租约闸门；
-  - `BikeLockConnectionFlow`：监控/状态刷新加租约闸门；
+- M1 给既有栈加的能力（保留；**当前 OTA 页面已不依赖**，因为改成车厂独立模式）：
+  - `BikeLockGattClient.Session`：`findService/rediscoverServices/requestMtu/writeRaw/enableNotifications/onCharacteristicNotification`；
+  - `BikeLockCoordinator`：`OtaLease` 与租约闸门（当前无调用方，保留备用）；
   - 通知隔离：只有 NUS 通知进业务 `Channel`，DFU ack 走 `onCharacteristicNotification`。
   **全仓原本没有 BLE MTU 协商**（默认 23/20B），M1 补上了 `requestMtu`。
+- 车厂模式（M3.5，当前生效）：
+  - `OtaScanner` 独立扫描（name 为空/超 -90dBm 过滤；`DEV-`/`CAR-`/`YAKA-` 优先排序）；
+  - `OtaStandaloneTransport` 自己 `connectGatt` → 发现 NS-IUS → MTU 131 → 订阅 CC；
+    **不做 NUS 鉴权、不要求 bond、不要求车库**；
+  - 若 App 恰好连着车锁，连接前先 `BikeLockCoordinator.disconnect()` 释放 GATT。
 
 ## 4.5 版本查询 / 固件包（移植必须知道的补充）
 
@@ -124,9 +129,9 @@ feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入�
 - ✅ M0：`OtaCrc32` / `OtaProtocol` / `OtaPackageParser` + 单测（31 个）。
 - ✅ M2：`OtaSession` 8 步状态机 + FakeTransport 单测（12 个）；`OtaGattTransport` 接口。
 - ✅ M1/M2：传输层 + 租约 + 8 步状态机；单测 95 个全绿。
-- ✅ M3：`OtaCoordinator` + `OtaPackageStore` + `BluetoothAdvancedOptionsScreen`
-  （应用全局设置 → 蓝牙高级选项：选包 / 连接自检 / 开始升级 / 取消 / 进度 / LOG 框）。
-- ⏳ M4（当前）：真机安装 `app/build/outputs/apk/debug/app-debug.apk` → 连接自检（MTU/特征）→ 真实升级；
+- ✅ M3/M3.5：`OtaCoordinator` + `OtaPackageStore` + `BluetoothAdvancedOptionsScreen`；
+  车厂模式：扫描 → 选中 → 连接（MTU/特征/订阅）→ 选包 → 升级。
+- ⏳ M4（当前）：真机安装 `app/build/outputs/apk/debug/app-debug.apk` → 扫描连接 → 真实升级；
   日志 tag `BikeLockOta`；必要时抓 HCI log 与旧 APK 对照。
 - ⏳ M5：失败恢复/文案/日志导出/验收。
 - 每个里程碑更新 `docs/2026-10-20_车锁BLE模组OTA_实施记录.md` 并 commit（`feat(lockota): Mx ...`）。

@@ -2828,7 +2828,6 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         ) {
             BluetoothAdvancedOptionsScreen(
                 darkMode = darkMode,
-                bikeLockState = bikeLockState,
                 onBack = { showBluetoothAdvancedPanel = false },
             )
         }
