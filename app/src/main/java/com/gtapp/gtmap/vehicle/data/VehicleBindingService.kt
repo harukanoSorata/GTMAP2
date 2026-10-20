@@ -190,37 +190,118 @@ class VehicleBindingService(
         }
         val key = keys.firstOrNull()
             ?: throw VehicleBindingException("4G/GPS 模块 缺少有效设备标识")
-        if (context is AddDeviceContext.AttachToVehicle) {
-            validateHostCompatibility(context.vehicleId, VehicleHostIdentity.fromTbox(device))
+        val targetVehicleId = (context as? AddDeviceContext.AttachToVehicle)?.vehicleId
+        if (targetVehicleId != null) {
+            validateHostCompatibility(targetVehicleId, VehicleHostIdentity.fromTbox(device))
         }
-        val existing = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
-        existing?.let {
-            if (context is AddDeviceContext.AttachToVehicle && existing.vehicleId != context.vehicleId) {
-                throw VehicleBindingException("该 4G/GPS 模块 已绑定到当前账号的其他车辆，不能重复添加")
+        val payload = buildTboxPayload(key, device)
+
+        // 已有本地模块：同容器/车库添加 → 幂等；容器内添加但模块落在别的容器 → 迁移（仅限单模块容器）。
+        val existingModule = findTboxModule(accountScope, keys)
+        if (existingModule != null) {
+            if (targetVehicleId == null || existingModule.vehicleId == targetVehicleId) {
+                syncTboxAndEnsurePersisted(accountScope, cloud, keys)
+                return existingBindingOutcome(existingModule.vehicleId)
             }
-            val syncResult = cloud.sync(accountScope)
-            val freshModule = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
-            val persisted = freshModule?.serverModuleId?.isNotBlank() == true
-            if (!persisted) {
-                throw VehicleBindingException(syncResult.exceptionOrNull()?.message ?: "4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
-            }
-            val freshVehicle = freshModule?.vehicleId?.let { repository.vehicleForId(it) }
-                ?: throw VehicleBindingException("4G/GPS 模块 云端车辆未生成")
-            return VehicleBindingOutcome(freshVehicle, createdVehicle = false)
+            val moved = tryMoveTboxToContainer(accountScope, cloud, keys, payload, existingModule, targetVehicleId)
+            if (moved != null) return existingBindingOutcome(targetVehicleId)
+            throw VehicleBindingException("该 4G/GPS 模块 已绑定到当前账号的其他车辆，不能重复添加")
         }
 
-        // After a remote bind, an earlier failed sync may already have created
-        // the server vehicle/module. Prefer that server-owned relation instead
-        // of creating a duplicate local container.
-        cloud.sync(accountScope).getOrThrow()
-        keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }?.let { precreated ->
-            val precreatedVehicle = precreated.vehicleId?.let { repository.vehicleForId(it) }
-            if (precreated.serverModuleId?.isNotBlank() == true &&
-                precreatedVehicle?.serverVehicleId?.isNotBlank() == true
-            ) {
-                return VehicleBindingOutcome(precreatedVehicle, createdVehicle = context is AddDeviceContext.CreateVehicle)
+        return when (context) {
+            AddDeviceContext.CreateVehicle -> {
+                cloud.createVehicleWithModule(accountScope, payload).getOrThrow()
+                cloud.sync(accountScope).getOrThrow()
+                val synced = findTboxModule(accountScope, keys)
+                    ?: throw VehicleBindingException("4G/GPS 模块 云端建档后未取得服务器模块标识")
+                if (synced.serverModuleId.isNullOrBlank()) {
+                    throw VehicleBindingException("4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
+                }
+                existingBindingOutcome(synced.vehicleId)
+            }
+
+            is AddDeviceContext.AttachToVehicle -> {
+                // 关键顺序：**先 attach 到当前容器，再 sync**。
+                // 旧实现先 sync，会让服务端快照为"已绑定账号但尚无容器归属"的 TBOX 自动造一个容器，
+                // 随后 precreated 分支直接返回那个新容器、跳过 attach —— 这就是"扫码绑定 TBOX 多出一个容器"的 BUG。
+                val targetServerVehicleId = resolveTargetServerVehicleId(accountScope, cloud, context.vehicleId)
+                cloud.attachModule(accountScope, targetServerVehicleId, payload).getOrThrow()
+                cloud.sync(accountScope).getOrThrow()
+                var synced = findTboxModule(accountScope, keys)
+                    ?: throw VehicleBindingException("4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
+                if (synced.vehicleId != context.vehicleId) {
+                    // 历史数据/并发竞态：服务端已把模块挂到别的（单模块）容器 → 迁移到当前容器。
+                    synced = tryMoveTboxToContainer(accountScope, cloud, keys, payload, synced, context.vehicleId)
+                        ?: throw VehicleBindingException("该 4G/GPS 模块 已被云端挂到其他车辆，无法添加到当前车辆")
+                }
+                if (synced.serverModuleId.isNullOrBlank()) {
+                    throw VehicleBindingException("4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
+                }
+                existingBindingOutcome(context.vehicleId)
             }
         }
+    }
+
+    private suspend fun findTboxModule(accountScope: String, keys: List<String>): VehicleModule? =
+        keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
+
+    private suspend fun syncTboxAndEnsurePersisted(
+        accountScope: String,
+        cloud: CloudVehicleRepository,
+        keys: List<String>,
+    ) {
+        cloud.sync(accountScope).getOrThrow()
+        val module = findTboxModule(accountScope, keys)
+            ?: throw VehicleBindingException("4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
+        if (module.serverModuleId.isNullOrBlank()) {
+            throw VehicleBindingException("4G/GPS 模块 云端绑定未完成，请确认设备未被其他账号绑定")
+        }
+    }
+
+    private suspend fun resolveTargetServerVehicleId(
+        accountScope: String,
+        cloud: CloudVehicleRepository,
+        vehicleId: String,
+    ): String {
+        repository.vehicleForId(vehicleId)?.serverVehicleId?.takeIf { it.isNotBlank() }?.let { return it }
+        cloud.sync(accountScope).getOrThrow()
+        return repository.vehicleForId(vehicleId)?.serverVehicleId?.takeIf { it.isNotBlank() }
+            ?: throw VehicleBindingException("当前车辆尚未同步到云端，请刷新后重试")
+    }
+
+    /**
+     * 把已存在的 TBOX 模块迁移到目标容器（仅当源容器"只有这一个模块"时允许，
+     * 避免破坏用户已有的多设备容器）。步骤：远端摘除模块 → 删源空容器 → 本地删空容器 → attach 到目标 → sync。
+     */
+    private suspend fun tryMoveTboxToContainer(
+        accountScope: String,
+        cloud: CloudVehicleRepository,
+        keys: List<String>,
+        payload: CloudModulePayload,
+        module: VehicleModule,
+        targetVehicleId: String,
+    ): VehicleModule? {
+        val sourceAggregate = repository.observeVehicle(module.vehicleId).firstOrNull() ?: return null
+        if (sourceAggregate.modules.size != 1) return null
+        if (sourceAggregate.vehicle.accountId != accountScope) return null
+        val sourceServerVehicleId = sourceAggregate.vehicle.serverVehicleId?.takeIf { it.isNotBlank() }
+        val targetServerVehicleId = resolveTargetServerVehicleId(accountScope, cloud, targetVehicleId)
+        val serverModuleId = module.serverModuleId?.takeIf { it.isNotBlank() }
+
+        if (sourceServerVehicleId != null && serverModuleId != null) {
+            cloud.detachModuleRemote(accountScope, sourceServerVehicleId, serverModuleId).getOrThrow()
+        }
+        if (sourceServerVehicleId != null) {
+            // 源容器此时已无模块：远端删除空容器（服务端只会解绑容器内剩余的 TBOX，本容器已空）。
+            cloud.deleteVehicleRemote(accountScope, sourceServerVehicleId).getOrThrow()
+        }
+        repository.detachModuleAndDeleteIfEmpty(module.vehicleId, module.id)
+        cloud.attachModule(accountScope, targetServerVehicleId, payload).getOrThrow()
+        cloud.sync(accountScope).getOrThrow()
+        return findTboxModule(accountScope, keys)
+    }
+
+    private fun buildTboxPayload(key: String, device: TboxDevice): CloudModulePayload {
         val detailsJson = JSONObject().apply {
             put("serverDeviceId", device.id)
             device.moduleSn.takeIf { it.isNotBlank() }?.let { put("moduleSn", it) }
@@ -236,7 +317,7 @@ class VehicleBindingService(
             device.hostFirmware?.let { put("hostFirmware", it) }
             device.hostIdentityUpdatedAt?.let { put("hostIdentityUpdatedAt", it) }
         }
-        val payload = CloudModulePayload(
+        return CloudModulePayload(
             type = VehicleModuleType.TBOX,
             hardwareKey = key,
             displayName = device.displayName,
@@ -245,26 +326,6 @@ class VehicleBindingService(
             imei = device.imei.takeIf { it.isNotBlank() },
             details = detailsJson,
         )
-        when (context) {
-            AddDeviceContext.CreateVehicle -> cloud.createVehicleWithModule(accountScope, payload).getOrThrow()
-            is AddDeviceContext.AttachToVehicle -> {
-                var serverVehicleId = repository.vehicleForId(context.vehicleId)?.serverVehicleId
-                if (serverVehicleId.isNullOrBlank()) {
-                    cloud.sync(accountScope).getOrThrow()
-                    serverVehicleId = repository.vehicleForId(context.vehicleId)?.serverVehicleId
-                }
-                if (serverVehicleId.isNullOrBlank()) {
-                    throw VehicleBindingException("当前车辆尚未同步到云端，请刷新后重试")
-                }
-                cloud.attachModule(accountScope, serverVehicleId, payload).getOrThrow()
-            }
-        }
-        val freshModule = keys.firstNotNullOfOrNull { repository.findModuleByHardwareKey(accountScope, it) }
-        val freshVehicle = freshModule?.vehicleId?.let { repository.vehicleForId(it) }
-        if (freshModule?.serverModuleId.isNullOrBlank() || freshVehicle?.serverVehicleId.isNullOrBlank()) {
-            throw VehicleBindingException("4G/GPS 模块 云端建档后未取得服务器模块标识")
-        }
-        return VehicleBindingOutcome(freshVehicle!!, createdVehicle = context is AddDeviceContext.CreateVehicle)
     }
 
     /** Detaches only the TBOX module owned by the explicit vehicle. */
