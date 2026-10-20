@@ -195,6 +195,9 @@ class RideNaviViewHost(
             // Hide the blue lane-guidance strip; the black turn card is enough.
             options.setLaneInfoShow(false)
             options.setTrafficBarEnabled(true)
+            // The big zoom-in intersection/3D lane picture covers the map.
+            options.setRealCrossDisplayShow(false)
+            options.setModeCrossDisplayShow(false)
             optionsChanged = true
         }
         state.naviMode?.let { mode ->
@@ -411,6 +414,9 @@ class RideNaviViewHost(
             // Hide the blue lane-guidance strip; the black turn card is enough.
             options.setLaneInfoShow(false)
             options.setTrafficBarEnabled(true)
+            // The big zoom-in intersection/3D lane picture covers the map.
+            options.setRealCrossDisplayShow(false)
+            options.setModeCrossDisplayShow(false)
             optionsChanged = true
         }
         if (optionsChanged) {
@@ -621,12 +627,17 @@ class RideNaviViewHost(
         val visited = HashSet<View>()
         fun walk(view: View) {
             if (!visited.add(view)) return
-            if (view.javaClass.name.endsWith("TrafficProgressBar") &&
-                view.layoutParams != null &&
-                view.layoutParams.height != targetHeight
-            ) {
-                view.layoutParams = (view.layoutParams).apply { height = targetHeight }
-                view.requestLayout()
+            if (view.javaClass.name.endsWith("TrafficProgressBar")) {
+                // SDK may reset layoutParams on every traffic update, so also
+                // apply a persistent visual scale.
+                if (view.layoutParams != null && view.layoutParams.height != targetHeight) {
+                    view.layoutParams = view.layoutParams.apply { height = targetHeight }
+                    view.requestLayout()
+                }
+                if (view.scaleY != TRAFFIC_BAR_SCALE_Y) {
+                    view.pivotY = view.height / 2f
+                    view.scaleY = TRAFFIC_BAR_SCALE_Y
+                }
             }
             if (view is ViewGroup) {
                 for (index in 0 until view.childCount) {
@@ -754,7 +765,8 @@ class RideNaviViewHost(
         const val SECONDARY_NAVI_INFO_PANEL_TRANSLATION_Y_PX = -16f
         const val SECONDARY_POINT_TO_CENTER_Y_RATIO = 0.5f
         const val INTERSECTION_SCALE = 0.42f
-        const val TRAFFIC_BAR_HEIGHT_RATIO = 0.78f
+        const val TRAFFIC_BAR_HEIGHT_RATIO = 0.90f
+        const val TRAFFIC_BAR_SCALE_Y = 2.8f
         const val OFFICIAL_NAVI_INFO_LAYOUT_L = "com.amap.api.navi.view.NaviInfoLayout_L"
         const val OFFICIAL_NAVI_INFO_LAYOUT_P = "com.amap.api.navi.view.NaviInfoLayout_P"
         val SECONDARY_NAVI_NIGHT_REAPPLY_DELAYS_MS = longArrayOf(0L, 120L, 350L, 900L, 1800L)
