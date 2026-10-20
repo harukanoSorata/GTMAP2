@@ -114,12 +114,18 @@ internal fun BluetoothAdvancedOptionsScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
         ) {
             // 整页只有这一张大卡片；以后的高级蓝牙功能继续往这里加分节即可。
+            val requestPackage: () -> Unit = {
+                runCatching {
+                    picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                }
+            }
             HtmlCard(darkMode = darkMode) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     BatchSection(
                         otaState = otaState,
                         textColor = textColor,
                         subtitleColor = subtitleColor,
+                        onRequestPackage = requestPackage,
                     )
                     DeviceSection(
                         otaState = otaState,
@@ -130,11 +136,7 @@ internal fun BluetoothAdvancedOptionsScreen(
                         otaState = otaState,
                         subtitleColor = subtitleColor,
                         textColor = textColor,
-                        onPickPackage = {
-                            runCatching {
-                                picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                            }
-                        },
+                        onPickPackage = requestPackage,
                     )
                     ActionSection(
                         otaState = otaState,
@@ -566,14 +568,25 @@ private fun BatchSection(
     otaState: OtaUiState,
     textColor: Color,
     subtitleColor: Color,
+    onRequestPackage: () -> Unit,
 ) {
     SectionTitle(text = "批量循环")
     SwitchRow(
         title = "自动循环 OTA",
         checked = otaState.autoLoop,
-        enabled = otaState.autoLoop || (otaState.canAutoLoop && !otaState.isBusy),
+        // 开关始终可点：没选固件包时点开会提示并直接弹文件选择器，避免"灰着不知道为什么"。
+        enabled = true,
         textColor = textColor,
-        onCheckedChange = { OtaCoordinator.setAutoLoop(it) },
+        onCheckedChange = { checked ->
+            when {
+                !checked -> OtaCoordinator.setAutoLoop(false)
+                otaState.hasPackage -> OtaCoordinator.setAutoLoop(true)
+                else -> {
+                    OtaCoordinator.setAutoLoop(true) // 内部会写提示：请先选择固件包
+                    onRequestPackage()
+                }
+            }
+        },
     )
     SwitchRow(
         title = "每台人工确认",
@@ -607,6 +620,15 @@ private fun BatchSection(
             fontSize = 11.sp,
             modifier = Modifier.padding(top = 2.dp),
         )
+        otaState.batchNotice?.let { notice ->
+            Text(
+                text = notice,
+                color = Color(0xFFF59E0B),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 
     if (otaState.history.isNotEmpty()) {

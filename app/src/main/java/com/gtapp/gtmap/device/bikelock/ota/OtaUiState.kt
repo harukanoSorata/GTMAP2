@@ -88,6 +88,8 @@ data class OtaUiState(
     val batchCurrentDevice: String? = null,
     /** 非 null 时 UI 弹人工确认框。 */
     val batchConfirmDevice: OtaScanDevice? = null,
+    /** 批量区自己的提示（如未选包、60 秒无设备中止），与单台 OTA 的 error 分开显示。 */
+    val batchNotice: String? = null,
     /** 已刷记录（倒序）。 */
     val history: List<OtaBatchRecord> = emptyList(),
 ) {

@@ -393,6 +393,7 @@ object OtaCoordinator {
                             packageName = pkg.displayName,
                             packageSha256 = pkg.sha256,
                             packageSummary = packageSummaryOf(pkg),
+                            batchNotice = null,
                             error = null,
                         )
                     }
@@ -542,7 +543,7 @@ object OtaCoordinator {
             if (_state.value.autoLoop) return
             if (selectedPackage == null) {
                 appendLog("打开自动循环前请先选择固件包")
-                update { copy(error = "请先选择固件包") }
+                update { copy(error = "请先选择固件包", batchNotice = "请先选择固件包，再打开自动循环") }
                 return
             }
             if (_state.value.stage == OtaStage.RUNNING) {
@@ -560,6 +561,7 @@ object OtaCoordinator {
                     batchSkipped = 0,
                     batchCurrentDevice = null,
                     batchConfirmDevice = null,
+                    batchNotice = null,
                     progressPercent = 0,
                     error = null,
                 )
@@ -644,6 +646,8 @@ object OtaCoordinator {
                         copy(
                             autoLoop = false,
                             batchPhase = OtaBatchPhase.PAUSED,
+                            batchNotice = "${BATCH_IDLE_SCAN_TIMEOUT_MILLIS / 1000} 秒内未发现下一台设备，" +
+                                "已中止；换好设备后请重新打开自动循环",
                             error = "${BATCH_IDLE_SCAN_TIMEOUT_MILLIS / 1000} 秒内未发现下一台设备，已中止；" +
                                 "换好设备后请重新打开自动循环",
                         )
