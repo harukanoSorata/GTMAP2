@@ -231,6 +231,8 @@ class OtaSession(
 
             // ---------- ACTIVATE ----------
             step = OtaStep.ACTIVATE
+            // 提前上报 ACTIVATE，让上层（OtaCoordinator）把随后的断线标记为"预期复位"。
+            progress(step, percent = 96, sentBytes = image.size, totalBytes = image.size, blockIndex = blockCount, blockCount = blockCount)
             sleeper(timing.afterActivateMillis)
             checkCancelled()
             if (!transport.writeCc(OtaProtocol.activateFrame())) {

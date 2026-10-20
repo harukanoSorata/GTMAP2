@@ -1,6 +1,6 @@
 # 14 · 车锁 BLE 模组 OTA（NS-IUS DFU）移植
 
-> 建立：2026-10-20。状态：**进行中**（M0/M2 完成；M1 需要确认后动既有蓝牙栈）。
+> 建立：2026-10-20。状态：**进行中**（M0/M1/M2 完成；M1 真机冒烟待做，下一步 M3 UI/编排）。
 > 分支：`feature/ble-ota`（基线 commit `4483db9`，tag `checkpoint-ble-ota-baseline`，起点即 `refactor/baseline`）。
 > 相关文档：`docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
 > `docs/2026-10-20_车锁BLE模组OTA_实施记录.md`（实现日志）、`docs/_bikelock_ota_analysis/`（原始证据笔记）。
@@ -79,17 +79,21 @@ device/bikelock/ota/
   protocol/   OtaCrc32.kt  OtaProtocol.kt  OtaNotification.kt   ← M0 ✅
   packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0 ✅
   engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2 ✅
-  transport/  OtaGattTransport.kt（接口 ✅）  BikeLockOtaTransport.kt ← M1
+  transport/  OtaGattTransport.kt + BikeLockOtaTransport.kt    ← M1 ✅
   OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3
 feature/bikelockota/  FirmwareOtaScreen.kt …                   ← M3
 ```
 
-- 已提交：`2ec7c8f feat(ota): M0 ...`，以及随后的命名收口/M2 提交（`refactor(lockota)` / `feat(lockota): M2`）。
-- 单测：`com.gtapp.gtmap.device.bikelock.ota.*`，**43 个全绿**（含真实包回归，需设 `GT_OTA_TEST_PACKAGE`）。
-- 现有栈改造（M1/M3，**高风险，需单独确认**）：
-  `BikeLockGattClient.Session` 暴露 gatt / 新增 `requestMtu` / `discoverService(prefix)` / `writeRaw`；
-  `BikeLockCoordinator` 增加 `beginOtaLease/endOtaLease`（停轮询、拒命令、屏蔽自动重连、预期重启）。
-  **当前全仓没有 BLE MTU 协商**（默认 23/20B），这是第一堵墙。
+- 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ M1 提交（含既有蓝牙栈改动，tag 见下）。
+- 单测：`:app:testDebugUnitTest` **95 个全绿**（OTA 43 个 + 既有 52 个；真实包回归需设 `GT_OTA_TEST_PACKAGE`）。
+- 既有栈改动（已确认后落地，只增不改语义）：
+  - `BikeLockGattClient.Session`：`findService(prefix)` / `rediscoverServices()` / `requestMtu()` /
+    `writeRaw(char, bytes, type)` / `enableNotifications(char)` / `onCharacteristicNotification`；
+  - `BikeLockCoordinator`：`OtaLease` + `beginOtaLease/endOtaLease/markOtaExpectDeviceReboot`；
+    `sendCommand`/`scheduleReconnect`/`startVehicleStateMonitor`/`handleConnectionLost` 加租约闸门；
+  - `BikeLockConnectionFlow`：监控/状态刷新加租约闸门；
+  - 通知隔离：只有 NUS 通知进业务 `Channel`，DFU ack 走 `onCharacteristicNotification`。
+  **全仓原本没有 BLE MTU 协商**（默认 23/20B），M1 补上了 `requestMtu`。
 
 ## 4.5 版本查询 / 固件包（移植必须知道的补充）
 
@@ -119,7 +123,8 @@ feature/bikelockota/  FirmwareOtaScreen.kt …                   ← M3
 
 - ✅ M0：`OtaCrc32` / `OtaProtocol` / `OtaPackageParser` + 单测（31 个）。
 - ✅ M2：`OtaSession` 8 步状态机 + FakeTransport 单测（12 个）；`OtaGattTransport` 接口。
-- ⏳ M1（需确认后动既有栈）：`BikeLockGattClient` 加 `requestMtu/discoverService/writeRaw`；
-  `BikeLockCoordinator` 加 OTA 租约；`BikeLockOtaTransport` 实装；真机 PREPARE 冒烟。
-- ⏳ M3~M5：UI/入口/租约接线 → 实机联调/抓包 → 收口。
+- ✅ M1：`BikeLockGattClient` 的 MTU/二次发现/raw 写/通知订阅 + `OtaLease` + `BikeLockOtaTransport`。
+  真机冒烟（MTU=131、CC/RC UUID、0x03 回包、RC 写类型）待做。
+- ⏳ M3：`OtaCoordinator`（编排/租约/进度/预期重启）、`OtaPackageStore`、`OtaUiState`、UI 页面 + 设置页入口。
+- ⏳ M4/M5：真机全流程 + 抓包对照 → 失败恢复/日志/验收。
 - 每个里程碑更新 `docs/2026-10-20_车锁BLE模组OTA_实施记录.md` 并 commit（`feat(lockota): Mx ...`）。

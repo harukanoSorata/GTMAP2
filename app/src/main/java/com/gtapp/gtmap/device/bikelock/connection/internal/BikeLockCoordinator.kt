@@ -109,6 +109,18 @@ internal object BikeLockCoordinator {
     internal var lastHealthyResponseAt = 0L
     internal var vehicleResponseSequence = 0L
     internal var consecutiveHealthFailures = 0
+
+    // ---- 车锁 BLE 模组 OTA 独占租约 ----
+    // OTA 期间停掉状态轮询/看门狗/身份刷新/自动重连，并拒绝普通命令，
+    // 避免业务帧与 DFU 帧抢同一条 GATT；0x07 激活后设备复位属于"预期断线"。
+    internal data class OtaLease(
+        val address: String,
+        val generation: Long,
+        var expectDeviceReboot: Boolean = false,
+    )
+
+    internal var otaLease: OtaLease? = null
+    internal val isOtaLeaseActive: Boolean get() = otaLease != null
     internal val _state = MutableStateFlow(BikeLockUiState())
     val state: StateFlow<BikeLockUiState> = _state.asStateFlow()
     internal val identityRetryDelaysMs = longArrayOf(1_500L, 3_000L, 6_000L, 12_000L, 20_000L)
@@ -533,6 +545,11 @@ internal object BikeLockCoordinator {
             onResult?.invoke(false)
             return
         }
+        if (otaLease != null) {
+            // OTA 独占期间禁止普通业务帧，避免与 DFU 抢 GATT。
+            onResult?.invoke(false)
+            return
+        }
         val initial = _state.value
         val activeAddress = initial.activeDevice?.address ?: run {
             onResult?.invoke(false)
@@ -593,7 +610,7 @@ internal object BikeLockCoordinator {
     }
 
     fun refreshActiveDeviceIdentity() {
-        if (!initialized || _state.value.isRefreshingIdentity || !_state.value.isReady) return
+        if (!initialized || otaLease != null || _state.value.isRefreshingIdentity || !_state.value.isReady) return
         identityRefreshJob?.cancel()
         identityRefreshJob = null
         scope.launch {
@@ -732,6 +749,8 @@ internal object BikeLockCoordinator {
     }
 
     fun disconnect() {
+        // 用户主动断开时一并废弃 OTA 租约（OTA 层会因写失败/断线自行结束）。
+        otaLease = null
         connectionGeneration += 1
         connectionJob?.cancel()
         connectionJob = null
@@ -765,8 +784,66 @@ internal object BikeLockCoordinator {
         )
     }
 
+    /**
+     * 为车锁 BLE 模组 OTA 申请独占租约。
+     *
+     * 返回当前已认证的 GATT 会话（不新建连接）；不满足条件（未就绪/地址不符/已有租约）返回 null。
+     * 调用方（OtaCoordinator）必须配对调用 [endOtaLease]。
+     */
+    fun beginOtaLease(address: String): BikeLockGattClient.Session? {
+        if (!initialized || otaLease != null) return null
+        val current = _state.value
+        if (!current.isReady) return null
+        if (current.activeDevice?.address?.equals(address, ignoreCase = true) != true) return null
+        val activeSession = session ?: return null
+        otaLease = OtaLease(address = address, generation = connectionGeneration)
+        vehicleStateMonitorJob?.cancel()
+        vehicleStateMonitorJob = null
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        identityRefreshJob?.cancel()
+        identityRefreshJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        GtLog.i(OTA_TAG, "OTA lease acquired address=$address generation=$connectionGeneration")
+        return activeSession
+    }
+
+    /**
+     * 释放 OTA 租约。
+     *
+     * @param reconnect 是否恢复连接/轮询
+     * @param expectDeviceReboot true = 0x07 激活成功后的预期复位：延迟 [OTA_REBOOT_RECONNECT_DELAY_MS]
+     *        再主动重连，避免现有 300ms 重连循环撞在设备还没起来时产生 GATT 133 风暴。
+     */
+    fun endOtaLease(reconnect: Boolean = true, expectDeviceReboot: Boolean = false) {
+        val lease = otaLease ?: return
+        otaLease = null
+        GtLog.i(
+            OTA_TAG,
+            "OTA lease released address=${lease.address} reconnect=$reconnect reboot=$expectDeviceReboot",
+        )
+        if (!reconnect) return
+        if (expectDeviceReboot) {
+            scope.launch {
+                delay(OTA_REBOOT_RECONNECT_DELAY_MS)
+                val latest = _state.value.activeDevice ?: return@launch
+                connectStoredLock(latest, markSelected = false)
+            }
+        } else if (session?.isConnected == true) {
+            startVehicleStateMonitor(lease.address)
+        } else {
+            _state.value.activeDevice?.let(::scheduleReconnect)
+        }
+    }
+
+    /** OTA 已发 0x07：把后续断线标记为预期（由 OtaCoordinator 在激活前调用）。 */
+    internal fun markOtaExpectDeviceReboot() {
+        otaLease?.expectDeviceReboot = true
+    }
+
     private fun sendAuthenticatedFrame(frame: ByteArray) {
-        if (!initialized) return
+        if (!initialized || otaLease != null) return
         scope.launch {
             if (!_state.value.isReady) return@launch
             if (requestMutex.withLock { session?.write(frame) != true }) {
@@ -801,6 +878,12 @@ internal object BikeLockConnectionModePolicy {
 }
 
 private const val IDENTITY_TAG = "BikeLockTarget"
+
+/** OTA 日志标签（车锁 BLE 模组固件升级）。 */
+internal const val OTA_TAG = "BikeLockOta"
+
+/** 0x07 激活后设备约 1s 复位；给足复位时间再重连，避免 GATT 133 循环。 */
+private const val OTA_REBOOT_RECONNECT_DELAY_MS = 5_000L
 
 internal fun BikeLockCoordinator.scheduleIdentityRefresh(address: String, persistLegacy: Boolean = legacyPersistenceEnabled) {
     identityRefreshJob?.cancel()
@@ -983,6 +1066,36 @@ internal suspend fun BikeLockCoordinator.connectGattFast(
 private const val RECONNECT_TAG = "BikeLockTarget"
 
 internal fun BikeLockCoordinator.handleConnectionLost(message: String) {
+    val ota = otaLease
+    if (ota != null) {
+        val expected = ota.expectDeviceReboot
+        GtLog.i(
+            OTA_TAG,
+            "connection lost during OTA lease address=${ota.address} expectedReboot=$expected reason=$message",
+        )
+        connectionGeneration += 1
+        connectionJob?.cancel()
+        connectionJob = null
+        identityRefreshJob?.cancel()
+        identityRefreshJob = null
+        vehicleStateMonitorJob?.cancel()
+        vehicleStateMonitorJob = null
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        closeCurrentSession()
+        connectionLease = null
+        consecutiveHealthFailures = 0
+        _state.value = _state.value.copy(
+            status = BikeLockStatus.Disconnected,
+            isRefreshingIdentity = false,
+            isRefreshingVehicleState = false,
+            isReconnecting = false,
+            error = if (expected) null else "升级中断：车锁蓝牙连接已断开",
+            connectionGeneration = connectionGeneration,
+        )
+        // 不调用 scheduleReconnect：重连时机由 OtaCoordinator.endOtaLease 决定。
+        return
+    }
     val lease = connectionLease
     GtLog.w(
         "BikeLockTarget",
@@ -1033,7 +1146,7 @@ internal fun BikeLockCoordinator.switchToAppDirect(reason: String) {
 }
 
 internal fun BikeLockCoordinator.scheduleReconnect(device: BikeLockSavedDevice) {
-    if (!initialized || reconnectJob?.isActive == true) return
+    if (!initialized || otaLease != null || reconnectJob?.isActive == true) return
     val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
     if (runCatching { adapter?.isEnabled == true }.getOrDefault(false).not()) return
     reconnectJob = scope.launch {

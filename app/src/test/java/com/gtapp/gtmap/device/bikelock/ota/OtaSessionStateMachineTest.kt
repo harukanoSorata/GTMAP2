@@ -67,6 +67,8 @@ class OtaSessionStateMachineTest {
         assertEquals(OtaStep.DONE, progress.last().step)
         assertEquals(100, progress.last().percent)
         assertTrue(progress.any { it.step == OtaStep.SEND_BLOCKS && it.blockCount == 1 })
+        // ACTIVATE 提前上报，供上层标记"预期断线"
+        assertTrue(progress.any { it.step == OtaStep.ACTIVATE })
     }
 
     @Test

@@ -266,6 +266,7 @@ internal suspend fun BikeLockCoordinator.readDeviceIdentityWithRetries(
 }
 
 internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnectionHealth: Boolean = true): Boolean {
+    if (otaLease != null) return false
     val connected = session ?: return false
     if (!connected.isConnected) {
         if (trackConnectionHealth) handleConnectionLost("车锁蓝牙连接已断开（错误代码：GATT_DISCONNECTED）")
@@ -328,6 +329,7 @@ internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnec
 }
 
 internal fun BikeLockCoordinator.startVehicleStateMonitor(address: String) {
+    if (otaLease != null) return
     vehicleStateMonitorJob?.cancel()
     connectionWatchdogJob?.cancel()
     vehicleStateMonitorJob = scope.launch {
