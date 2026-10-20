@@ -8,8 +8,11 @@ package com.gtapp.gtmap
 import android.content.Context
 import android.os.Bundle
 import com.gtapp.gtmap.core.GtLog
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
@@ -57,6 +60,8 @@ class RideNaviViewHost(
     private var lastUiNavigating = false
     private var syncJob: Job? = null
     private var lastSecondaryCenterY: Int? = null
+    private var customTurnPanel: TextView? = null
+    private var customProgressBar: View? = null
 
     fun create(savedInstanceState: Bundle?) {
         if (started) {
@@ -132,6 +137,7 @@ class RideNaviViewHost(
                         "requiredLoaded=${state.requiredViewLoaded} started=${state.naviStarted}"
                 )
                 routeInfoView.text = routeInfoText
+                updateCustomOverlay(state)
                 updateLoadingState(state, routeInfoText)
                 if (showGpsInfo) {
                     gpsInfoView.text = formatRideNaviLocationInfo(state.lastNaviLocation)
@@ -153,6 +159,95 @@ class RideNaviViewHost(
                 applyDisplayState(state)
             }
         }
+    }
+
+    private fun ensureCustomOverlay() {
+        if (!isSecondaryDisplay || customTurnPanel != null) return
+        val parent = naviView.parent as? ViewGroup ?: return
+        val panel = TextView(context).apply {
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 15f
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setBackgroundColor(0xE6161D27.toInt())
+            maxLines = 2
+            visibility = View.GONE
+        }
+        parent.addView(
+            panel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START,
+            ).apply {
+                topMargin = dp(12)
+                leftMargin = dp(12)
+                rightMargin = dp(64)
+            }
+        )
+        val bar = View(context).apply {
+            setBackgroundColor(0xFF19B562.toInt())
+        }
+        val label = TextView(context).apply {
+            text = "全程"
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 10f
+            gravity = Gravity.CENTER
+        }
+        val progressBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(bar, LinearLayout.LayoutParams(dp(10), 0, 1f))
+            addView(label, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(18)
+            ))
+        }
+        parent.addView(
+            progressBox,
+            FrameLayout.LayoutParams(
+                dp(34),
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.END or Gravity.CENTER_VERTICAL,
+            ).apply {
+                rightMargin = dp(8)
+            }
+        )
+        customTurnPanel = panel
+        customProgressBar = progressBox
+    }
+
+    private fun updateCustomOverlay(state: RideNaviUiState) {
+        if (!isSecondaryDisplay) return
+        val navigating = state.naviStarted ||
+            state.isSimulating ||
+            state.routeStatus == RideNaviRouteStatus.Navigating
+        val info = state.naviInfo
+        if (!navigating || info == null) {
+            customTurnPanel?.visibility = View.GONE
+            customProgressBar?.visibility = View.GONE
+            return
+        }
+        ensureCustomOverlay()
+        val panel = customTurnPanel ?: return
+        val progress = customProgressBar ?: return
+        val distance = info.pathRetainDistance.coerceAtLeast(0)
+        val distanceText = if (distance >= 1000) {
+            String.format(Locale.US, "%.1f公里", distance / 1000f)
+        } else {
+            "${distance}米"
+        }
+        val turn = when (info.iconType) {
+            2, 3, 4, 8 -> "左转"
+            5, 6, 7, 9 -> "右转"
+            1 -> "直行"
+            else -> "转向"
+        }
+        val road = info.nextRoadName?.takeIf { it.isNotBlank() } ?: "无名道路"
+        panel.text = "$distanceText · $turn\n进入$road"
+        panel.visibility = View.VISIBLE
+        progress.visibility = View.VISIBLE
+        panel.bringToFront()
+        progress.bringToFront()
     }
 
     private fun startViewStateLoop() {
@@ -192,12 +287,9 @@ class RideNaviViewHost(
             options.setRouteListButtonShow(false)
             options.setAutoLockCar(true)
             options.setScreenAlwaysBright(true)
-            // Hide the blue lane-guidance strip; the black turn card is enough.
-            options.setLaneInfoShow(false)
-            options.setTrafficBarEnabled(true)
-            // The big zoom-in intersection/3D lane picture covers the map.
-            options.setRealCrossDisplayShow(false)
-            options.setModeCrossDisplayShow(false)
+            // Official custom-UI approach: hide the complete built-in HUD.
+            // The secondary display renders its own minimal overlay instead.
+            options.setLayoutVisible(false)
             optionsChanged = true
         }
         state.naviMode?.let { mode ->
@@ -411,12 +503,9 @@ class RideNaviViewHost(
             options.setRouteListButtonShow(false)
             options.setAutoLockCar(true)
             options.setScreenAlwaysBright(true)
-            // Hide the blue lane-guidance strip; the black turn card is enough.
-            options.setLaneInfoShow(false)
-            options.setTrafficBarEnabled(true)
-            // The big zoom-in intersection/3D lane picture covers the map.
-            options.setRealCrossDisplayShow(false)
-            options.setModeCrossDisplayShow(false)
+            // Official custom-UI approach: hide the complete built-in HUD.
+            // The secondary display renders its own minimal overlay instead.
+            options.setLayoutVisible(false)
             optionsChanged = true
         }
         if (optionsChanged) {
@@ -571,31 +660,6 @@ class RideNaviViewHost(
         if (!isSecondaryDisplay) {
             return
         }
-        stretchTrafficProgressBar()
-        hideLaneGuidanceByClass()
-        hideViewIfPresent(com.amap.api.navi.R.id.exit)
-        hideViewIfPresent(com.amap.api.navi.R.id.exit_layout)
-        hideViewIfPresent(com.amap.api.navi.R.id.cancel_navi_tv)
-        hideViewIfPresent(com.amap.api.navi.R.id.exit_navi_tv)
-        hideViewIfPresent(com.amap.api.navi.R.id.exit_navigation_land)
-        hideViewIfPresent(com.amap.api.navi.R.id.exit_navigation_portrait)
-        hideViewIfPresent(com.amap.api.navi.R.id.exit_navigation_sim)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_title_btn_goback)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_exit_left)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_newRoad_exit_collapsed)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_nextRoad_exit_collapsed)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_por_nextRoad_exit_expand)
-        hideViewIfPresent(com.amap.api.navi.R.id.autonavi_continue_navi)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_naviinfo_land_navi_continue)
-        // The secondary dashboard does not need AMap's telemetry speedometer.
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_navi_speed)
-        hideViewIfPresent(com.amap.api.navi.R.id.navi_sdk_lbs_navi_speed)
-        hideViewIfPresent(com.amap.api.navi.R.id.autonavi_speed_mode)
-        hideViewIfPresent(com.amap.api.navi.R.id.autonavi_speed_click_frame)
-        hideViewIfPresent(com.amap.api.navi.R.id.sim_speed)
-        shrinkIntersectionView()
-        scaleOfficialNaviInfoPanels()
-
         val map = runCatching { naviView.map }.getOrNull() ?: return
         val uiSettings = map.uiSettings
         uiSettings.isZoomControlsEnabled = false
