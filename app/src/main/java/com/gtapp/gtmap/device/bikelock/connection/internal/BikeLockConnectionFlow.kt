@@ -47,6 +47,14 @@ internal fun BikeLockCoordinator.connect(
     fastConnect: Boolean = fromReconnect,
     persistLegacy: Boolean = legacyPersistenceEnabled,
     vehicleId: String? = null,
+    /**
+     * true = 正常车控连接：鉴权后查询一次整车状态，确认链路可用，并启动状态轮询/身份刷新。
+     * false = OTA 专用（[connectForOta]）：只做 GATT 连接 + App 级鉴权，不查询整车状态，
+     * 也不启动轮询。台架上的模组或未装配整车的车锁可能没有状态回执，不能因此判连接失败。
+     */
+    probeVehicleState: Boolean = true,
+    /** 连接失败后是否自动进入重连循环；OTA 由用户显式操作，失败即止，不后台死循环。 */
+    automaticReconnect: Boolean = true,
 ) {
     if (!initialized || device.profile == BikeLockProfile.UNSUPPORTED) {
         _state.value = _state.value.copy(
@@ -194,12 +202,19 @@ internal fun BikeLockCoordinator.connect(
             )
             lastHealthyResponseAt = SystemClock.elapsedRealtime()
             consecutiveHealthFailures = 0
-            val healthy = refreshVehicleStateInternal(trackConnectionHealth = false) || run {
-                delay(120L)
-                refreshVehicleStateInternal(trackConnectionHealth = false)
-            }
-            if (!healthy) {
-                throw BikeLockGattException("PROTOCOL_NO_RESPONSE", "车锁已建立蓝牙连接，但没有回复状态查询")
+            if (probeVehicleState) {
+                val healthy = refreshVehicleStateInternal(trackConnectionHealth = false) || run {
+                    delay(120L)
+                    refreshVehicleStateInternal(trackConnectionHealth = false)
+                }
+                if (!healthy) {
+                    throw BikeLockGattException("PROTOCOL_NO_RESPONSE", "车锁已建立蓝牙连接，但没有回复状态查询")
+                }
+            } else {
+                GtLog.i(
+                    FLOW_TAG,
+                    "OTA 模式连接：App 级鉴权已完成，跳过整车状态探询/轮询 address=${device.address}"
+                )
             }
 
             val connectedAt = System.currentTimeMillis()
@@ -219,8 +234,8 @@ internal fun BikeLockCoordinator.connect(
                 isReconnecting = false,
                 reconnectAttempt = 0
             )
-            startVehicleStateMonitor(saved.address)
-            if (!saved.hasConfirmedIdentity()) scheduleIdentityRefresh(device.address, persistLegacy)
+            if (probeVehicleState) startVehicleStateMonitor(saved.address)
+            if (probeVehicleState && !saved.hasConfirmedIdentity()) scheduleIdentityRefresh(device.address, persistLegacy)
         }.onFailure { error ->
             if (generation != connectionGeneration || error is kotlinx.coroutines.CancellationException) {
                 return@onFailure
@@ -238,13 +253,37 @@ internal fun BikeLockCoordinator.connect(
                 error = readableConnectionError(error),
                 isRefreshingIdentity = false,
                 isRefreshingVehicleState = false,
-                isReconnecting = true,
-                reconnectAttempt = reconnectAttempt + 1
+                isReconnecting = automaticReconnect,
+                reconnectAttempt = if (automaticReconnect) reconnectAttempt + 1 else 0
             )
-            savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
-                ?.let(::scheduleReconnect)
+            if (automaticReconnect) {
+                savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
+                    ?.let(::scheduleReconnect)
+            }
         }
     }
+}
+
+/**
+ * OTA 专用连接入口：**完全复用**「无配对控车」的既有实现。
+ *
+ * 与车控连接走同一条 `connect()`：同一套 GATT 建立/服务发现/NUS 通知，同样发送
+ * `BikeLockProtocol.authenticationFrames()` 的静态 + 动态 HOTP 鉴权帧（免系统配对/Bond）。
+ * 差别只有两点，且都只影响 OTA：
+ * - 不查询整车状态（台架模组可能没有整车状态回执）；
+ * - 失败不自动重连（OTA 由用户显式触发，失败即返回日志）。
+ *
+ * 连接成功后 Coordinator 处于 Ready，OTA 再通过 `beginOtaLease` 独占这条已认证会话。
+ */
+internal fun BikeLockCoordinator.connectForOta(device: BikeLockDevice) {
+    connect(
+        device = device,
+        requireBond = false,
+        useSystemConnectionAuthentication = false,
+        persistLegacy = false,
+        probeVehicleState = false,
+        automaticReconnect = false,
+    )
 }
 
 internal suspend fun BikeLockCoordinator.readDeviceIdentityWithRetries(

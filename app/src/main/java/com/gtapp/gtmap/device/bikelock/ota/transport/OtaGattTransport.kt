@@ -17,10 +17,10 @@ import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaNotification
 
 interface OtaGattTransport {
 
-    /** 当前链路是否还可写（LEASE 模式=App 车控会话，SCAN 模式=独立 GATT）。 */
+    /** 当前链路是否还可写（即 App 无配对控车的已认证会话是否仍在线）。 */
     val isConnected: Boolean
 
-    /** 释放传输资源（LEASE 模式只摘监听，不关闭 App 的 GATT 会话）。 */
+    /** 释放传输资源（只摘监听，不关闭 App 的 GATT 会话——会话归 Coordinator 所有）。 */
     fun close()
 
     /** 请求 MTU 并返回实际协商值；低于 131 时状态机直接失败（不拆包）。 */

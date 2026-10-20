@@ -1,7 +1,9 @@
 # 14 · 车锁 BLE 模组 OTA（NS-IUS DFU）移植
 
-> 建立：2026-10-20。状态：**代码完成，待真机测试**（M0~M3.5；入口：应用全局设置 → 蓝牙高级选项）。
-> **模式：车厂工具** —— 独立扫描/连接，不需要鉴权、配对、系统连接或车库；旧 Uniapp 工具同款行为。
+> 建立：2026-10-20。状态：**代码完成，待真机测试**（M0~M3.6；入口：应用全局设置 → 蓝牙高级选项）。
+> **连接定案（M3.6）**：OTA 连接**只复用 App 现成的「无配对控车」**（`BikeLockCoordinator.connectForOta`，
+> 同一套 GATT + 静态/动态 HOTP），不自己连、不自己鉴权；扫描仍保留旧工具过滤（`DEV-`/RSSI≥-70/4.8s TTL）。
+> 免系统配对/Bond，也不要求设备在车库。
 > 分支：`feature/ble-ota`（基线 commit `4483db9`，tag `checkpoint-ble-ota-baseline`，起点即 `refactor/baseline`）。
 > 相关文档：`docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
 > `docs/2026-10-20_车锁BLE模组OTA_实施记录.md`（实现日志）、`docs/_bikelock_ota_analysis/`（原始证据笔记）。
@@ -80,30 +82,31 @@ device/bikelock/ota/
   protocol/   OtaCrc32.kt  OtaProtocol.kt  OtaNotification.kt   ← M0 ✅
   packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0 ✅
   engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2 ✅
-  transport/  OtaGattTransport.kt（接口） + BikeLockOtaTransport.kt（会话复用，M1）
-              + OtaStandaloneTransport.kt（车厂模式：独立 GATT，当前使用）
-  OtaScanner.kt（独立扫描，当前使用）
-  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3/M3.5 ✅
+  transport/  OtaGattTransport.kt（接口） + BikeLockOtaTransport.kt（复用已认证会话）
+  OtaScanner.kt（扫描列表，沿用旧工具过滤）
+  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3/M3.6 ✅
 feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入口：应用全局设置 → 蓝牙高级选项）
 ```
 
-- 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ `01a5d49`（M1）→ `3a81900`（M3）→ M3.5 提交。
+- 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ `01a5d49`（M1）→ `3a81900`（M3）→ M3.5 → M3.6。
 - 单测：`:app:testDebugUnitTest` **95 个全绿**（OTA 43 个 + 既有 52 个；真实包回归需设 `GT_OTA_TEST_PACKAGE`）。
-- M1 给既有栈加的能力（保留；**当前 OTA 页面已不依赖**，因为改成车厂独立模式）：
+- M1 给既有栈加的能力（全部在用）：
   - `BikeLockGattClient.Session`：`findService/rediscoverServices/requestMtu/writeRaw/enableNotifications/onCharacteristicNotification`；
-  - `BikeLockCoordinator`：`OtaLease` 与租约闸门（当前无调用方，保留备用）；
+  - `BikeLockCoordinator`：`OtaLease` 与租约闸门、`connectForOta`（OTA 专用连接入口）；
   - 通知隔离：只有 NUS 通知进业务 `Channel`，DFU ack 走 `onCharacteristicNotification`。
   **全仓原本没有 BLE MTU 协商**（默认 23/20B），M1 补上了 `requestMtu`。
-- 车厂模式（M3.5，当前生效）：
+- 连接定案（M3.6，当前生效）——**只复用无配对控车，不自建连接**：
   - **设备过滤对齐旧工具**：名称必须 `DEV-` 开头、RSSI ≥ -70dBm、约 4.8s 未再广播即移除；
     不加 16-bit service filter（旧工具 1521 过滤会漏自定义 128-bit NUS 服务）；
-  - **免配对/无系统连接**：直接 connectGatt，不 createBond、不要求车库/已连接。
-  - **但 DFU 需要 App 级认证**（旧工具 `sendKey`）：连接后先经 NUS 发 `05 00 01 ... 0a`（静态+动态 HOTP），再 MTU/DFU；APP_CONNECTED 模式复用已认证会话。
-  - **连接来源优先级**：App 已配对且已连接 -> 不扫描，直接显示 当前已连接设备：... 并用租约独占现有 GATT；未连接才显示扫描列表。
-  - `OtaScanner` 独立扫描（name 为空/超 -90dBm 过滤；`DEV-`/`CAR-`/`YAKA-` 优先排序）；
-  - `OtaStandaloneTransport` 自己 `connectGatt` → 发现 NS-IUS → MTU 131 → 订阅 CC；
-    **不做 NUS 鉴权、不要求 bond、不要求车库**；
-  - 若 App 恰好连着车锁，连接前先 `BikeLockCoordinator.disconnect()` 释放 GATT。
+  - 点设备 → `BikeLockCoordinator.connectForOta(BikeLockDevice)` → 既有 `connect(requireBond=false)`：
+    同一套 GATT、服务发现、NUS 通知、`BikeLockProtocol.authenticationFrames()` 静态+动态 HOTP；
+    仅 OTA 专属差异：`probeVehicleState=false`（不查整车状态、不启轮询/身份刷新）、
+    `automaticReconnect=false`（失败即报错，不后台死循环）；
+  - 连接就绪（Coordinator `Ready`）→ 页面显示 **当前已连接设备：<name>（<address>）** →
+    `beginOtaLease` 独占这条已认证会话 → `BikeLockOtaTransport` → 8 步 DFU；
+  - **已删 `OtaStandaloneTransport.kt`**：自写 `connectGatt` + 手写 `authenticate()` 实测"设备未响应鉴权帧"，
+    设备要的是完整车控握手序列，不是孤立一帧；
+  - 升级结束 `endOtaLease` 恢复车控；`0x07` 后按预期复位延迟 5s 重连。
 
 ## 4.5 版本查询 / 固件包（移植必须知道的补充）
 

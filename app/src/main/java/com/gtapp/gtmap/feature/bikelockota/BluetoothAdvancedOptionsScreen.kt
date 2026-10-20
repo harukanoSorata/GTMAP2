@@ -1,8 +1,10 @@
 /**
  * 「蓝牙高级选项」页：车锁 BLE 模组固件升级（NS-IUS DFU）+ 运行日志。
  *
- * 这是**车厂工具模式**：自己扫描附近 BLE 设备 → 选中 → 直接连接 → OTA。
- * 不需要设备已保存/已配对/在车库，也不需要 App 的车控连接。
+ * 连接**复用 App 现成的「无配对控车」连接**（同一套 GATT + 静态/动态 HOTP 鉴权，
+ * 不需要系统配对/Bond）：已连上就直接显示"当前已连接设备"；没连上就扫描
+ * （DEV- 前缀 / RSSI ≥ -70）选中设备，依然由那套车控连接完成鉴权，再独占该会话升级。
+ * 不要求设备在车库内，也不需要云端记录。
  *
  * 边界：Compose/UI feature；OTA 逻辑全部在 `device/bikelock/ota`。
  * 与 App/仪表 HTTP OTA（`com.gtapp.gtmap.ota` / 高级设置里的「OTA 升级」）**不是同一件事**。
@@ -110,7 +112,7 @@ internal fun BluetoothAdvancedOptionsScreen(
                 )
                 Text(
                     text = "仅用于升级车锁内的蓝牙模组固件（国民 N32WB03x / NS-IUS）。" +
-                        "本工具不依赖车库/配对/鉴权：靠近设备即可扫描、选中、直接升级。" +
+                        "连接复用 App 的无配对控车实现：App 级 HOTP 鉴权，不需要系统配对/Bond。" +
                         "升级期间保持车辆上电、手机靠近，切勿断开蓝牙或退出应用。",
                     color = subtitleColor,
                     fontSize = 12.sp,
@@ -122,7 +124,7 @@ internal fun BluetoothAdvancedOptionsScreen(
             // ---------------- 目标设备 ----------------
             HtmlCard(darkMode = darkMode) {
                 if (otaState.connectionMode == OtaConnectionMode.APP_CONNECTED) {
-                    // 已配对且已连接：不让用户选择，直接显示当前设备。
+                    // 无配对控车已连上：不让用户选择，直接显示当前设备。
                     SectionTitle(text = "当前已连接设备")
                     Column(
                         modifier = Modifier
@@ -191,9 +193,7 @@ internal fun BluetoothAdvancedOptionsScreen(
                         }
                     }
 
-                    if (otaState.connectionMode == OtaConnectionMode.SCANNED &&
-                        otaState.connectedDeviceAddress != null
-                    ) {
+                    if (otaState.stage == OtaStage.CONNECTING) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -205,28 +205,32 @@ internal fun BluetoothAdvancedOptionsScreen(
                                 .padding(12.dp),
                         ) {
                             Text(
-                                text = "已连接：${otaState.connectedDeviceName ?: "未知设备"}",
-                                color = Color(0xFF16A34A),
+                                text = "正在建立无配对控车连接…",
+                                color = HtmlReplicaColors.Primary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${otaState.connectedDeviceAddress} · MTU=${otaState.mtu} · DFU 特征 OK",
+                                text = "复用 App 车控连接：GATT → 静态握手 → 动态 HOTP（免系统配对/Bond）",
+                                color = subtitleColor,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                            Text(
+                                text = otaState.stepText,
                                 color = subtitleColor,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 modifier = Modifier.padding(top = 2.dp),
                             )
-                            OutlinedButton(
-                                onClick = { OtaCoordinator.disconnectDevice() },
-                                enabled = !otaState.isBusy,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.padding(top = 8.dp),
-                            ) {
-                                Text("断开设备", fontSize = 12.sp)
-                            }
                         }
                     } else {
+                        Text(
+                            text = "未连接车锁：扫描后选中设备，连接复用 App 的无配对控车实现，鉴权成功后即可升级。",
+                            color = subtitleColor,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
                         DeviceScanList(
                             devices = otaState.devices,
                             scanning = otaState.scanning,
