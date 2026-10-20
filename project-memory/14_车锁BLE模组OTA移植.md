@@ -1,11 +1,12 @@
 # 14 · 车锁 BLE 模组 OTA（NS-IUS DFU）移植
 
-> 建立：2026-10-20。状态：**代码完成，待真机测试**（M0~M3.6；入口：应用全局设置 → 蓝牙高级选项）。
+> 建立：2026-10-20。状态：**真机升级成功并验收**（用户 2026-10-20 18:38「可以了」；M0~M5 完成）。
 > **连接定案（M3.6）**：OTA 连接**只复用 App 现成的「无配对控车」**（`BikeLockCoordinator.connectForOta`，
 > 同一套 GATT + 静态/动态 HOTP），不自己连、不自己鉴权；扫描仍保留旧工具过滤（`DEV-`/RSSI≥-70/4.8s TTL）。
-> 免系统配对/Bond，也不要求设备在车库。
+> 免系统配对/Bond，也不要求设备在车库。旧 `OtaStandaloneTransport` 已删除。
 > 分支：`feature/ble-ota`（基线 commit `4483db9`，tag `checkpoint-ble-ota-baseline`，起点即 `refactor/baseline`）。
-> 相关文档：`docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
+> 相关文档：`docs/2026-10-20_车锁BLE模组OTA_成功记录.md`（**真机成功验收**）、
+> `docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
 > `docs/2026-10-20_车锁BLE模组OTA_实施记录.md`（实现日志）、`docs/_bikelock_ota_analysis/`（原始证据笔记）。
 
 ## 0. 一句话
@@ -83,13 +84,14 @@ device/bikelock/ota/
   packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0 ✅
   engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2 ✅
   transport/  OtaGattTransport.kt（接口） + BikeLockOtaTransport.kt（复用已认证会话）
+  batch/      OtaBatchHistory.kt（记录+判重+TSV 编解码） OtaBatchStore.kt（原子落盘）  ← M6 ✅
   OtaScanner.kt（扫描列表，沿用旧工具过滤）
-  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3/M3.6 ✅
+  OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3/M3.6/M6 ✅
 feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入口：应用全局设置 → 蓝牙高级选项）
 ```
 
 - 已提交：`4483db9`（基线）→ `2ec7c8f`（M0）→ `3f2289c`（改名+M2）→ `01a5d49`（M1）→ `3a81900`（M3）→ M3.5 → M3.6。
-- 单测：`:app:testDebugUnitTest` **95 个全绿**（OTA 43 个 + 既有 52 个；真实包回归需设 `GT_OTA_TEST_PACKAGE`）。
+- 单测：`:app:testDebugUnitTest` **102 个全绿**（OTA 43 + 批量记录 7 + 既有 52；真实包回归需设 `GT_OTA_TEST_PACKAGE`）。
 - M1 给既有栈加的能力（全部在用）：
   - `BikeLockGattClient.Session`：`findService/rediscoverServices/requestMtu/writeRaw/enableNotifications/onCharacteristicNotification`；
   - `BikeLockCoordinator`：`OtaLease` 与租约闸门、`connectForOta`（OTA 专用连接入口）；
@@ -107,6 +109,15 @@ feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入�
   - **已删 `OtaStandaloneTransport.kt`**：自写 `connectGatt` + 手写 `authenticate()` 实测"设备未响应鉴权帧"，
     设备要的是完整车控握手序列，不是孤立一帧；
   - 升级结束 `endOtaLease` 恢复车控；`0x07` 后按预期复位延迟 5s 重连。
+
+- 批量循环（M6，产线 200~300 台；文档 `docs/2026-10-20_车锁BLE模组OTA_批量循环与记录.md`）：
+  - 两个开关：**自动循环 OTA**（自动扫描→抓取→刷入→记录→下一台）+ **每台人工确认**（刷前弹窗
+    确认/跳过/停止循环）；
+  - **60 秒内扫不到下一台就中止自动升级**（工位电源座子有限，工人刷完拔掉插下一台，需重新打开开关）；
+  - 记录落 `filesDir/ota_batch_history.tsv`（原子写），判重 = **MAC + 固件包 SHA-256** 且必须是成功记录；
+    换新包允许重刷；失败记录不跳过；界面有"本批成功/失败/跳过 + 已记录 + 最近 8 条 + 清空"；
+  - 失败自动重试 1 次；本轮放弃的设备本轮不再抓；连续 3 台失败自动暂停；人工确认 5 分钟超时按跳过；
+    离开页面自动停止循环；循环中禁止换包/手动连接/清空记录。
 
 ## 4.5 版本查询 / 固件包（移植必须知道的补充）
 

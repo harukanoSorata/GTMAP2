@@ -137,17 +137,12 @@ internal fun AppGlobalSettingsScreenReplica(
                     Column(
                         modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
                     ) {
+                        // 用户要求：入口按钮下面不要注解，说明只放代码注释（见 BluetoothAdvancedOptionsScreen 的 KDoc）。
                         Text(
                             text = "蓝牙高级选项",
                             color = textColor,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "车锁蓝牙模组固件升级（OTA）与运行日志",
-                            color = subtitleColor,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                     Icon(

@@ -1,10 +1,14 @@
 /**
  * 「蓝牙高级选项」页：车锁 BLE 模组固件升级（NS-IUS DFU）+ 运行日志。
  *
- * 连接**复用 App 现成的「无配对控车」连接**（同一套 GATT + 静态/动态 HOTP 鉴权，
- * 不需要系统配对/Bond）：已连上就直接显示"当前已连接设备"；没连上就扫描
- * （DEV- 前缀 / RSSI ≥ -70）选中设备，依然由那套车控连接完成鉴权，再独占该会话升级。
- * 不要求设备在车库内，也不需要云端记录。
+ * 设计约定（2026-10-20 用户要求）：
+ * - 页面只留可操作控件与日志，**不再在 UI 上写说明性注解**；说明统一放在本文件的 KDoc/行内注释里；
+ * - 整个页面只有**一张大卡片**：设备 / 固件包 / 操作 / 日志都在这张卡片里；
+ *   以后新增其它高级蓝牙功能时，直接往这张大卡片里加分节，不再拆成一堆小卡片。
+ *
+ * 连接**复用 App 现成的「无配对控车」连接**（同一套 GATT + 静态/动态 HOTP 鉴权，不需要系统配对/Bond）：
+ * 已连上就直接显示"当前已连接设备"；没连上就扫描（DEV- 前缀 / RSSI ≥ -70）选中设备，依然由那套车控
+ * 连接完成鉴权，再独占该会话升级。不要求设备在车库内，也不需要云端记录。
  *
  * 边界：Compose/UI feature；OTA 逻辑全部在 `device/bikelock/ota`。
  * 与 App/仪表 HTTP OTA（`com.gtapp.gtmap.ota` / 高级设置里的「OTA 升级」）**不是同一件事**。
@@ -37,6 +41,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,10 +65,16 @@ import com.gtapp.gtmap.device.bikelock.ota.OtaConnectionMode
 import com.gtapp.gtmap.device.bikelock.ota.OtaCoordinator
 import com.gtapp.gtmap.device.bikelock.ota.OtaScanDevice
 import com.gtapp.gtmap.device.bikelock.ota.OtaStage
+import com.gtapp.gtmap.device.bikelock.ota.OtaUiState
+import com.gtapp.gtmap.device.bikelock.ota.batch.OtaBatchOutcome
+import com.gtapp.gtmap.device.bikelock.ota.batch.OtaBatchRecord
 import com.gtapp.gtmap.ui.component.FullScreenPanel
 import com.gtapp.gtmap.ui.component.HtmlCard
 import com.gtapp.gtmap.ui.component.SectionTitle
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun BluetoothAdvancedOptionsScreen(
@@ -100,288 +112,42 @@ internal fun BluetoothAdvancedOptionsScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // ---------------- 风险提示 ----------------
+            // 整页只有这一张大卡片；以后的高级蓝牙功能继续往这里加分节即可。
             HtmlCard(darkMode = darkMode) {
-                Text(
-                    text = "车锁蓝牙模组固件升级（OTA · 车厂工具）",
-                    color = textColor,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "仅用于升级车锁内的蓝牙模组固件（国民 N32WB03x / NS-IUS）。" +
-                        "连接复用 App 的无配对控车实现：App 级 HOTP 鉴权，不需要系统配对/Bond。" +
-                        "升级期间保持车辆上电、手机靠近，切勿断开蓝牙或退出应用。",
-                    color = subtitleColor,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-
-            // ---------------- 目标设备 ----------------
-            HtmlCard(darkMode = darkMode) {
-                if (otaState.connectionMode == OtaConnectionMode.APP_CONNECTED) {
-                    // 无配对控车已连上：不让用户选择，直接显示当前设备。
-                    SectionTitle(text = "当前已连接设备")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .background(
-                                if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6),
-                                RoundedCornerShape(12.dp),
-                            )
-                            .padding(12.dp),
-                    ) {
-                        Text(
-                            text = "当前已连接设备：${otaState.connectedDeviceName ?: "未知设备"}",
-                            color = Color(0xFF16A34A),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = otaState.connectedDeviceAddress ?: "",
-                            color = subtitleColor,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                        Text(
-                            text = "已使用 App 车控连接，无需扫描/选择；升级时会自动独占该连接。",
-                            color = subtitleColor,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                } else {
-                    SectionTitle(text = "目标设备")
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Button(
-                            onClick = { OtaCoordinator.startScan() },
-                            enabled = !otaState.scanning && !otaState.isBusy,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = HtmlReplicaColors.Primary,
-                                contentColor = Color.White,
-                                disabledContainerColor = Color(0xFFE5E7EB),
-                                disabledContentColor = Color(0xFF9CA3AF),
-                            ),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = if (otaState.scanning) "扫描中…" else "扫描附近设备",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { OtaCoordinator.stopScan() },
-                            enabled = otaState.scanning,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        ) {
-                            Text("停止扫描", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                    }
-
-                    if (otaState.stage == OtaStage.CONNECTING) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp)
-                                .background(
-                                    if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6),
-                                    RoundedCornerShape(12.dp),
-                                )
-                                .padding(12.dp),
-                        ) {
-                            Text(
-                                text = "正在建立无配对控车连接…",
-                                color = HtmlReplicaColors.Primary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "复用 App 车控连接：GATT → 静态握手 → 动态 HOTP（免系统配对/Bond）",
-                                color = subtitleColor,
-                                fontSize = 11.sp,
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                            Text(
-                                text = otaState.stepText,
-                                color = subtitleColor,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "未连接车锁：扫描后选中设备，连接复用 App 的无配对控车实现，鉴权成功后即可升级。",
-                            color = subtitleColor,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
-                        DeviceScanList(
-                            devices = otaState.devices,
-                            scanning = otaState.scanning,
-                            darkMode = darkMode,
-                            subtitleColor = subtitleColor,
-                            onConnect = { device -> OtaCoordinator.connect(device.address, device.name) },
-                        )
-                    }
-                }
-            }
-
-            // ---------------- 固件包 ----------------
-            HtmlCard(darkMode = darkMode) {
-                SectionTitle(text = "固件包")
-                Text(
-                    text = otaState.packageName ?: "尚未选择固件包（zip：config.txt + dfu_setting.dat + 3 个 bin）",
-                    color = textColor,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                otaState.packageSummary?.let { summary ->
-                    Text(
-                        text = summary,
-                        color = subtitleColor,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    BatchSection(
+                        otaState = otaState,
+                        textColor = textColor,
+                        subtitleColor = subtitleColor,
+                    )
+                    DeviceSection(
+                        otaState = otaState,
+                        darkMode = darkMode,
+                        subtitleColor = subtitleColor,
+                    )
+                    PackageSection(
+                        otaState = otaState,
+                        subtitleColor = subtitleColor,
+                        textColor = textColor,
+                        onPickPackage = {
+                            runCatching {
+                                picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                            }
+                        },
+                    )
+                    ActionSection(
+                        otaState = otaState,
+                        darkMode = darkMode,
+                        textColor = textColor,
+                        onStart = { confirmStart = true },
+                        onCancel = { OtaCoordinator.cancel() },
+                    )
+                    LogSection(
+                        otaState = otaState,
+                        subtitleColor = subtitleColor,
                     )
                 }
-                otaState.packageSha256?.let { sha ->
-                    Text(
-                        text = "SHA-256：${sha.take(24)}…",
-                        color = subtitleColor,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Button(
-                    onClick = {
-                        runCatching {
-                            picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                        }
-                    },
-                    enabled = !otaState.isBusy,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = HtmlReplicaColors.Primary,
-                        contentColor = Color.White,
-                        disabledContainerColor = Color(0xFFD1D5DB),
-                        disabledContentColor = Color(0xFF6B7280),
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    Text("选择固件包（zip）", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // ---------------- 操作 ----------------
-            HtmlCard(darkMode = darkMode) {
-                SectionTitle(text = "操作")
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = { confirmStart = true },
-                        enabled = otaState.canStart,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFDC2626),
-                            contentColor = Color.White,
-                            disabledContainerColor = Color(0xFFE5E7EB),
-                            disabledContentColor = Color(0xFF9CA3AF),
-                        ),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    ) {
-                        Text("开始升级", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { OtaCoordinator.cancel() },
-                        enabled = otaState.isBusy,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                    ) {
-                        Text("取消升级", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                }
-
-                if (otaState.stage == OtaStage.RUNNING || otaState.stage == OtaStage.SUCCESS) {
-                    LinearProgressIndicator(
-                        progress = { otaState.progressPercent.coerceIn(0, 100) / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .height(6.dp),
-                        color = HtmlReplicaColors.Primary,
-                        trackColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFE5E7EB),
-                    )
-                }
-                if (otaState.stepText.isNotBlank()) {
-                    Text(
-                        text = "${otaState.stepText}  ${otaState.progressPercent}%",
-                        color = textColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-                otaState.error?.let { error ->
-                    Text(
-                        text = error,
-                        color = Color(0xFFDC2626),
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-                if (otaState.stage == OtaStage.SUCCESS) {
-                    Text(
-                        text = "升级完成：设备重启后可重新扫描连接查看版本。",
-                        color = Color(0xFF16A34A),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            }
-
-            // ---------------- 日志 ----------------
-            HtmlCard(darkMode = darkMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        SectionTitle(text = "运行日志")
-                    }
-                    TextButton(onClick = { OtaCoordinator.clearLogs() }) {
-                        Text("清空", fontSize = 12.sp, color = HtmlReplicaColors.Primary)
-                    }
-                }
-                OtaLogBox(
-                    logs = otaState.logs,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .height(240.dp),
-                )
             }
         }
     }
@@ -393,8 +159,7 @@ internal fun BluetoothAdvancedOptionsScreen(
             text = {
                 Text(
                     "目标：${otaState.connectedDeviceName ?: "—"}（${otaState.connectedDeviceAddress ?: "—"}）\n" +
-                        "升级期间请保持车辆上电、手机靠近车载蓝牙模组，不要断开蓝牙或退出应用。\n" +
-                        "升级失败会停留在旧固件，但需要重新开始。",
+                        "升级期间请勿断开蓝牙或退出应用。",
                 )
             },
             confirmButton = {
@@ -410,29 +175,297 @@ internal fun BluetoothAdvancedOptionsScreen(
             },
         )
     }
+
+    // 批量循环：「人工确认」开关打开时，每台刷入前停在这里等人工决定。
+    otaState.batchConfirmDevice?.let { device ->
+        AlertDialog(
+            onDismissRequest = { /* 必须显式选择：确认 / 跳过 / 停止循环 */ },
+            title = { Text("确认刷入这台设备？") },
+            text = {
+                Text(
+                    "${device.name}\n${device.address}\nRSSI ${device.rssi} dBm",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { OtaCoordinator.confirmBatchDevice() }) {
+                    Text("确认刷入", color = Color(0xFFDC2626), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { OtaCoordinator.skipBatchDevice() }) { Text("跳过") }
+                    TextButton(onClick = { OtaCoordinator.stopBatchLoop() }) { Text("停止循环") }
+                }
+            },
+        )
+    }
 }
 
+/**
+ * 目标设备：有「无配对控车」连接时只展示当前设备；没有连接时展示扫描/连接控件。
+ * 说明文字只放在代码注释里（用户要求 UI 不要注解）。
+ */
+@Composable
+private fun DeviceSection(
+    otaState: OtaUiState,
+    darkMode: Boolean,
+    subtitleColor: Color,
+) {
+    SectionTitle(text = "目标设备")
+    if (otaState.connectionMode == OtaConnectionMode.APP_CONNECTED) {
+        // 无配对控车已连上：不让用户选择，直接显示当前设备。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .background(
+                    if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6),
+                    RoundedCornerShape(12.dp),
+                )
+                .padding(12.dp),
+        ) {
+            Text(
+                text = "当前已连接设备：${otaState.connectedDeviceName ?: "未知设备"}",
+                color = Color(0xFF16A34A),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = otaState.connectedDeviceAddress ?: "",
+                color = subtitleColor,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        return
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Button(
+            onClick = { OtaCoordinator.startScan() },
+            enabled = !otaState.scanning && !otaState.isBusy,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = HtmlReplicaColors.Primary,
+                contentColor = Color.White,
+                disabledContainerColor = Color(0xFFE5E7EB),
+                disabledContentColor = Color(0xFF9CA3AF),
+            ),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = if (otaState.scanning) "扫描中…" else "扫描附近设备",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+        OutlinedButton(
+            onClick = { OtaCoordinator.stopScan() },
+            enabled = otaState.scanning,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            Text("停止扫描", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+
+    if (otaState.stage == OtaStage.CONNECTING) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .background(
+                    if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6),
+                    RoundedCornerShape(12.dp),
+                )
+                .padding(12.dp),
+        ) {
+            Text(
+                text = "正在连接…",
+                color = HtmlReplicaColors.Primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = otaState.stepText,
+                color = subtitleColor,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    } else {
+        DeviceScanList(
+            devices = otaState.devices,
+            darkMode = darkMode,
+            subtitleColor = subtitleColor,
+            onConnect = { device -> OtaCoordinator.connect(device.address, device.name) },
+        )
+    }
+}
+
+/** 固件包：zip（config.txt + dfu_setting.dat + 3 个 bin），解析/校验都在 OtaPackageParser。 */
+@Composable
+private fun PackageSection(
+    otaState: OtaUiState,
+    subtitleColor: Color,
+    textColor: Color,
+    onPickPackage: () -> Unit,
+) {
+    SectionTitle(text = "固件包")
+    Text(
+        text = otaState.packageName ?: "未选择固件包",
+        color = textColor,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    otaState.packageSummary?.let { summary ->
+        Text(
+            text = summary,
+            color = subtitleColor,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+    otaState.packageSha256?.let { sha ->
+        Text(
+            text = "SHA-256：${sha.take(24)}…",
+            color = subtitleColor,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+    Button(
+        onClick = onPickPackage,
+        enabled = !otaState.isBusy,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = HtmlReplicaColors.Primary,
+            contentColor = Color.White,
+            disabledContainerColor = Color(0xFFD1D5DB),
+            disabledContentColor = Color(0xFF6B7280),
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text("选择固件包（zip）", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** 操作：开始/取消升级 + 进度 + 结果。 */
+@Composable
+private fun ActionSection(
+    otaState: OtaUiState,
+    darkMode: Boolean,
+    textColor: Color,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    SectionTitle(text = "操作")
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Button(
+            onClick = onStart,
+            enabled = otaState.canStart,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFDC2626),
+                contentColor = Color.White,
+                disabledContainerColor = Color(0xFFE5E7EB),
+                disabledContentColor = Color(0xFF9CA3AF),
+            ),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            Text("开始升级", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        OutlinedButton(
+            onClick = onCancel,
+            enabled = otaState.isBusy,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        ) {
+            Text("取消升级", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+
+    if (otaState.stage == OtaStage.RUNNING || otaState.stage == OtaStage.SUCCESS) {
+        LinearProgressIndicator(
+            progress = { otaState.progressPercent.coerceIn(0, 100) / 100f },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .height(6.dp),
+            color = HtmlReplicaColors.Primary,
+            trackColor = if (darkMode) Color(0xFF1F2937) else Color(0xFFE5E7EB),
+        )
+    }
+    if (otaState.stepText.isNotBlank()) {
+        Text(
+            text = "${otaState.stepText}  ${otaState.progressPercent}%",
+            color = textColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+    otaState.error?.let { error ->
+        Text(
+            text = error,
+            color = Color(0xFFDC2626),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+/** 运行日志：GtLog 同步输出到 logcat 的 `BikeLockOta` 标签。 */
+@Composable
+private fun LogSection(
+    otaState: OtaUiState,
+    subtitleColor: Color,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            SectionTitle(text = "运行日志")
+        }
+        TextButton(onClick = { OtaCoordinator.clearLogs() }) {
+            Text("清空", fontSize = 12.sp, color = HtmlReplicaColors.Primary)
+        }
+    }
+    OtaLogBox(
+        logs = otaState.logs,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .height(240.dp),
+    )
+}
+
+/** 扫描结果列表：只展示设备名 / 地址 / RSSI，点击即用「无配对控车」连接。 */
 @Composable
 private fun DeviceScanList(
     devices: List<OtaScanDevice>,
-    scanning: Boolean,
     darkMode: Boolean,
     subtitleColor: Color,
     onConnect: (OtaScanDevice) -> Unit,
 ) {
-    if (devices.isEmpty()) {
-        Text(
-            text = if (scanning) {
-                "正在扫描附近设备…（只显示名称以 DEV- 开头、信号 ≥ -70dBm 的车锁；约 5 秒未再出现会自动移除）"
-            } else {
-                "点「扫描附近设备」查找可升级的车锁蓝牙模组（过滤规则与旧工具一致：DEV- 前缀 + 信号 ≥ -70dBm）"
-            },
-            color = subtitleColor,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(top = 10.dp),
-        )
-        return
-    }
+    if (devices.isEmpty()) return
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
@@ -518,3 +551,145 @@ private fun OtaLogBox(
         }
     }
 }
+
+
+/**
+ * 批量循环区（产线 200~300 台）：
+ * - 「自动循环 OTA」打开后自动「扫描 → 抓取 → 刷入 → 记录 → 下一台」；
+ *   **60 秒内扫不到下一台就中止**（电源座子有限，工人换好下一台后重新打开）；
+ * - 「每台人工确认」打开后，每台刷入前弹窗等人确认（确认 / 跳过 / 停止循环）；
+ * - 「刷入记录」落 App 私有目录：同 MAC + 同固件包 SHA 成功过会自动跳过（换新包可重刷）。
+ * 这里只放开关与状态，说明性文字按用户要求留在代码注释里，不写在 UI 上。
+ */
+@Composable
+private fun BatchSection(
+    otaState: OtaUiState,
+    textColor: Color,
+    subtitleColor: Color,
+) {
+    SectionTitle(text = "批量循环")
+    SwitchRow(
+        title = "自动循环 OTA",
+        checked = otaState.autoLoop,
+        enabled = otaState.autoLoop || (otaState.canAutoLoop && !otaState.isBusy),
+        textColor = textColor,
+        onCheckedChange = { OtaCoordinator.setAutoLoop(it) },
+    )
+    SwitchRow(
+        title = "每台人工确认",
+        checked = otaState.manualConfirm,
+        enabled = true,
+        textColor = textColor,
+        onCheckedChange = { OtaCoordinator.setManualConfirm(it) },
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+    ) {
+        val current = otaState.batchCurrentDevice?.takeIf { it.isNotBlank() }
+        Text(
+            text = "状态：${otaState.batchPhaseText}" + (current?.let { " · $it" } ?: ""),
+            color = if (otaState.autoLoop) HtmlReplicaColors.Primary else subtitleColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "本批：成功 ${otaState.batchSuccess} · 失败 ${otaState.batchFailed} · 跳过 ${otaState.batchSkipped}",
+            color = subtitleColor,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Text(
+            text = "已记录：成功 ${otaState.historySuccessCount} · 失败 ${otaState.historyFailedCount}",
+            color = subtitleColor,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+
+    if (otaState.history.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.weight(1f)) { SectionTitle(text = "刷入记录") }
+            TextButton(
+                onClick = { OtaCoordinator.clearBatchHistory() },
+                enabled = !otaState.autoLoop,
+            ) {
+                Text("清空记录", fontSize = 12.sp, color = HtmlReplicaColors.Primary)
+            }
+        }
+        Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            otaState.history.take(8).forEach { record ->
+                BatchHistoryRow(record = record, subtitleColor = subtitleColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean,
+    textColor: Color,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(checkedTrackColor = HtmlReplicaColors.Primary),
+        )
+    }
+}
+
+@Composable
+private fun BatchHistoryRow(
+    record: OtaBatchRecord,
+    subtitleColor: Color,
+) {
+    val success = record.outcome == OtaBatchOutcome.SUCCESS
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (success) "✔" else "✖",
+            color = if (success) Color(0xFF16A34A) else Color(0xFFDC2626),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "${batchTimeFormat.format(Date(record.timestampMillis))}  ${record.name}",
+            color = subtitleColor,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 6.dp),
+        )
+        Text(
+            text = record.address.takeLast(8),
+            color = subtitleColor,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+}
+
+private val batchTimeFormat = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
