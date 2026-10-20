@@ -125,6 +125,9 @@ object OtaCoordinator {
     /** 本次循环里重试后仍失败的地址：本轮不再自动抓取，避免死磕同一台。 */
     private val batchGaveUp = mutableSetOf<String>()
 
+    /** 用户在批量/单台模式里点了「当前设备 ✕ 取消」：这台按"跳过"处理（不记失败）。 */
+    private var manualCancelledAddress: String? = null
+
     fun initialize(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
@@ -348,6 +351,56 @@ object OtaCoordinator {
             )
         }
         appendLog("已断开设备（同时结束无配对控车连接）")
+    }
+
+    /**
+     * 当前设备卡片上的 ✕：连错设备时用它取消，然后手动换一台。
+     *
+     * - 单台模式：断开当前「无配对控车」连接，自动重新扫描，列表里手动选正确的设备；
+     * - 自动循环模式：取消当前这台的刷入/连接，**停止自动循环**，这台按"跳过"处理（不记失败），
+     *   同样自动重新扫描，方便人工挑设备；换好后可重新打开自动循环。
+     */
+    fun cancelCurrentDevice() {
+        val address = _state.value.connectedDeviceAddress
+            ?: BikeLockCoordinator.state.value.activeDevice?.address
+        val wasAuto = _state.value.autoLoop
+        manualCancelledAddress = address
+        appendLog(
+            if (wasAuto) "已取消当前设备：停止自动循环，可手动换一台" else "已取消当前设备：断开连接，可重新选择",
+        )
+        if (wasAuto) {
+            update { copy(autoLoop = false, batchPhase = OtaBatchPhase.PAUSED) }
+            pendingBatchDecision?.complete(OtaBatchDecision.SKIP)
+            pendingBatchDecision = null
+        }
+        activeSession?.cancel()
+        val transport = activeLeaseTransport
+        if (transport != null) {
+            activeLeaseTransport = null
+            transport.close()
+        }
+        runCatching { BikeLockCoordinator.endOtaLease(reconnect = false) }
+        runCatching { BikeLockCoordinator.disconnect() }
+        connectJob?.cancel()
+        connectJob = null
+        connectTargetAddress = null
+        lastBikeStatus = null
+        update {
+            copy(
+                connectionMode = OtaConnectionMode.NONE,
+                connectedDeviceName = null,
+                connectedDeviceAddress = null,
+                progressPercent = 0,
+                stage = if (hasPackage) OtaStage.PACKAGE_READY else OtaStage.IDLE,
+                stepText = "已取消当前设备，可手动选择",
+                batchCurrentDevice = null,
+                batchNotice = "已取消当前设备，可手动选择正确的设备" +
+                    if (wasAuto) "；换好后可重新打开自动循环" else "",
+                error = null,
+            )
+        }
+        // 取消后立刻把扫描列表拉起来，方便人工点正确的设备。
+        startScan()
     }
 
     // ------------------------------------------------------ 选包
@@ -689,6 +742,7 @@ object OtaCoordinator {
                         connectAndAwait(candidate.address, candidate.name, profile)
                     }.getOrDefault(false)
                     if (!connected) {
+                        if (manualCancelledAddress.equals(candidate.address, ignoreCase = true)) break
                         appendLog("连接失败：${BikeLockCoordinator.state.value.error ?: "设备未响应"}")
                         disconnectBatch()
                         delay(BATCH_RETRY_DELAY_MILLIS)
@@ -697,12 +751,24 @@ object OtaCoordinator {
                     setBatchPhase(OtaBatchPhase.FLASHING, candidate.name)
                     result = flashConnected(pkg, reconnectAfter = false, batchMode = true)
                     if (result is OtaResult.Success || result is OtaResult.NoUpdateNeeded) break
+                    if (manualCancelledAddress.equals(candidate.address, ignoreCase = true)) break
                     appendLog("刷入未成功（第 $attempt 次）")
                     disconnectBatch()
                     delay(BATCH_RETRY_DELAY_MILLIS)
                 }
 
-                // 4. 记录结果
+                // 4. 记录结果（人工 ✕ 取消的按"跳过"处理，不记失败）
+                val manuallyCancelled =
+                    manualCancelledAddress?.equals(candidate.address, ignoreCase = true) == true
+                if (manuallyCancelled) {
+                    manualCancelledAddress = null
+                    batchGaveUp.add(candidate.address)
+                    skippedCount += 1
+                    update { copy(batchSkipped = skippedCount, batchCurrentDevice = null) }
+                    appendLog("已取消 ${candidate.name}：本轮不再抓取，可手动选择正确的设备")
+                    disconnectBatch()
+                    break
+                }
                 val success = result is OtaResult.Success || result is OtaResult.NoUpdateNeeded
                 recordBatchOutcome(candidate, pkg, success, result)
                 disconnectBatch()

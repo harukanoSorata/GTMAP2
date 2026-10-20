@@ -215,7 +215,7 @@ private fun DeviceSection(
 ) {
     SectionTitle(text = "目标设备")
     if (otaState.connectionMode == OtaConnectionMode.APP_CONNECTED) {
-        // 无配对控车已连上：不让用户选择，直接显示当前设备。
+        // 无配对控车已连上：直接显示当前设备；右侧 ✕ 用于「连错了 → 取消 → 手动换一台」。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -226,19 +226,34 @@ private fun DeviceSection(
                 )
                 .padding(12.dp),
         ) {
-            Text(
-                text = "当前已连接设备：${otaState.connectedDeviceName ?: "未知设备"}",
-                color = Color(0xFF16A34A),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = otaState.connectedDeviceAddress ?: "",
-                color = subtitleColor,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "当前已连接设备：${otaState.connectedDeviceName ?: "未知设备"}",
+                        color = Color(0xFF16A34A),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = otaState.connectedDeviceAddress ?: "",
+                        color = subtitleColor,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
+                TextButton(
+                    onClick = { OtaCoordinator.cancelCurrentDevice() },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Text(
+                        text = "✕",
+                        color = Color(0xFFDC2626),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
         return
     }
