@@ -219,7 +219,12 @@ object OtaCoordinator {
                 failConnect("连接失败（设备未响应或距离过远）")
                 return@launch
             }
-            appendLog("GATT 已连接，协商 MTU…")
+            appendLog("GATT 已连接，先建立 App 级认证（免配对 HOTP，与旧 OTA 工具一致）…")
+            if (!transport.authenticate()) {
+                failConnect("认证失败（设备未响应鉴权帧）")
+                return@launch
+            }
+            appendLog("认证成功，协商 MTU…")
             val mtu = transport.ensureMtu(131)
             appendLog("实际 MTU = $mtu")
             if (mtu < 131) {
@@ -394,7 +399,7 @@ object OtaCoordinator {
             failBeforeStart("无法独占当前车锁连接，请回车控页确认已连接")
             return null
         }
-        appendLog("使用当前已连接设备：${_state.value.connectedDeviceName}（$address），已申请 OTA 独占")
+        appendLog("使用当前已连接设备：${_state.value.connectedDeviceName}（$address），已申请 OTA 独占（复用已认证车控连接）")
         val transport = BikeLockOtaTransport(session)
         activeLeaseTransport = transport
         val mtu = transport.ensureMtu(131)

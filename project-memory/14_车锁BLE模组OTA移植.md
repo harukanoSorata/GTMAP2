@@ -97,7 +97,8 @@ feature/bikelockota/  BluetoothAdvancedOptionsScreen.kt        ← M3 ✅（入�
 - 车厂模式（M3.5，当前生效）：
   - **设备过滤对齐旧工具**：名称必须 `DEV-` 开头、RSSI ≥ -70dBm、约 4.8s 未再广播即移除；
     不加 16-bit service filter（旧工具 1521 过滤会漏自定义 128-bit NUS 服务）；
-  - **免配对/无系统连接/无鉴权**：直接 connectGatt，不 createBond、不要求车库/已连接、不发 NUS 鉴权帧。
+  - **免配对/无系统连接**：直接 connectGatt，不 createBond、不要求车库/已连接。
+  - **但 DFU 需要 App 级认证**（旧工具 `sendKey`）：连接后先经 NUS 发 `05 00 01 ... 0a`（静态+动态 HOTP），再 MTU/DFU；APP_CONNECTED 模式复用已认证会话。
   - **连接来源优先级**：App 已配对且已连接 -> 不扫描，直接显示 当前已连接设备：... 并用租约独占现有 GATT；未连接才显示扫描列表。
   - `OtaScanner` 独立扫描（name 为空/超 -90dBm 过滤；`DEV-`/`CAR-`/`YAKA-` 优先排序）；
   - `OtaStandaloneTransport` 自己 `connectGatt` → 发现 NS-IUS → MTU 131 → 订阅 CC；

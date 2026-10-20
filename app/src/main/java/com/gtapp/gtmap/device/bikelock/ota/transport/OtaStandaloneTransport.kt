@@ -24,6 +24,8 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.gtapp.gtmap.core.GtLog
+import com.gtapp.gtmap.device.bikelock.connection.BikeLockProfile
+import com.gtapp.gtmap.device.bikelock.connection.BikeLockProtocol
 import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaNotification
 import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaProtocol
 import kotlinx.coroutines.CancellableContinuation
@@ -151,6 +153,76 @@ class OtaStandaloneTransport(
         } ?: false
         if (ok) ccSubscribed = true
         return ok
+    }
+
+    /**
+     * 旧 Uniapp OTA 工具同款前置步骤：在 NUS 通道发送鉴权帧，先建立 **App 级认证**
+     *（免系统配对、免 Bond），之后才允许 DFU。
+     *
+     * 旧工具 `CarDev.sendKey()` 发的是 `getKeyArray(6)`（8B 时间戳 + 4B HOTP，帧
+     * `05 00 01 … 0a`）；本工程等价实现为 `BikeLockProtocol.authenticationFrames(STATIC_THEN_DYNAMIC)`。
+     * 旧工具不校验回执，但**必须把这个帧发出去**；不发时设备侧会拒绝后续 OTA。
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun authenticate(): Boolean {
+        val current = gatt ?: return false
+        val nusService = current.services.orEmpty().firstOrNull { service ->
+            val normalized = service.uuid.toString().replace("-", "")
+            normalized.equals(BikeLockProtocol.SERVICE_UUID.replace("-", ""), ignoreCase = true) ||
+                normalized.startsWith("6E401521", ignoreCase = true)
+        } ?: run {
+            Log.w(TAG, "AUTH: 未找到 NUS 服务（${BikeLockProtocol.SERVICE_UUID}）")
+            return false
+        }
+        val writeChar = nusService.characteristics.orEmpty().firstOrNull {
+            it.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE or
+                BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        } ?: run {
+            Log.w(TAG, "AUTH: NUS 没有可写特征")
+            return false
+        }
+        nusService.characteristics.orEmpty().firstOrNull {
+            it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0
+        }?.let { notifyChar -> runCatching { enableNotify(notifyChar) } }
+
+        val frames = BikeLockProtocol.authenticationFrames(
+            profile = BikeLockProfile.STATIC_THEN_DYNAMIC,
+            epochMillis = System.currentTimeMillis(),
+            systemBonded = false,
+        )
+        frames.forEachIndexed { index, frame ->
+            Log.i(TAG, "AUTH[${index + 1}/${frames.size}] ${frame.toHex()}")
+            if (!write(writeChar, frame, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)) {
+                Log.w(TAG, "AUTH: 第 ${index + 1} 帧写入失败")
+                return false
+            }
+            delay(150L)
+        }
+        // 旧工具 sendKey 固定等 ~200ms 后认为成功；这里给足设备处理时间。
+        delay(300L)
+        Log.i(TAG, "AUTH: 鉴权帧已发送（免配对 HOTP）")
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun enableNotify(characteristic: BluetoothGattCharacteristic): Boolean {
+        val current = gatt ?: return false
+        if (!runCatching { current.setCharacteristicNotification(characteristic, true) }.getOrDefault(false)) {
+            return false
+        }
+        val descriptor = characteristic.getDescriptor(CLIENT_CONFIG_UUID) ?: return true
+        descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        return withTimeoutOrNull(2_000L) {
+            suspendCancellableCoroutine { continuation ->
+                pendingNotify = continuation
+                val started = runCatching { current.writeDescriptor(descriptor) }.getOrDefault(false)
+                if (!started) {
+                    pendingNotify = null
+                    if (continuation.isActive) continuation.resume(false)
+                }
+                continuation.invokeOnCancellation { synchronized(this) { pendingNotify = null } }
+            }
+        } ?: false
     }
 
     @SuppressLint("MissingPermission")
