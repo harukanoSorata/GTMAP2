@@ -1,6 +1,6 @@
 # 旧工具 OTA/DFU 协议与固件包格式考据笔记
 
-> 文件名沿用任务约定的 `goodix_dfu_protocol_notes.md`，但**核心结论是：这套 OTA 并不是汇顶（Goodix）GR5xx 的 DFU 协议，而是国民技术（Nationstech）N32WB03x 的 NS-IUS（Image Update Service）+ `ns_dfu_ble` 组件协议**。证据见第 2 节，可信度：**高**（设备端 C 源码 + 打包工具 + 真实固件包字节级吻合 + ECDSA 签名实测验证通过）。
+> 文件名沿用任务约定的 `ns_ius_protocol_notes.md`，但**核心结论是：这套 OTA 并不是汇顶（Goodix）GR5xx 的 DFU 协议，而是国民技术（Nationstech）N32WB03x 的 NS-IUS（Image Update Service）+ `ns_dfu_ble` 组件协议**。证据见第 2 节，可信度：**高**（设备端 C 源码 + 打包工具 + 真实固件包字节级吻合 + ECDSA 签名实测验证通过）。
 >
 > 适用范围：旧 UniApp 工具 `D:\gt_tool-20251010d\gt_tool\common\js\gmDFU.js`（以及更新版 `D:\GTproj\ota_APP\gt_tool187\common\js\gmDFU.js`）对 `JC187`/`GTMAP2` 这一代设备的 OTA。若 GTMAP2 实机芯片确实是 GR5xx，则本协议不适用，详见第 2.4 节的自查方法。
 >

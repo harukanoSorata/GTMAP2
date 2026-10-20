@@ -3,7 +3,7 @@
  *
  * 边界：BLE 模组 OTA 设备域；由 [OtaProtocol.parseNotification] 产出，供 OTA 状态机消费。
  */
-package com.gtapp.gtmap.device.ota.protocol
+package com.gtapp.gtmap.device.bikelock.ota.protocol
 
 /**
  * 一条 CC 特征通知。

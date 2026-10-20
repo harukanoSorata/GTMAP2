@@ -9,7 +9,7 @@
  * - 只认 5 个固定文件名（大小写不敏感、允许带目录前缀），其余条目忽略；
  * - 任一必需文件缺失、重复、结构非法都返回明确错误码，不做"尽力解析"。
  */
-package com.gtapp.gtmap.device.ota.packagefmt
+package com.gtapp.gtmap.device.bikelock.ota.packagefmt
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

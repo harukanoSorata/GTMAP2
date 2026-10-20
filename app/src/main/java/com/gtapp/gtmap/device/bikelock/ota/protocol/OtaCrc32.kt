@@ -13,7 +13,7 @@
  * - refin/refout = false
  * - xorout     = 0x00000000
  */
-package com.gtapp.gtmap.device.ota.protocol
+package com.gtapp.gtmap.device.bikelock.ota.protocol
 
 object OtaCrc32 {
 

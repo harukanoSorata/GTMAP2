@@ -1,7 +1,7 @@
-package com.gtapp.gtmap.device.ota
+package com.gtapp.gtmap.device.bikelock.ota
 
-import com.gtapp.gtmap.device.ota.protocol.OtaNotification
-import com.gtapp.gtmap.device.ota.protocol.OtaProtocol
+import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaNotification
+import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaProtocol
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

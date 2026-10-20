@@ -8,9 +8,9 @@
  * - `dfu_setting.dat`：116B = crc(4,小端) + 3×bank(16B,小端) + signature(64)
  * - `APP1.bin` / `APP2.bin` / `ImageUpdate.bin`：真实镜像
  */
-package com.gtapp.gtmap.device.ota.packagefmt
+package com.gtapp.gtmap.device.bikelock.ota.packagefmt
 
-import com.gtapp.gtmap.device.ota.protocol.OtaCrc32
+import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaCrc32
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

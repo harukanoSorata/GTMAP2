@@ -9,7 +9,7 @@
  * 帧来源（设备端参考实现）：
  * `...\Nationstech\ble_library\ns_library\dfu\ns_dfu_ble.c` 的 `ns_dfu_ble_handler_cc()`。
  */
-package com.gtapp.gtmap.device.ota.protocol
+package com.gtapp.gtmap.device.bikelock.ota.protocol
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

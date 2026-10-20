@@ -1,14 +1,15 @@
-# 14 · 蓝牙模组 OTA（NS-IUS DFU）移植
+# 14 · 车锁 BLE 模组 OTA（NS-IUS DFU）移植
 
-> 建立：2026-10-20。状态：**进行中**（M0 协议/包解析层）。
+> 建立：2026-10-20。状态：**进行中**（M0/M2 完成；M1 需要确认后动既有蓝牙栈）。
 > 分支：`feature/ble-ota`（基线 commit `4483db9`，tag `checkpoint-ble-ota-baseline`，起点即 `refactor/baseline`）。
-> 相关文档：`docs/2026-10-20_蓝牙OTA_旧版工具架构分析.md`、`docs/2026-10-20_蓝牙OTA_原生模块移植计划.md`、
-> `docs/2026-10-20_蓝牙OTA_实施记录.md`（实现日志）、`docs/_ota_analysis/`（原始证据笔记）。
+> 相关文档：`docs/2026-10-20_车锁BLE模组OTA_旧版工具架构分析.md`、`docs/2026-10-20_车锁BLE模组OTA_原生移植计划.md`、
+> `docs/2026-10-20_车锁BLE模组OTA_实施记录.md`（实现日志）、`docs/_bikelock_ota_analysis/`（原始证据笔记）。
 
 ## 0. 一句话
 
-在 App 内实现"蓝牙模组固件升级"，协议与旧 Uniapp 工具 `gt_tool` 逐字节兼容：
-国民技术 N32WB03x 的 **NS-IUS** DFU（GATT 服务 `11110001`）。**不是**汇顶 Goodix，别按 Goodix 查资料。
+在 App 内实现**车锁蓝牙模组**（国民技术 N32WB03x）的固件升级，协议与旧 Uniapp 工具 `gt_tool` 逐字节兼容：
+**NS-IUS** DFU（GATT 服务 `11110001`）。**不是**汇顶 Goodix；也**不是** App/仪表 HTTP OTA（根 `ota/`）或 TBOX 升级。
+代码统一在 `device/bikelock/ota/` 与 `feature/bikelockota/`。
 
 ## 1. 回退方式（随时可用）
 
@@ -74,19 +75,32 @@ APP1 `0x01004000/0x1C000`、APP2 `0x01020000/0x1C000`、ImageUpdate `0x0103C000/
 ## 4. 本仓库落点与状态
 
 ```text
-device/ota/
-  protocol/   OtaCrc32.kt  OtaProtocol.kt  OtaNotification.kt   ← M0（本次）
-  packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0（本次）
-  transport/  OtaGattTransport.kt  BikeLockOtaTransport.kt    ← M1
-  engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2
+device/bikelock/ota/
+  protocol/   OtaCrc32.kt  OtaProtocol.kt  OtaNotification.kt   ← M0 ✅
+  packagefmt/ OtaPackage.kt  OtaPackageParser.kt              ← M0 ✅
+  engine/     OtaStep.kt  OtaTimingConfig.kt  OtaProgress.kt  OtaSession.kt  ← M2 ✅
+  transport/  OtaGattTransport.kt（接口 ✅）  BikeLockOtaTransport.kt ← M1
   OtaCoordinator.kt  OtaPackageStore.kt  OtaUiState.kt        ← M3
-feature/ota/  FirmwareOtaScreen.kt …                          ← M3
+feature/bikelockota/  FirmwareOtaScreen.kt …                   ← M3
 ```
 
-现有栈改造（M1/M3，**高风险，需单独确认**）：
-`BikeLockGattClient.Session` 暴露 gatt / 新增 `requestMtu` / `discoverService(prefix)` / `writeRaw`；
-`BikeLockCoordinator` 增加 `beginOtaLease/endOtaLease`（停轮询、拒命令、屏蔽自动重连、预期重启）。
-**当前全仓没有 BLE MTU 协商**（默认 23/20B），这是第一堵墙。
+- 已提交：`2ec7c8f feat(ota): M0 ...`，以及随后的命名收口/M2 提交（`refactor(lockota)` / `feat(lockota): M2`）。
+- 单测：`com.gtapp.gtmap.device.bikelock.ota.*`，**43 个全绿**（含真实包回归，需设 `GT_OTA_TEST_PACKAGE`）。
+- 现有栈改造（M1/M3，**高风险，需单独确认**）：
+  `BikeLockGattClient.Session` 暴露 gatt / 新增 `requestMtu` / `discoverService(prefix)` / `writeRaw`；
+  `BikeLockCoordinator` 增加 `beginOtaLease/endOtaLease`（停轮询、拒命令、屏蔽自动重连、预期重启）。
+  **当前全仓没有 BLE MTU 协商**（默认 23/20B），这是第一堵墙。
+
+## 4.5 版本查询 / 固件包（移植必须知道的补充）
+
+- 版本查询 G3 起是串行三连 `0x10 → 0xa3 → 0xaa`，每条 3s 超时、0 重试、失败只记日志；L/G1/G2 只查 `0xa3`。
+- `0xaa` 回包解析：`L = array[2]`，前缀 `L-7` 字节 + 后 7 字节，用 `-` 拼接（`gmjs250213a` → `gmjs-250213a`）。
+  旧工具六代都有 bug：`queryCmd` 写到设备对象（漏 `.bleInfo`）→ `getHostVer` 固定 3s 超时。
+- **当前量产包** = `D:\GTproj\ota_APP\gt_tool187\static\firmware\JC187-250213a.zip`
+  （81,555B，SHA-256 `9EE84481…`；APP1 `0xb838/47160`、APP2 `0xb988/47496`、ImageUpdate `0x3fac/16300`）。
+  `dfu_setting.dat` 必须与 bin 同批替换；L 的 `unpackage/.../static/file` 是 2025-03 构建残留，不是量产包。
+- `dfuMode` 映射（nRF5/gmjs）在旧工具里是死代码，**不要移植**；`devInit(..., 50)` 的 `bleVer` 也无消费者。
+- `0x03` 的 `selection`：1=写 APP1、2=写 APP2、3=ImageUpdate、4=无需升级；**3/4 不是错误**。
 
 ## 5. 测试基准（已用 Python 独立复算）
 
@@ -103,6 +117,9 @@ feature/ota/  FirmwareOtaScreen.kt …                          ← M3
 
 ## 6. 下一步
 
-- M0：`OtaCrc32` / `OtaProtocol` / `OtaPackageParser` + 单测（当前正在做）。
-- M1：传输层（MTU 131、CC/RC、粘性通知）+ 真机 PREPARE 冒烟。
-- 之后按《移植计划》§10 里程碑推进；每个里程碑更新 `docs/2026-10-20_蓝牙OTA_实施记录.md` 并 commit。
+- ✅ M0：`OtaCrc32` / `OtaProtocol` / `OtaPackageParser` + 单测（31 个）。
+- ✅ M2：`OtaSession` 8 步状态机 + FakeTransport 单测（12 个）；`OtaGattTransport` 接口。
+- ⏳ M1（需确认后动既有栈）：`BikeLockGattClient` 加 `requestMtu/discoverService/writeRaw`；
+  `BikeLockCoordinator` 加 OTA 租约；`BikeLockOtaTransport` 实装；真机 PREPARE 冒烟。
+- ⏳ M3~M5：UI/入口/租约接线 → 实机联调/抓包 → 收口。
+- 每个里程碑更新 `docs/2026-10-20_车锁BLE模组OTA_实施记录.md` 并 commit（`feat(lockota): Mx ...`）。

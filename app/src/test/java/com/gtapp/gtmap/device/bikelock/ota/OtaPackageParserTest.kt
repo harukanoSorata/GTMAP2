@@ -1,9 +1,9 @@
-package com.gtapp.gtmap.device.ota
+package com.gtapp.gtmap.device.bikelock.ota
 
-import com.gtapp.gtmap.device.ota.packagefmt.OtaPackageError
-import com.gtapp.gtmap.device.ota.packagefmt.OtaPackageParser
-import com.gtapp.gtmap.device.ota.packagefmt.OtaParseResult
-import com.gtapp.gtmap.device.ota.protocol.OtaCrc32
+import com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaPackageError
+import com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaPackageParser
+import com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaParseResult
+import com.gtapp.gtmap.device.bikelock.ota.protocol.OtaCrc32
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -40,7 +40,7 @@ class OtaPackageParserTest {
         assertEquals(1, pkg.config.imageUpdateVersion)
         assertEquals(116, pkg.dfuSettingBytes.size)
         assertEquals(64, pkg.dfuSetting.signature.size)
-        assertTrue(pkg.validate() is com.gtapp.gtmap.device.ota.packagefmt.OtaPackageValidation.Ok)
+        assertTrue(pkg.validate() is com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaPackageValidation.Ok)
 
         assertArrayEquals(builder.app1, pkg.bytesForSelection(1))
         assertArrayEquals(builder.app2, pkg.bytesForSelection(2))
@@ -156,7 +156,7 @@ class OtaPackageParserTest {
         assertEquals(0x53EC7F43L, OtaCrc32.of(pkg.app2))
         assertEquals(0xD6292419L, OtaCrc32.of(pkg.imageUpdate))
         assertEquals(0xD8A133FDL, pkg.dfuSetting.crc32)
-        assertTrue(pkg.validate() is com.gtapp.gtmap.device.ota.packagefmt.OtaPackageValidation.Ok)
+        assertTrue(pkg.validate() is com.gtapp.gtmap.device.bikelock.ota.packagefmt.OtaPackageValidation.Ok)
     }
 
     /** 内存里构造一个自洽的固件包。 */

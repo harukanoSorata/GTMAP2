@@ -2,7 +2,7 @@
 
 > 用途：作为 GTMAP2「BLE OTA（DFU）移植」架构文档/代码评审的事实底稿。
 > 分析对象（下称 **L / 目标版本**）：`D:\gt_tool-20251010d\gt_tool`（只读，全程未修改）。
-> 唯一写入文件：本笔记（`docs\_ota_analysis\legacy_runtime_notes.md`）。
+> 唯一写入文件：本笔记（`docs\_bikelock_ota_analysis\legacy_runtime_notes.md`）。
 > 作者：legacy-runtime-analyst（task-1）；Lead 提供的背景断言已逐条复核，出入见 §4.5。
 > 方法：逐文件通读 + 精确行号 grep + `git diff --no-index` 跨代逐字节 diff；行号一律为**当前文件的物理行号**（源码为 CRLF，行号即编辑器行号）。
 

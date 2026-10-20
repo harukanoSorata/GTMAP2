@@ -9,8 +9,8 @@
 > 约束：只读勘察，不构建、不装 APK、不改现有源码。
 >
 > 同批产出（team task-1 / task-2，供交叉引用）：
-> - `docs/_ota_analysis/legacy_runtime_notes.md`：旧 Uniapp OTA 工具运行时行为 / 时序 / BUG 全集；
-> - `docs/_ota_analysis/goodix_dfu_protocol_notes.md`：Goodix DFU 协议与固件包格式考据（本文写作时该文件可能尚未落盘）。
+> - `docs/_bikelock_ota_analysis/legacy_runtime_notes.md`：旧 Uniapp OTA 工具运行时行为 / 时序 / BUG 全集；
+> - `docs/_bikelock_ota_analysis/ns_ius_protocol_notes.md`：Goodix DFU 协议与固件包格式考据（本文写作时该文件可能尚未落盘）。
 
 ---
 
