@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,8 @@ object OtaCoordinator {
     private const val TAG = "BikeLockOta"
     private const val MAX_LOG_LINES = 240
     private const val SCAN_TIMEOUT_MILLIS = 20_000L
+    /** 旧工具：40 次 × 120ms = 4.8s 未再广播即从列表移除。 */
+    private const val DEVICE_TTL_MILLIS = 4_800L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(OtaUiState())
@@ -88,20 +91,34 @@ object OtaCoordinator {
         appendLog("开始扫描附近蓝牙设备（${SCAN_TIMEOUT_MILLIS / 1000}s）")
         scanJob?.cancel()
         scanJob = scope.launch {
-            val found = LinkedHashMap<String, OtaScanDevice>()
+            // 旧工具：status=40 × 120ms tick ≈ 4.8s 未再广播就从列表移除。
+            val found = LinkedHashMap<String, Pair<OtaScanDevice, Long>>()
+            fun publish() {
+                val now = System.currentTimeMillis()
+                found.entries.removeAll { now - it.value.second > DEVICE_TTL_MILLIS }
+                val devices = found.values.map { it.first }.sortedByDescending { it.rssi }
+                update { copy(devices = devices) }
+            }
+            val pruner = launch {
+                while (isActive) {
+                    delay(500L)
+                    publish()
+                }
+            }
             try {
                 activeScanner.scan(SCAN_TIMEOUT_MILLIS).collect { device ->
-                    found[device.address] = device
-                    val sorted = found.values.sortedWith(
-                        compareByDescending<OtaScanDevice> { it.looksLikeLock }
-                            .thenByDescending { it.rssi },
-                    )
-                    update { copy(devices = sorted) }
+                    val isNew = found[device.address] == null
+                    found[device.address] = device to System.currentTimeMillis()
+                    if (isNew) {
+                        appendLog("发现设备：${device.name}（${device.address}）RSSI=${device.rssi}")
+                    }
+                    publish()
                 }
             } catch (t: Throwable) {
                 appendLog("扫描失败：${t.message}")
                 update { copy(error = "扫描失败：${t.message}") }
             } finally {
+                pruner.cancel()
                 update { copy(scanning = false) }
                 appendLog("扫描结束，共发现 ${found.size} 个设备")
             }
@@ -158,7 +175,7 @@ object OtaCoordinator {
                 failConnect("连接失败（设备未响应或距离过远）")
                 return@launch
             }
-            appendLog("GATT 已连接，协商 MTU…")
+            appendLog("GATT 已连接（免配对 / 无系统连接 / 不做 NUS 鉴权），协商 MTU…")
             val mtu = transport.ensureMtu(131)
             appendLog("实际 MTU = $mtu")
             if (mtu < 131) {

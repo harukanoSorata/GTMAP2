@@ -380,7 +380,11 @@ private fun DeviceScanList(
 ) {
     if (devices.isEmpty()) {
         Text(
-            text = if (scanning) "正在扫描附近设备…（15~20 秒）" else "点「扫描附近设备」查找可升级的车锁蓝牙模组",
+            text = if (scanning) {
+                "正在扫描附近设备…（只显示名称以 DEV- 开头、信号 ≥ -70dBm 的车锁；约 5 秒未再出现会自动移除）"
+            } else {
+                "点「扫描附近设备」查找可升级的车锁蓝牙模组（过滤规则与旧工具一致：DEV- 前缀 + 信号 ≥ -70dBm）"
+            },
             color = subtitleColor,
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 10.dp),
@@ -424,7 +428,7 @@ private fun DeviceScanList(
                     )
                 }
                 Text(
-                    text = if (device.looksLikeLock) "连接" else "连接",
+                    text = "连接",
                     color = HtmlReplicaColors.Primary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
