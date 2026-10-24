@@ -23,6 +23,15 @@ val amapApiKey: String = (project.findProperty("AMAP_API_KEY") as String?)
     ?: ""
 
 val resolvedAmapApiKey = if (amapApiKey.isBlank()) "MISSING_AMAP_API_KEY" else amapApiKey
+
+// 正式签名证书（keystore/ 已 gitignore）。debug 也用同一证书签名：
+// 高德 key 只认「包名 + 一个 SHA1」，调试包若用默认 debug 证书会报 1008。
+val signingPropsFile = rootProject.file("keystore/signing.properties")
+val signingProps = Properties().apply {
+    if (signingPropsFile.exists()) signingPropsFile.inputStream().use { load(it) }
+}
+val signingStoreFile = signingProps.getProperty("storeFile")?.let { rootProject.file("keystore/$it") }
+val hasReleaseSigning = signingStoreFile?.exists() == true
 val gtApiBaseUrl = (project.findProperty("GT_API_BASE_URL") as String?)
     ?: localProperties.getProperty("gt.api.base.url")
     ?: "http://124.222.196.154:8080"
@@ -56,6 +65,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = signingStoreFile
+                storePassword = signingProps.getProperty("storePassword")
+                keyAlias = signingProps.getProperty("keyAlias")
+                keyPassword = signingProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -63,6 +83,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
+        }
+        debug {
+            // 调试包与正式包使用同一签名，避免高德 key / 备案公钥对不上。
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
     compileOptions {

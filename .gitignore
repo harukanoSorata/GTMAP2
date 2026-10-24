@@ -68,3 +68,9 @@ gt_drive_esp32s3/
 app/libs/*.jar
 app/libs/*.aar
 app/_sdk_backup_v10/
+
+# Release keystore / signing secrets (never commit)
+/keystore/
+*.jks
+*.keystore
+signing.properties
