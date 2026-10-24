@@ -43,7 +43,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.gtapp.gtmap"
+        // 商店/备案使用的包名，与 iOS Bundle ID 保持一致；Kotlin 代码包名（namespace）保持不变。
+        applicationId = "com.gzjiechuang.tripcycle"
         minSdk = 24
         targetSdk = 35
         versionCode = appBuildCode
