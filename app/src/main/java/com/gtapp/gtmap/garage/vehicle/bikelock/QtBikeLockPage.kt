@@ -31,6 +31,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -190,15 +192,6 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
                     },
                 )
             }
-            if (coolingDown) {
-                Text(
-                    text = "发送处理中...",
-                    color = HtmlReplicaColors.Primary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp),
-                )
-            }
         }
     }
 }
@@ -237,6 +230,15 @@ private fun QtControlPanel(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val panelWidth = maxWidth
+            if (coolingDown) {
+                Text(
+                    text = "发送处理中...",
+                    color = HtmlReplicaColors.Primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 10.dp),
+                )
+            }
             val panelPadding = panelWidth * 0.0625f
             val buttonSize = panelWidth * 0.16f
             val bezelSize = panelWidth * 0.38f
@@ -372,9 +374,9 @@ private fun DrawScope.drawSoftShadow(radius: Float, offset: Offset, color: Color
 
 /**
  * 圆形动作按钮（1:1 复刻 HTML `.action-btn`）：
- * - 无描边；凸起 = 右下 `#D1D9E6` 柔和阴影 + 左上白色高光（6px 偏移 / 16px 模糊的比例）；
- * - 按下 = 缩放 0.96、外阴影消失、叠内阴影（内凹）+ 渐变反转；
- * - 冷却中：半透明且不可点。
+ * - 无描边；凸起 = 右下 `#D1D9E6` 柔和阴影 + 左上白色高光；
+ * - 按下 = 缩放 0.93 + 外阴影消失 + **双层内阴影**（左上压暗、右下提亮）+ 渐变变深；
+ * - 触控用 pointerInput 自己跟（clickable 在快速点击/disabled 时会丢 pressed，导致看不到凹陷）。
  */
 @Composable
 private fun QtRoundActionButton(
@@ -384,12 +386,13 @@ private fun QtRoundActionButton(
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val active = pressed && enabled
+    var touching by remember { mutableStateOf(false) }
+    var flash by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val active = enabled && (touching || flash)
     val scale by animateFloatAsState(
-        targetValue = if (active) 0.96f else 1f,
-        animationSpec = tween(110),
+        targetValue = if (active) 0.93f else 1f,
+        animationSpec = tween(90),
         label = "qtButtonScale",
     )
     Box(
@@ -402,45 +405,71 @@ private fun QtRoundActionButton(
             .drawBehind {
                 if (active) return@drawBehind
                 val r = size.toPx() / 2f
-                // 对应 CSS: 6px 6px 16px #d1d9e6（按按钮尺寸等比）
                 drawSoftShadow(r, Offset(r * 0.18f, r * 0.18f), ShadowDark, r * 0.45f)
-                // 对应 CSS: -6px -6px 16px #ffffff
                 drawSoftShadow(r, Offset(-r * 0.18f, -r * 0.18f), Color.White, r * 0.45f)
             }
             .clip(CircleShape)
             .background(
                 if (active) {
-                    Brush.linearGradient(listOf(Color(0xFFE1E8F2), Color(0xFFF8FAFD)))
+                    Brush.linearGradient(listOf(Color(0xFFD5DEEC), Color(0xFFEFF3F9)))
                 } else {
                     Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE6ECF5)))
                 },
             )
             .drawWithContent {
                 drawContent()
-                if (active) {
-                    val r = size.toPx() / 2f
-                    // 对应 CSS: inset 4px 4px 8px #d1d9e6（左上内阴影）
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.Transparent, Color(0x40506386)),
-                            center = center - Offset(r * 0.35f, r * 0.35f),
-                            radius = r * 1.6f,
-                        ),
-                        radius = r * 1.6f,
-                    )
-                }
+                if (active) drawInsetShadows(size.toPx() / 2f)
             }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClickLabel = label,
-                onClick = onClick,
-            ),
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        touching = true
+                        tryAwaitRelease()
+                        touching = false
+                    },
+                    onTap = {
+                        flash = true
+                        scope.launch {
+                            delay(160)
+                            flash = false
+                        }
+                        onClick()
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         content()
     }
+}
+
+/** 按下内凹：左上深色内阴影 + 右下白色内阴影（对应 CSS inset 双阴影）。 */
+private fun DrawScope.drawInsetShadows(r: Float) {
+    val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color(0x66506386).toArgb()
+        style = Paint.Style.STROKE
+        strokeWidth = r * 0.34f
+        maskFilter = BlurMaskFilter(r * 0.20f, BlurMaskFilter.Blur.NORMAL)
+    }
+    drawContext.canvas.nativeCanvas.drawCircle(
+        center.x + r * 0.10f,
+        center.y + r * 0.10f,
+        r * 0.90f,
+        dark,
+    )
+    val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color(0xCCFFFFFF).toArgb()
+        style = Paint.Style.STROKE
+        strokeWidth = r * 0.28f
+        maskFilter = BlurMaskFilter(r * 0.20f, BlurMaskFilter.Blur.NORMAL)
+    }
+    drawContext.canvas.nativeCanvas.drawCircle(
+        center.x - r * 0.10f,
+        center.y - r * 0.10f,
+        r * 0.90f,
+        light,
+    )
 }
 
 /** 中央表盘：外圈 bezel → LED 圈 → ENGINE START（精简版显示版本标）。 */
@@ -504,7 +533,7 @@ private fun QtEngineBezel(
     }
 }
 
-/** ENGINE START 按钮：未按下凸起、按下内凹 + 图标变蓝（与圆形按钮一致）。 */
+/** ENGINE START 按钮：未按下凸起、按下内凹（缩放 0.93 + 双层内阴影 + 渐变变深）。 */
 @Composable
 private fun QtEngineStartButton(
     size: Dp,
@@ -512,12 +541,13 @@ private fun QtEngineStartButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val active = pressed && enabled
+    var touching by remember { mutableStateOf(false) }
+    var flash by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val active = enabled && (touching || flash)
     val scale by animateFloatAsState(
-        targetValue = if (active) 0.96f else 1f,
-        animationSpec = tween(110),
+        targetValue = if (active) 0.93f else 1f,
+        animationSpec = tween(90),
         label = "qtEngineScale",
     )
     Box(
@@ -530,32 +560,33 @@ private fun QtEngineStartButton(
             .clip(CircleShape)
             .background(
                 if (active) {
-                    Brush.radialGradient(listOf(Color(0xFFE1E8F2), Color(0xFFEEF2F7), Color(0xFFD8E0EC)))
+                    Brush.radialGradient(listOf(Color(0xFFD5DEEC), Color(0xFFE3EAF4), Color(0xFFC7D3E3)))
                 } else {
                     Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF2F7), Color(0xFFDFE6F0)))
                 },
             )
             .drawWithContent {
                 drawContent()
-                if (active) {
-                    val r = size.toPx() / 2f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.Transparent, Color(0x40506386)),
-                            center = center - Offset(r * 0.3f, r * 0.3f),
-                            radius = r * 1.5f,
-                        ),
-                        radius = r * 1.5f,
-                    )
-                }
+                if (active) drawInsetShadows(size.toPx() / 2f)
             }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClickLabel = if (engineOn) "下电" else "上电",
-                onClick = onClick,
-            ),
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        touching = true
+                        tryAwaitRelease()
+                        touching = false
+                    },
+                    onTap = {
+                        flash = true
+                        scope.launch {
+                            delay(160)
+                            flash = false
+                        }
+                        onClick()
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
