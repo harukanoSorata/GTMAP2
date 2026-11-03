@@ -573,6 +573,9 @@ internal object BikeLockCoordinator {
         vehicleStateMonitorJob?.cancel()
         vehicleStateMonitorJob = null
         scope.launch {
+            var written = false
+            var shouldAwaitAck = false
+            var responseSequenceBeforeWrite = 0L
             commandMutex.withLock {
                 try {
                     val current = _state.value
@@ -582,9 +585,10 @@ internal object BikeLockCoordinator {
                     }
                     val frame = controlFrameForActiveVehicle(command, payload)
                     pendingStateFor(command, payload)?.let { pendingStateByCommand[command] = it }
-                    val responseSequenceBeforeWrite = vehicleResponseSequence
+                    responseSequenceBeforeWrite = vehicleResponseSequence
                     recordSentFrame(frame)
                     val sent = requestMutex.withLock { session?.write(frame) == true }
+                    written = sent
                     if (sent) {
                         lastUserCommandAtElapsed = SystemClock.elapsedRealtime()
                     }
@@ -599,20 +603,32 @@ internal object BikeLockCoordinator {
                             handleConnectionLost("车锁通信已中断（错误代码：COMMAND_WRITE_FAILED）")
                         }
                         onResult?.invoke(false)
-                    } else {
-                        val deadline = SystemClock.elapsedRealtime() + COMMAND_RESPONSE_TIMEOUT_MS
-                        while (vehicleResponseSequence == responseSequenceBeforeWrite &&
-                            SystemClock.elapsedRealtime() < deadline
-                        ) {
-                            delay(20L)
-                        }
-                        onResult?.invoke(vehicleResponseSequence != responseSequenceBeforeWrite)
+                    } else if (onResult != null) {
+                        shouldAwaitAck = true
                     }
                 } finally {
-                    val latest = _state.value
-                    if (latest.isReady && latest.activeDevice?.address?.equals(activeAddress, ignoreCase = true) == true) {
-                        startVehicleStateMonitor(activeAddress)
+                    if (!written || !shouldAwaitAck) {
+                        val latest = _state.value
+                        if (latest.isReady && latest.activeDevice?.address?.equals(activeAddress, ignoreCase = true) == true) {
+                            startVehicleStateMonitor(activeAddress)
+                        }
                     }
+                }
+            }
+            if (shouldAwaitAck) {
+                // 只有需要回执的调用才等待；并且等待放在命令队列锁之外。
+                // 之前连“不需要回执”的按钮命令也会占着锁等满 2 秒，导致
+                // 连点/连续操作全部排队，表现就是“操作延迟很高”。
+                val deadline = SystemClock.elapsedRealtime() + COMMAND_RESPONSE_TIMEOUT_MS
+                while (vehicleResponseSequence == responseSequenceBeforeWrite &&
+                    SystemClock.elapsedRealtime() < deadline
+                ) {
+                    delay(20L)
+                }
+                onResult?.invoke(vehicleResponseSequence != responseSequenceBeforeWrite)
+                val latest = _state.value
+                if (latest.isReady && latest.activeDevice?.address?.equals(activeAddress, ignoreCase = true) == true) {
+                    startVehicleStateMonitor(activeAddress)
                 }
             }
         }

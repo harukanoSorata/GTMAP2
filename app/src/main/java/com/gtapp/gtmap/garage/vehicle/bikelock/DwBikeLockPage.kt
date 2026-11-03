@@ -1,4 +1,4 @@
-/**
+﻿/**
  * DW 厂商车锁页（基线，独立）。
  *
  * 边界：厂商车锁页；各厂商保持独立，DW 为基线。
@@ -8,6 +8,7 @@ package com.gtapp.gtmap.garage.vehicle.bikelock
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -83,6 +87,11 @@ internal fun DwBikeLockPageContent(
     // 自动感应距离（0x32，三档同 QT）、离开自动锁车（0x36）、重配遥控/NFC。
     var autoSensingDistance by rememberSaveable { mutableIntStateOf(1) }
     var leaveAutoLock by rememberSaveable { mutableIntStateOf(0) }
+    // 锁车/解锁按钮本地即时切换，查询回包到达后再对齐。
+    var dwLocked by rememberSaveable { mutableStateOf(args.doorsLocked != false) }
+    LaunchedEffect(args.doorsLocked) {
+        args.doorsLocked?.let { dwLocked = it }
+    }
 
     // 主机查询回包到达后回填当前值（本地改动仍然即时生效）。
     LaunchedEffect(args.hostSettings) {
@@ -142,68 +151,66 @@ internal fun DwBikeLockPageContent(
             }
         },
     ) {
-        Column(
-            modifier = Modifier.padding(top = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Box(modifier = Modifier.alpha(slideAlpha).offset(y = slideOffsetY)) {
-                DwPowerSlideControl(args)
-            }
-
-            // 一条四分的全新控制台，移除丑陋独立底框
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(82.dp)
-                    .alpha(barAlpha)
-                    .offset(y = barOffsetY)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(if (args.darkMode) Color(0xFF202226) else Color(0xFFF7F8FA))
-                    .nightSurfaceBorder(args.darkMode, RoundedCornerShape(24.dp)),
-                verticalAlignment = Alignment.CenterVertically
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val roundButtonSize = maxWidth * 0.21f
+            Column(
+                modifier = Modifier.padding(top = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                AnimatedControlItem(playEntrance, index = 0, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    DwQuickControlTile(
-                        icon = VehicleControlSvg.DoorLock,
-                        iconActive = args.doorsLocked == false,
-                        darkMode = args.darkMode,
-                        onClick = { args.onSendCommand(0x21, if (args.doorsLocked == false) 0 else 1) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                Box(modifier = Modifier.alpha(slideAlpha).offset(y = slideOffsetY)) {
+                    DwPowerSlideControl(args)
                 }
-                ControlDivider(darkMode = args.darkMode)
-                AnimatedControlItem(playEntrance, index = 1, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    DwQuickControlTile(
-                        icon = VehicleControlSvg.RearTrunk,
-                        iconActive = args.tailgateOpen == true,
-                        darkMode = args.darkMode,
-                        onClick = { args.onSendCommand(0x22, 1) },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                ControlDivider(darkMode = args.darkMode)
-                AnimatedControlItem(playEntrance, index = 2, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    DwQuickControlPlaceholder(Modifier.fillMaxSize())
-                }
-                ControlDivider(darkMode = args.darkMode)
-                AnimatedControlItem(playEntrance, index = 3, modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    DwQuickControlPlaceholder(Modifier.fillMaxSize())
+
+                // 灰底四格控制条已删除（只删按钮底板，车辆底图保留）。
+                // 现在只有两个 QT 同款大圆钮：闭锁/解锁切换 + 开尾箱。
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(barAlpha)
+                        .offset(y = barOffsetY),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedControlItem(playEntrance, index = 0, modifier = Modifier) {
+                        BikeLockRoundActionButton(
+                            size = roundButtonSize,
+                            label = if (dwLocked) "开锁" else "关锁",
+                            enabled = true,
+                            hapticPulses = if (dwLocked) 2 else 3,
+                            onClick = {
+                                // 0x21 控制字：0=闭锁，1=解锁（和 QT 一致）。
+                                val next = !dwLocked
+                                dwLocked = next
+                                args.onSendCommand(0x21, if (next) 0 else 1)
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (dwLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = if (dwLocked) "开锁" else "关锁",
+                                tint = if (dwLocked) BrandBlue else IconGray,
+                                modifier = Modifier.size(roundButtonSize * 0.42f),
+                            )
+                        }
+                    }
+                    AnimatedControlItem(playEntrance, index = 1, modifier = Modifier) {
+                        BikeLockRoundActionButton(
+                            size = roundButtonSize,
+                            label = "开尾箱",
+                            enabled = true,
+                            onClick = { args.onSendCommand(0x22, 1) },
+                        ) {
+                            VehicleControlSvgIcon(
+                                icon = VehicleControlSvg.RearTrunk,
+                                active = args.tailgateOpen == true,
+                                tint = if (args.tailgateOpen == true) "#0984E3" else "#4B5563",
+                                modifier = Modifier.size(roundButtonSize * 0.5f),
+                            )
+                        }
+                    }
                 }
             }
-
-            // 油箱锁/坐垫锁/洗车模式/打开车门按需求隐藏，DW 只保留上电滑条 + 四个常用键。
         }
     }
-}
-
-@Composable
-private fun ControlDivider(darkMode: Boolean = false) {
-    Box(
-        modifier = Modifier
-            .width(1.dp)
-            .fillMaxHeight(0.35f) // 不顶天立地的极细分割线
-            .background(if (darkMode) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f))
-    )
 }
 
 @Composable
@@ -249,6 +256,7 @@ private fun AnimatedControlItem(
 @OptIn(ExperimentalMaterial3Api::class)
 private fun DwPowerSlideControl(args: BikeLockBrandPageArgs) {
     val poweredOn = args.poweredOn == true
+    val vibrate = rememberTapVibration()
     var sliderValue by remember(poweredOn) { mutableFloatStateOf(if (poweredOn) 1f else 0f) }
     val arrowTransition = rememberInfiniteTransition(label = "vehiclePowerSlideHint")
     val arrowProgress by arrowTransition.animateFloat(
@@ -314,7 +322,11 @@ private fun DwPowerSlideControl(args: BikeLockBrandPageArgs) {
                 onValueChange = { sliderValue = it },
                 onValueChangeFinished = {
                     val accepted = (!poweredOn && sliderValue >= 0.68f) || (poweredOn && sliderValue <= 0.32f)
-                    if (accepted) args.onSendCommand(if (poweredOn) 0x23 else 0x24, 1)
+                    if (accepted) {
+                        // 上电震 1 下，断电震 2 下。
+                        vibrate(if (poweredOn) 2 else 1)
+                        args.onSendCommand(if (poweredOn) 0x23 else 0x24, 1)
+                    }
                     sliderValue = if (poweredOn) 1f else 0f
                 },
                 modifier = Modifier
@@ -345,57 +357,4 @@ private fun DwPowerSlideControl(args: BikeLockBrandPageArgs) {
             )
         }
     }
-}
-
-@Composable
-private fun DwQuickControlTile(
-    icon: VehicleControlSvg?,
-    iconActive: Boolean,
-    darkMode: Boolean = false,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-    modifier: Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    // 针对图标本身的弹簧缩放动画
-    val iconScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.8f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow),
-        label = "press_scale"
-    )
-    val activeAlpha by animateFloatAsState(
-        targetValue = if (enabled) (if (iconActive) 1f else 0.7f) else 0.25f,
-        animationSpec = tween(300),
-        label = "icon_alpha"
-    )
-
-    Box(
-        modifier = modifier
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null, // 去除丑陋的默认方形水波纹
-                enabled = enabled,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        if (icon != null) {
-            VehicleControlSvgIcon(
-                icon = icon,
-                active = iconActive,
-                tint = if (darkMode) "#F9FAFB" else "#111111",
-                modifier = Modifier
-                    .size(38.dp) // 大小适中
-                    .scale(iconScale) // 将缩放作用于图标本身
-                    .alpha(activeAlpha)
-            )
-        }
-    }
-}
-
-@Composable
-private fun DwQuickControlPlaceholder(modifier: Modifier) {
-    Box(modifier = modifier) // 无边框无阴影纯净占位
 }

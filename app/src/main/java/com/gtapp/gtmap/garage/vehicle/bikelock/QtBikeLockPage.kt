@@ -87,7 +87,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ---- car_control_panel.html 的配色 ----
-private val BrandBlue = Color(0xFF0984E3)
+internal val BrandBlue = Color(0xFF0984E3)
 private val BrandCyan = Color(0xFF00CEC9)
 private val PanelLight = Color(0xFFFFFFFF)
 private val PanelLight2 = Color(0xFFF3F6FA)
@@ -95,7 +95,7 @@ private val BezelLight = Color(0xFFF5F7FA)
 private val BezelLight2 = Color(0xFFE4E9F2)
 private val ShadowDark = Color(0xFFD1D9E6)
 private val ShadowDeeper = Color(0xFFB9C5D8)
-private val IconGray = Color(0xFF4B5563)
+internal val IconGray = Color(0xFF4B5563)
 private val TextGray = Color(0xFF374151)
 
 /** 所有按钮统一冷却 1.5 秒（BLE 一条命令要等回执，连点会互相打断）。 */
@@ -298,10 +298,11 @@ private fun QtControlPanel(
                     modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    QtRoundActionButton(
+                    BikeLockRoundActionButton(
                         size = buttonSize,
                         label = "关锁",
                         enabled = !coolingDown,
+                        hapticPulses = 3,
                         onClick = { runAction(onLock) },
                     ) {
                         Icon(
@@ -312,7 +313,7 @@ private fun QtControlPanel(
                         )
                     }
                     if (!minimalProduct) {
-                        QtRoundActionButton(
+                        BikeLockRoundActionButton(
                             size = buttonSize,
                             label = "寻车",
                             enabled = !coolingDown,
@@ -332,10 +333,11 @@ private fun QtControlPanel(
                     modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    QtRoundActionButton(
+                    BikeLockRoundActionButton(
                         size = buttonSize,
                         label = "开锁",
                         enabled = !coolingDown,
+                        hapticPulses = 2,
                         onClick = { runAction(onUnlock) },
                     ) {
                         Icon(
@@ -346,7 +348,7 @@ private fun QtControlPanel(
                         )
                     }
                     if (!minimalProduct) {
-                        QtRoundActionButton(
+                        BikeLockRoundActionButton(
                             size = buttonSize,
                             label = "开尾箱锁",
                             enabled = !coolingDown,
@@ -398,16 +400,19 @@ private fun DrawScope.drawSoftShadow(radius: Float, offset: Offset, color: Color
  * - 触控用 pointerInput 自己跟（clickable 在快速点击/disabled 时会丢 pressed，导致看不到凹陷）。
  */
 @Composable
-private fun QtRoundActionButton(
+internal fun BikeLockRoundActionButton(
     size: Dp,
     label: String,
     enabled: Boolean,
+    /** 按下时的震动次数：1=上电类，2=开锁/断电，3=锁车。 */
+    hapticPulses: Int = 1,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     var touching by remember { mutableStateOf(false) }
     var flash by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val vibrate = rememberTapVibration()
     val active = enabled && (touching || flash)
     val scale by animateFloatAsState(
         targetValue = if (active) 0.93f else 1f,
@@ -449,6 +454,7 @@ private fun QtRoundActionButton(
                     },
                     onTap = {
                         flash = true
+                        vibrate(hapticPulses)
                         scope.launch {
                             delay(160)
                             flash = false
@@ -545,6 +551,7 @@ private fun QtEngineBezel(
                     size = size,
                     engineOn = engineOn,
                     enabled = enabled,
+                    hapticPulses = if (engineOn) 2 else 1,
                     onClick = onToggle,
                 )
             }
@@ -558,11 +565,13 @@ private fun QtEngineStartButton(
     size: Dp,
     engineOn: Boolean,
     enabled: Boolean,
+    hapticPulses: Int,
     onClick: () -> Unit,
 ) {
     var touching by remember { mutableStateOf(false) }
     var flash by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val vibrate = rememberTapVibration()
     val active = enabled && (touching || flash)
     val scale by animateFloatAsState(
         targetValue = if (active) 0.93f else 1f,
@@ -598,6 +607,7 @@ private fun QtEngineStartButton(
                     },
                     onTap = {
                         flash = true
+                        vibrate(hapticPulses)
                         scope.launch {
                             delay(160)
                             flash = false
