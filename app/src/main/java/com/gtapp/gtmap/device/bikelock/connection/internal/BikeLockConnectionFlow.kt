@@ -172,6 +172,8 @@ internal fun BikeLockCoordinator.connect(
                 version = cached?.vehicleVersion,
                 hostsUpVersion = cached?.vehicleHostsUpVersion
             )
+            // 车型身份只在会话内查一次：有缓存就直接复用，避免每次重连都发 0x10。
+            val cachedIdentity = identityCache[device.address.uppercase()]
             val provisional = BikeLockSavedDevice(
                 address = device.address,
                 name = device.name,
@@ -179,10 +181,10 @@ internal fun BikeLockCoordinator.connect(
                 systemBonded = runCatching {
                     target.bondState == BluetoothDevice.BOND_BONDED
                 }.getOrDefault(false),
-                vehicleModelCode = cached?.vehicleModelCode,
-                vehicleBrand = cached?.vehicleBrand,
-                vehicleVersion = cached?.vehicleVersion,
-                vehicleHostsUpVersion = cached?.vehicleHostsUpVersion,
+                vehicleModelCode = cached?.vehicleModelCode ?: cachedIdentity?.let { BikeLockProtocol.modelCode(it) },
+                vehicleBrand = cached?.vehicleBrand ?: cachedIdentity?.brand,
+                vehicleVersion = cached?.vehicleVersion ?: cachedIdentity?.version,
+                vehicleHostsUpVersion = cached?.vehicleHostsUpVersion ?: cachedIdentity?.hostsUpVersion,
                 vehiclePageKey = cached?.vehiclePageKey ?: template.pageKey,
                 vehicleImageAsset = cached?.vehicleImageAsset ?: template.imageAsset,
                 identityConfirmedAt = cached?.identityConfirmedAt ?: 0L,
@@ -326,9 +328,12 @@ internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnec
         }
         if (brandCode == "QT") {
             // QT 表里只列了 0x14/0x1F，但门锁状态来自 0x30：
-            // 两条都发并合并（0x14 给上电/电压，0x30 给门锁），否则闭锁/解锁图标没有状态可用。
+            // 0x14 每次都查；0x30 每 3 次轮询查一次（降频，避免两条查询把链路和命令回执挤掉）。
+            val doorQueryDue = qtDoorQueryTick % 3 == 0
+            qtDoorQueryTick += 1
+            val effectiveQueries = if (doorQueryDue) queries else queries.take(1)
             var merged: BikeLockVehicleState? = null
-            queries.forEachIndexed { index, query ->
+            effectiveQueries.forEachIndexed { index, query ->
                 recordSentFrame(query)
                 if (!connected.write(query)) return@forEachIndexed
                 val timeout = if (index == 0) HEALTH_RESPONSE_TIMEOUT_MS else HEALTH_RESPONSE_TIMEOUT_MS / 2
@@ -402,6 +407,10 @@ internal fun BikeLockCoordinator.startVehicleStateMonitor(address: String) {
             // A notification or the previous query already supplied a fresh state;
             // avoid immediately queueing another request behind it.
             if (SystemClock.elapsedRealtime() - lastHealthyResponseAt < VEHICLE_STATE_POLL_INTERVAL_MS) {
+                continue
+            }
+            // 用户刚点过按钮：先让命令/回执走完，别让查询抢链路。
+            if (SystemClock.elapsedRealtime() - lastUserCommandAtElapsed < 3_000L) {
                 continue
             }
             refreshVehicleStateInternal(trackConnectionHealth = true)
@@ -496,6 +505,8 @@ internal fun BikeLockCoordinator.applyRealtimeVehicleState(frame: ByteArray) {
 }
 
 internal fun BikeLockCoordinator.applyCommandAcknowledgement(frame: ByteArray) {
+    lastHealthyResponseAt = SystemClock.elapsedRealtime()
+    consecutiveHealthFailures = 0
     if (frame.size != 5 || (frame[0].toInt() and 0xff) != 0x05 ||
         (frame[2].toInt() and 0xff) != 0x01 || (frame[4].toInt() and 0xff) != 0x0a) {
         // 等待回执的指令如果收到的是非标准 5 字节回执，记录原始帧，便于区分
@@ -573,6 +584,7 @@ internal suspend fun BikeLockCoordinator.refreshActiveDeviceIdentityInternal(per
     val connected = session ?: return false
     val identity = runCatching { readDeviceIdentityWithRetries(connected) }.getOrNull() ?: return false
     val template = BikeLockVehicleCatalog.resolve(identity.brand, identity.version, identity.hostsUpVersion)
+    identityCache[active.address.uppercase()] = identity
     val updated = active.copy(
         vehicleModelCode = BikeLockProtocol.modelCode(identity),
         vehicleBrand = identity.brand,

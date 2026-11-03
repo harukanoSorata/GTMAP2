@@ -107,6 +107,12 @@ internal object BikeLockCoordinator {
     internal var systemDisconnectJob: Job? = null
     internal var reconnectAttempt = 0
     internal var lastHealthyResponseAt = 0L
+    /** 用户最近一次下发命令的时间：轮询主动避让，避免查询把命令回执/写通道挤掉。 */
+    internal var lastUserCommandAtElapsed = 0L
+    /** 会话级身份缓存：车型/版本查过一次就复用，不断开重连不重复查。 */
+    internal val identityCache = mutableMapOf<String, BikeLockDeviceIdentity>()
+    /** QT 门锁状态查询降频计数（每 3 次轮询查一次 0x30）。 */
+    internal var qtDoorQueryTick = 0
     internal var vehicleResponseSequence = 0L
     internal var consecutiveHealthFailures = 0
 
@@ -579,6 +585,9 @@ internal object BikeLockCoordinator {
                     val responseSequenceBeforeWrite = vehicleResponseSequence
                     recordSentFrame(frame)
                     val sent = requestMutex.withLock { session?.write(frame) == true }
+                    if (sent) {
+                        lastUserCommandAtElapsed = SystemClock.elapsedRealtime()
+                    }
                     if (!sent) {
                         pendingStateByCommand.remove(command)
                         // A failed write does not prove that the GATT link is
