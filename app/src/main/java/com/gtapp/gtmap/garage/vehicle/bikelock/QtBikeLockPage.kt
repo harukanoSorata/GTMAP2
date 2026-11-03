@@ -8,24 +8,24 @@
  * - 完整能力：开锁 0x21/01、关锁 0x21/00、上电 0x24/01、下电 0x23/01、开尾箱锁 0x22/01、寻车 0x29/01；
  *   设置：蓝牙感应距离 0x32（1 近 / 2 中 / 3 远）、离开自动锁车 0x36（0 关 / 1 开）；
  * - 表格里的“功能版本号 0 + 产品序号 2”是精简版（只有开/关锁 + 两项设置）；其它版本按完整能力显示；
- * - 查询整体：主机状态 0x14/01、主机设置项 0x1F/01（进入页面自动查一次）。
+ * - 查询整体：主机状态 0x14/01、主机设置项 0x1F/01（进页面自动查一次）。
  *
- * UI 对照用户提供的 `car_control_panel.html`：浅色 Neumorphism 面板、中央 ENGINE START、
- * 左锁/右解锁、左下寻车、右下尾箱；尺寸按面板宽度等比缩放；**所有按钮 2.5 秒冷却**；
- * 按下有明显缩放/内凹反馈；按钮不加外阴影（面板内会被裁切，无意义）；两侧装饰线已去掉。
+ * UI 对照用户提供的 `car_control_panel.html`：
+ * - 白色 Neumorphism：**未按下 = 凸起**（右下柔和暗影 + 左上高光）；
+ *   **按下 = 内凹**（缩放 0.96、去掉外阴影、叠一层内阴影、图标变品牌蓝 #0984E3）；
+ * - 中央 ENGINE START（上电/下电，本地即时切换）；
+ * - 左侧锁/寻车、右侧解锁/尾箱；
+ * - 所有按钮共享 **1.5 秒冷却**；两侧装饰线已去掉。
  */
 package com.gtapp.gtmap.garage.vehicle.bikelock
 
 import android.view.SoundEffectConstants
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,8 +36,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,9 +63,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,32 +76,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ---- car_control_panel.html 的配色 ----
+private val BrandBlue = Color(0xFF0984E3)
 private val BrandCyan = Color(0xFF00CEC9)
 private val PanelLight = Color(0xFFFFFFFF)
 private val PanelLight2 = Color(0xFFF3F6FA)
-private val BtnLight = Color(0xFFFFFFFF)
-private val BtnLight2 = Color(0xFFE6ECF5)
 private val BezelLight = Color(0xFFF5F7FA)
 private val BezelLight2 = Color(0xFFE4E9F2)
 private val ShadowDark = Color(0xFFD1D9E6)
+private val ShadowDeeper = Color(0xFFB9C5D8)
 private val IconGray = Color(0xFF4B5563)
 private val TextGray = Color(0xFF374151)
 
-/** 所有按钮统一冷却 2.5 秒（BLE 一条命令要等回执，连点会互相打断）。 */
-private const val BUTTON_COOLDOWN_MILLIS = 2_500L
+/** 所有按钮统一冷却 1.5 秒（BLE 一条命令要等回执，连点会互相打断）。 */
+private const val BUTTON_COOLDOWN_MILLIS = 1_500L
 
 @Composable
 internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
-    // 版本号规则：Q T [功能版本号] [产品序号]（与 DW01 同规则）
     val functionVersion = args.hostsUpVersion ?: 0
     val productNumber = args.vehicleVersion ?: 0
     val versionLabel = "QT" + functionVersion + productNumber
-
     // 表格里的“功能版本号 0 + 产品序号 2”是精简版；其它版本按完整能力显示。
     val minimalProduct = functionVersion == 0 && productNumber == 2
 
@@ -113,7 +109,6 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
     LaunchedEffect(args.poweredOn) {
         args.poweredOn?.let { engineOn = it }
     }
-    // 进页面自动查一次主机状态与设置项（对应表里的“查询整体”）。
     LaunchedEffect(Unit) {
         args.onSendCommand(0x14, 1)
         args.onSendCommand(0x1F, 1)
@@ -131,7 +126,6 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
                 onSelect = { index ->
                     val level = index + 1
                     distanceLevel = level
-                    // 表中 0x32 的控制字是 1/2/3，不能直接传 UI 索引。
                     args.onSendSetting("reaction", 0x32, level)
                 },
             )
@@ -163,12 +157,6 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
     }
 }
 
-/**
- * 主控制面板（按 car_control_panel.html 等比缩放）：
- * - 左上=关锁、左下=寻车；右上=开锁、右下=尾箱；中央=ENGINE START（上电/下电）；
- * - 所有按钮共享 2.5 秒冷却（冷却中半透明、点击无效）；
- * - 精简版（表格“功能版本号 0 + 产品序号 2”）只保留开/关锁，中央显示版本标。
- */
 @Composable
 private fun QtControlPanel(
     args: BikeLockBrandPageArgs,
@@ -191,8 +179,6 @@ private fun QtControlPanel(
         ),
         label = "qtPulseAlpha",
     )
-
-    // 冷却闸门：所有按钮共用；冷却中直接忽略点击。
     val runAction: (() -> Unit) -> Unit = { action ->
         if (!coolingDown) {
             pressedSound()
@@ -215,7 +201,6 @@ private fun QtControlPanel(
             .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(48.dp)),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            // 按参考图比例：padding 6.25%、按钮 16%、表盘 38%。
             val panelWidth = maxWidth
             val panelPadding = panelWidth * 0.0625f
             val buttonSize = panelWidth * 0.16f
@@ -253,7 +238,6 @@ private fun QtControlPanel(
                         ),
                 )
 
-                // 左列：关锁 / 寻车
                 Column(
                     modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
@@ -263,8 +247,13 @@ private fun QtControlPanel(
                         label = "关锁",
                         enabled = !coolingDown,
                         onClick = { runAction { args.onSendCommand(0x21, 0) } },
-                    ) {
-                        Icon(Icons.Default.Lock, null, tint = IconGray, modifier = Modifier.size(buttonSize * 0.42f))
+                    ) { pressed ->
+                        Icon(
+                            Icons.Default.Lock,
+                            null,
+                            tint = if (pressed) BrandBlue else IconGray,
+                            modifier = Modifier.size(buttonSize * 0.42f),
+                        )
                     }
                     if (!minimalProduct) {
                         QtRoundActionButton(
@@ -272,13 +261,17 @@ private fun QtControlPanel(
                             label = "寻车",
                             enabled = !coolingDown,
                             onClick = { runAction { args.onSendCommand(0x29, 1) } },
-                        ) {
-                            Icon(Icons.Default.Notifications, null, tint = IconGray, modifier = Modifier.size(buttonSize * 0.42f))
+                        ) { pressed ->
+                            Icon(
+                                Icons.Default.Notifications,
+                                null,
+                                tint = if (pressed) BrandBlue else IconGray,
+                                modifier = Modifier.size(buttonSize * 0.42f),
+                            )
                         }
                     }
                 }
 
-                // 右列：开锁 / 尾箱
                 Column(
                     modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
@@ -288,8 +281,13 @@ private fun QtControlPanel(
                         label = "开锁",
                         enabled = !coolingDown,
                         onClick = { runAction { args.onSendCommand(0x21, 1) } },
-                    ) {
-                        Icon(Icons.Default.LockOpen, null, tint = IconGray, modifier = Modifier.size(buttonSize * 0.42f))
+                    ) { pressed ->
+                        Icon(
+                            Icons.Default.LockOpen,
+                            null,
+                            tint = if (pressed) BrandBlue else IconGray,
+                            modifier = Modifier.size(buttonSize * 0.42f),
+                        )
                     }
                     if (!minimalProduct) {
                         QtRoundActionButton(
@@ -297,11 +295,11 @@ private fun QtControlPanel(
                             label = "开尾箱锁",
                             enabled = !coolingDown,
                             onClick = { runAction { args.onSendCommand(0x22, 1) } },
-                        ) {
+                        ) { pressed ->
                             VehicleControlSvgIcon(
                                 icon = VehicleControlSvg.RearTrunk,
                                 active = args.tailgateOpen == true,
-                                tint = if (args.tailgateOpen == true) "#0984E3" else "#4B5563",
+                                tint = if (pressed || args.tailgateOpen == true) "#0984E3" else "#4B5563",
                                 modifier = Modifier.size(buttonSize * 0.5f),
                             )
                         }
@@ -324,8 +322,10 @@ private fun QtControlPanel(
 }
 
 /**
- * 圆形动作按钮：白色渐变底；按下有缩放 + 内凹（背景变深）+ 图标变色，和 HTML 的 active 类似。
- * 不再加外阴影：面板 `clip` 会把它裁掉，看不到阴影。
+ * 圆形动作按钮（Neumorphism）：
+ * - 未按下：凸起（右下柔和暗影 + 左上高光 + 白→浅灰渐变）；
+ * - 按下：缩放 0.96、外阴影消失、叠内阴影（内凹）、图标变品牌蓝；
+ * - 冷却中：半透明且不可点。
  */
 @Composable
 private fun QtRoundActionButton(
@@ -333,19 +333,15 @@ private fun QtRoundActionButton(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    content: @Composable () -> Unit,
+    content: @Composable (pressed: Boolean) -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val active = pressed && enabled
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = if (active) 0.96f else 1f,
+        animationSpec = tween(110),
         label = "qtButtonScale",
-    )
-    val background = animateColorAsState(
-        targetValue = if (pressed && enabled) Color(0xFFE1E7F1) else Color(0xFFFFFFFF),
-        animationSpec = tween(120),
-        label = "qtButtonTint",
     )
     Box(
         modifier = Modifier
@@ -355,15 +351,56 @@ private fun QtRoundActionButton(
                 scaleY = scale
                 alpha = if (enabled) 1f else 0.55f
             }
+            .drawBehind {
+                if (active) return@drawBehind
+                val r = size.toPx() / 2f
+                // 右下柔和暗影
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(ShadowDeeper.copy(alpha = 0.55f), Color.Transparent),
+                        center = center + Offset(r * 0.16f, r * 0.22f),
+                        radius = r * 1.42f,
+                    ),
+                    radius = r * 1.42f,
+                    center = center + Offset(r * 0.12f, r * 0.16f),
+                )
+                // 左上高光
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.95f), Color.Transparent),
+                        center = center - Offset(r * 0.35f, r * 0.35f),
+                        radius = r * 1.25f,
+                    ),
+                    radius = r * 1.25f,
+                    center = center - Offset(r * 0.35f, r * 0.35f),
+                )
+            }
             .clip(CircleShape)
             .background(
-                Brush.linearGradient(
-                    listOf(background.value, BtnLight2),
-                ),
+                if (active) {
+                    Brush.linearGradient(listOf(Color(0xFFE1E8F2), Color(0xFFF8FAFD)))
+                } else {
+                    Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE8EEF7)))
+                },
             )
+            .drawWithContent {
+                drawContent()
+                if (active) {
+                    val r = size.toPx() / 2f
+                    // 内阴影（左上角压暗，形成按下凹陷感）
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.Transparent, Color(0x40506386)),
+                            center = center - Offset(r * 0.35f, r * 0.35f),
+                            radius = r * 1.6f,
+                        ),
+                        radius = r * 1.6f,
+                    )
+                }
+            }
             .border(
-                width = if (pressed && enabled) 1.5.dp else 1.dp,
-                color = if (pressed && enabled) BrandCyan.copy(alpha = 0.45f) else Color.White,
+                width = 1.dp,
+                color = if (active) ShadowDeeper.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.95f),
                 shape = CircleShape,
             )
             .clickable(
@@ -375,7 +412,7 @@ private fun QtRoundActionButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        content()
+        content(active)
     }
 }
 
@@ -395,6 +432,18 @@ private fun QtEngineBezel(
     Box(
         modifier = modifier
             .size(size)
+            .drawBehind {
+                val r = size.toPx() / 2f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(ShadowDeeper.copy(alpha = 0.45f), Color.Transparent),
+                        center = center + Offset(r * 0.16f, r * 0.2f),
+                        radius = r * 1.42f,
+                    ),
+                    radius = r * 1.42f,
+                    center = center + Offset(r * 0.12f, r * 0.15f),
+                )
+            }
             .clip(CircleShape)
             .background(Brush.linearGradient(listOf(BezelLight, BezelLight2)))
             .padding(size * 0.07f),
@@ -436,7 +485,7 @@ private fun QtEngineBezel(
     }
 }
 
-/** ENGINE START 按钮本体（白色内凹渐变 + 电源图标 + 文案）。 */
+/** ENGINE START 按钮：未按下凸起、按下内凹 + 图标变蓝（与圆形按钮一致）。 */
 @Composable
 private fun QtEngineStartButton(
     size: Dp,
@@ -446,15 +495,11 @@ private fun QtEngineStartButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val active = pressed && enabled
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.94f else 1f,
-        animationSpec = tween(120),
+        targetValue = if (active) 0.96f else 1f,
+        animationSpec = tween(110),
         label = "qtEngineScale",
-    )
-    val tint = animateColorAsState(
-        targetValue = if (pressed && enabled) Color(0xFFE1E7F1) else Color(0xFFFFFFFF),
-        animationSpec = tween(120),
-        label = "qtEngineTint",
     )
     Box(
         modifier = Modifier
@@ -466,8 +511,26 @@ private fun QtEngineStartButton(
             }
             .clip(CircleShape)
             .background(
-                Brush.radialGradient(listOf(tint.value, Color(0xFFEEF2F7), Color(0xFFDFE6F0))),
+                if (active) {
+                    Brush.radialGradient(listOf(Color(0xFFE1E8F2), Color(0xFFEEF2F7), Color(0xFFD8E0EC)))
+                } else {
+                    Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF2F7), Color(0xFFDFE6F0)))
+                },
             )
+            .drawWithContent {
+                drawContent()
+                if (active) {
+                    val r = size.toPx() / 2f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.Transparent, Color(0x40506386)),
+                            center = center - Offset(r * 0.3f, r * 0.3f),
+                            radius = r * 1.5f,
+                        ),
+                        radius = r * 1.5f,
+                    )
+                }
+            }
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -481,12 +544,16 @@ private fun QtEngineStartButton(
             Icon(
                 imageVector = Icons.Default.PowerSettingsNew,
                 contentDescription = null,
-                tint = if (engineOn) BrandCyan else Color(0xFF9CA3AF),
+                tint = when {
+                    active -> BrandBlue
+                    engineOn -> BrandCyan
+                    else -> Color(0xFF9CA3AF)
+                },
                 modifier = Modifier.size((size.value * 0.13f).dp),
             )
             Text(
                 text = "ENGINE",
-                color = TextGray,
+                color = if (active) BrandBlue else TextGray,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.5.sp,
@@ -494,7 +561,11 @@ private fun QtEngineStartButton(
             )
             Text(
                 text = if (engineOn) "STOP" else "START",
-                color = if (engineOn) Color(0xFF0891B2) else Color(0xFF111827),
+                color = when {
+                    active -> BrandBlue
+                    engineOn -> Color(0xFF0891B2)
+                    else -> Color(0xFF111827)
+                },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Black,
                 letterSpacing = 1.5.sp,
