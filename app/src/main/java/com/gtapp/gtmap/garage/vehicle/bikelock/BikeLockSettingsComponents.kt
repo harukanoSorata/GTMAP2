@@ -277,6 +277,16 @@ internal fun BikeLockSettingsPage(
         ) {
             HostSettingsCard(args)
         }
+        // 品牌专属设置（感应距离/自动锁车等）。此前这个参数从未被调用，
+        // 导致所有厂商页传进来的设置项都不可见，用户以为"设置里的按钮用不了"。
+        Column(
+            modifier = bikeLockCardModifier(
+                args.darkMode,
+                padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            ),
+        ) {
+            settingsContent()
+        }
         if (hasInstrumentModule) {
             BikeLockSettingsRow(Icons.Default.Cast, "投屏仪表管理", "管理当前车辆的仪表", args.darkMode, onManageInstrument)
             BikeLockSettingsRow(Icons.Default.Refresh, "投屏仪表重配", "重新配对并绑定当前车辆的仪表", args.darkMode, args.onBindInstrument)

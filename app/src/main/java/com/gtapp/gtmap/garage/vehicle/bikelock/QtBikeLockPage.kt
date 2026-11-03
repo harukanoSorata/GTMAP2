@@ -143,6 +143,7 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
     BikeLockPageFrame(
         args = args,
         pageTitle = "$versionLabel 专属车控",
+        showTelemetry = false,
         settingsContent = {
             BikeLockSliderSection(
                 args = args,
@@ -168,7 +169,20 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
         },
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(top = 20.dp)) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(18.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    if (coolingDown) {
+                        Text(
+                            text = "发送处理中...",
+                            color = HtmlReplicaColors.Primary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
                 QtControlPanel(
                     args = args,
                     versionLabel = versionLabel,
@@ -230,15 +244,6 @@ private fun QtControlPanel(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val panelWidth = maxWidth
-            if (coolingDown) {
-                Text(
-                    text = "发送处理中...",
-                    color = HtmlReplicaColors.Primary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 10.dp),
-                )
-            }
             val panelPadding = panelWidth * 0.0625f
             val buttonSize = panelWidth * 0.16f
             val bezelSize = panelWidth * 0.38f

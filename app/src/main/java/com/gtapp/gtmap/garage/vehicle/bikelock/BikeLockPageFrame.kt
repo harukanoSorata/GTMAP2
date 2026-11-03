@@ -136,6 +136,8 @@ internal fun BikeLockPageFrame(
     args: BikeLockBrandPageArgs,
     pageTitle: String,
     settingsAvailable: Boolean = true,
+    /** 是否显示车辆图片左下角的“胎压/电压”小卡片（QT 等车型可关闭）。 */
+    showTelemetry: Boolean = true,
     settingsContent: @Composable ColumnScope.() -> Unit = {},
     vehicleOverlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
@@ -243,17 +245,19 @@ internal fun BikeLockPageFrame(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 10.dp, bottom = 10.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (args.darkMode) Color(0xB3000000) else Color(0xD9FFFFFF))
-                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                VehicleTelemetryLine("胎压", args.telemetry.tirePressureLabel(), args.darkMode)
-                VehicleTelemetryLine("电压", args.telemetry.voltageLabel(), args.darkMode)
+            if (showTelemetry) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = 10.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (args.darkMode) Color(0xB3000000) else Color(0xD9FFFFFF))
+                        .padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    VehicleTelemetryLine("胎压", args.telemetry.tirePressureLabel(), args.darkMode)
+                    VehicleTelemetryLine("电压", args.telemetry.voltageLabel(), args.darkMode)
+                }
             }
             vehicleOverlay()
         }
