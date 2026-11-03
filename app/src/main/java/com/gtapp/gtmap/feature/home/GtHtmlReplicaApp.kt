@@ -466,6 +466,23 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val bcmRuntimeBridge = appContainer.bcmRuntimeBridge
     val selectedVehicleId = garageState.selectedVehicleId
     val selectedGarageVehicle = garageState.vehicles.firstOrNull { it.id == selectedVehicleId }
+    // 乐观操作：按下立即切换，10 秒没有终态就回滚并提示；失败立即回滚。
+    var optimisticBcm by remember { mutableStateOf<OptimisticBcm?>(null) }
+    LaunchedEffect(optimisticBcm?.requestId) {
+        val pending = optimisticBcm ?: return@LaunchedEffect
+        delay(10_000L)
+        if (optimisticBcm?.requestId == pending.requestId) {
+            optimisticBcm = null
+            onShowPrompt(
+                AppPromptState(
+                    title = "操作未确认",
+                    message = "车辆未在 10 秒内返回结果，请稍后重试。",
+                    tone = AppPromptTone.Warning,
+                    confirmLabel = "知道了",
+                )
+            )
+        }
+    }
     val selectedBcmState = selectedVehicleId?.let { bcmStates[it] }
     val selectedTboxKey = selectedGarageVehicle?.tboxHardwareKey
     val selectedTboxDevice = selectedTboxKey?.let { key ->
@@ -503,14 +520,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     // account-wide device list is still loading or the TBOX is offline.
     val hasTboxForSelectedVehicle = selectedGarageVehicle?.tboxModuleId != null
     val hasInstrumentForSelectedVehicle = selectedGarageVehicle?.instrumentModuleId != null
-    LaunchedEffect(accountScope, selectedVehicleId, hasTboxForSelectedVehicle) {
-        val vehicleId = selectedVehicleId ?: return@LaunchedEffect
-        if (!isAuthenticated || !hasTboxForSelectedVehicle) return@LaunchedEffect
-        while (true) {
-            runCatching { tboxRuntimeAdapter.pollHostStatus(accountScope, vehicleId) }
-            delay(5_000L)
-        }
-    }
+    // 不再每 5 秒向设备发查询（费流量/延迟高）。状态以云端快照为准：
+    // 可见时每 60s 条件刷新；查询只作为快照缺失/过期时的兜底（见下方 probe）。
     var experiencePlanEnabled by rememberSaveable {
         mutableStateOf(SettingsStore.isExperiencePlanEnabled(context))
     }
@@ -661,6 +672,27 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     delay(3_000L)
                 }
             }
+        }
+    }
+    // 打开 APP / 回到前台：立即刷新一次 TBOX 快照（一次 HTTP，读云端 device_status）。
+    // 车辆页可见期间每 60s 刷新一次，不再向设备发命令。真正缺失状态时才在下方补一次查询。
+    LaunchedEffect(isAuthenticated, accountScope) {
+        if (!isAuthenticated) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            FormalDeviceModules.refreshTbox()
+            delay(60_000L)
+        }
+    }
+    // 冷启动按“最常用优先”补查 TBOX 容器状态（最多 3 台，串行，避免挤占控制命令）。
+    LaunchedEffect(isAuthenticated, accountScope, garageState.vehicles) {
+        if (!isAuthenticated) return@LaunchedEffect
+        val targets = garageState.vehicles
+            .filter { it.tboxModuleId != null }
+            .sortedByDescending { it.lastUsedAt ?: Long.MIN_VALUE }
+            .take(3)
+        for (vehicle in targets) {
+            runCatching { tboxRuntimeAdapter.pollHostStatus(accountScope, vehicle.id) }
+            delay(300L)
         }
     }
     val effectiveSelectedVehicle = selectedVehicleId
@@ -1553,8 +1585,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                         currentLocation = lastLocation,
                         hasLocationPermission = hasLocationPermission,
                     identityRefreshing = bikeLockState.isRefreshingIdentity,
-                    poweredOn = selectedBcmState?.let { it.powerState == BcmPowerState.POWERED_ON } ?: false,
-                    doorsLocked = selectedBcmState?.let { it.lockState == BcmLockState.LOCKED } ?: true,
+                    poweredOn = (optimisticBcm?.takeIf { it.vehicleId == selectedVehicleId }?.poweredOn)
+                        ?: selectedBcmState?.let { it.powerState == BcmPowerState.POWERED_ON },
+                    doorsLocked = (optimisticBcm?.takeIf { it.vehicleId == selectedVehicleId }?.doorsLocked)
+                        ?: selectedBcmState?.let { it.lockState == BcmLockState.LOCKED },
                     tailgateOpen = if (selectedTboxDevice != null) tboxState.tailgateOpen else bikeLockState.tailgateOpen,
                     vehicleStateRefreshing = bikeLockState.isRefreshingVehicleState,
                     communicationLogs = (
@@ -2501,17 +2535,34 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                         if (selectedBluetoothConnected && routedAction == null) {
                             FormalDeviceModules.sendBikeLockSetting("vehicle_control", command, value)
                         } else if (vehicleId != null && routedAction != null) {
+                            val pending = OptimisticBcm.fromAction(vehicleId, routedAction)
+                            val requestId = java.util.UUID.randomUUID().toString()
+                            if (pending != null) {
+                                optimisticBcm = pending.copy(requestId = requestId)
+                            }
                             uiScope.launch {
-                                when (val result = vehicleRuntimeRouter.sendForAccount(accountScope, vehicleId, routedAction)) {
-                                    is VehicleCommandResult.Failed -> onShowPrompt(
-                                        AppPromptState(
-                                            title = "车辆命令未发送",
-                                            message = "${result.reason}（错误代码：${result.code}）",
-                                            tone = AppPromptTone.Warning,
-                                            confirmLabel = "知道了",
+                                val result = runCatching {
+                                    vehicleRuntimeRouter.sendForAccount(accountScope, vehicleId, routedAction)
+                                }.getOrElse { error ->
+                                    VehicleCommandResult.Failed(error.message ?: "命令下发失败", "COMMAND_EXCEPTION")
+                                }
+                                when (result) {
+                                    is VehicleCommandResult.Failed -> {
+                                        if (optimisticBcm?.requestId == requestId) optimisticBcm = null
+                                        onShowPrompt(
+                                            AppPromptState(
+                                                title = "操作失败",
+                                                message = "${result.reason}（错误代码：${result.code}）",
+                                                tone = AppPromptTone.Warning,
+                                                confirmLabel = "知道了",
+                                            )
                                         )
-                                    )
-                                    else -> Unit
+                                    }
+                                    else -> {
+                                        // 成功：保留乐观状态直到确认状态到达（最多 2s），避免闪回。
+                                        delay(2_000L)
+                                        if (optimisticBcm?.requestId == requestId) optimisticBcm = null
+                                    }
                                 }
                             }
                         } else if (hasTboxForSelectedVehicle && action != null) {
@@ -3092,4 +3143,23 @@ internal fun buildGarageVehicles(
                         moduleTypes = vehicle.moduleTypes,
                     )
                 }
+}
+
+/** 一次乐观车辆操作：按下立即生效，终态/超时后清除。 */
+private data class OptimisticBcm(
+    val vehicleId: String,
+    val requestId: String,
+    val doorsLocked: Boolean? = null,
+    val poweredOn: Boolean? = null,
+) {
+    companion object {
+        fun fromAction(vehicleId: String, action: com.gtapp.gtmap.vehicle.runtime.VehicleAction): OptimisticBcm? =
+            when (action) {
+                com.gtapp.gtmap.vehicle.runtime.VehicleAction.Lock -> OptimisticBcm(vehicleId, "", doorsLocked = true)
+                com.gtapp.gtmap.vehicle.runtime.VehicleAction.Unlock -> OptimisticBcm(vehicleId, "", doorsLocked = false)
+                com.gtapp.gtmap.vehicle.runtime.VehicleAction.PowerOn -> OptimisticBcm(vehicleId, "", poweredOn = true)
+                com.gtapp.gtmap.vehicle.runtime.VehicleAction.PowerOff -> OptimisticBcm(vehicleId, "", poweredOn = false)
+                else -> null
+            }
+    }
 }

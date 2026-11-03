@@ -394,7 +394,8 @@ class VehicleRuntimeRouter(
                 cloudRepository.sendCommand(serverVehicleId, serverModuleId, action.toTboxAction(), requestId)
             }
             val commandId = result.optString("id").takeIf { it.isNotBlank() }
-            val final = commandId?.let { cloudRepository.awaitCommandAccepted(it) } ?: result
+            // 只认设备终态（accepted 不是成功）；8s 服务端终态超时，这里最多等 10s。
+            val final = commandId?.let { cloudRepository.awaitCommand(it, attempts = 50) } ?: result
             val finalStatus = final.optString("status", "submitted").lowercase()
             if (finalStatus in setOf("failed", "error", "timeout", "offline")) {
                 tboxToken?.let { token ->
