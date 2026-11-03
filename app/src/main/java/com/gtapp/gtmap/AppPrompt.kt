@@ -6,6 +6,10 @@
 package com.gtapp.gtmap
 
 import android.app.Dialog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import android.graphics.drawable.ColorDrawable
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
@@ -64,6 +68,47 @@ data class AppPromptState(
     val onConfirm: (() -> Unit)? = null,
     val onDismiss: (() -> Unit)? = null
 )
+
+/**
+ * 错误弹窗闸门：连接类/瞬时错误不再"一出现就弹"，避免刚开 App 点按钮就被糊一脸。
+ *
+ * 规则：
+ * - 同一标题+内容的错误在 [windowMillis] 内要出现 [minOccurrences] 次；
+ * - 满足次数后再等 [settleMillis] 才真正弹出（期间若不再出现也不再补弹）；
+ * - 弹出后 [cooldownMillis] 内不再弹同类错误。
+ *
+ * 用户点按钮触发的"确认类"提示不经过这里（见 MainActivity.showPrompt）。
+ */
+internal class AppErrorPromptGate(
+    private val scope: CoroutineScope,
+    private val settleMillis: Long = 10_000L,
+    private val minOccurrences: Int = 3,
+    private val windowMillis: Long = 120_000L,
+    private val cooldownMillis: Long = 120_000L,
+) {
+    private val occurrences = mutableMapOf<String, MutableList<Long>>()
+    private var lastShownAt = 0L
+    private var pendingJob: Job? = null
+
+    fun submit(state: AppPromptState, show: (AppPromptState) -> Unit) {
+        val now = System.currentTimeMillis()
+        if (now - lastShownAt < cooldownMillis) return
+        val key = state.title + "|" + state.message
+        val times = occurrences.getOrPut(key) { mutableListOf() }
+        times.removeAll { now - it > windowMillis }
+        times += now
+        if (times.size < minOccurrences) return
+        if (pendingJob?.isActive == true) return
+        pendingJob = scope.launch {
+            delay(settleMillis)
+            val current = System.currentTimeMillis()
+            if (current - lastShownAt < cooldownMillis) return@launch
+            lastShownAt = current
+            occurrences.clear()
+            show(state)
+        }
+    }
+}
 
 enum class ManagedPermissionType {
     Location,

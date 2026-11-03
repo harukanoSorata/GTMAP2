@@ -5,6 +5,7 @@
  */
 package com.gtapp.gtmap
 
+import androidx.lifecycle.lifecycleScope
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -162,6 +163,9 @@ internal typealias ConnectedWifiBand = SystemCapabilityInspector.WifiBand
 class MainActivity : ComponentActivity() {
     internal val hasLocationPermissionState = mutableStateOf(false)
     internal val promptState = mutableStateOf<AppPromptState?>(null)
+
+    /** 错误弹窗闸门：瞬时/连接类错误需要重复出现并等 10s 才弹。 */
+    internal val errorPromptGate = AppErrorPromptGate(lifecycleScope)
     internal val permissionRefreshTick = mutableStateOf(0)
     internal var searchRequestId = 0
     internal val locationPermissions = arrayOf(

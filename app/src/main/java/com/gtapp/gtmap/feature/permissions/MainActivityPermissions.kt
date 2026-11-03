@@ -591,7 +591,16 @@ internal fun MainActivity.dismissPrompt() {
 }
 
 internal fun MainActivity.showPrompt(state: AppPromptState) {
-    promptState.value = state
+    // 纯错误提示（无“取消/确认动作”）走闸门：等更久 + 需要重复出现。
+    val transientError = state.tone == AppPromptTone.Warning &&
+        state.dismissLabel == null &&
+        state.onConfirm == null &&
+        state.onDismiss == null
+    if (transientError) {
+        errorPromptGate.submit(state) { promptState.value = it }
+    } else {
+        promptState.value = state
+    }
 }
 
 internal fun MainActivity.showInfoPrompt(
