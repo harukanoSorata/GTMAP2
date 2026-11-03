@@ -222,11 +222,12 @@ internal fun BikeLockSettingsPage(
     hasTboxModule: Boolean,
     onManageInstrument: () -> Unit,
     onManageTbox: () -> Unit,
+    refreshHostSettingsOnOpen: Boolean = true,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     LaunchedEffect(Unit) {
-        args.onRefreshHostSettings()
+        if (refreshHostSettingsOnOpen) args.onRefreshHostSettings()
     }
     val background = if (args.darkMode) HtmlReplicaColors.SurfaceDark else HtmlReplicaColors.SurfaceLight
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
@@ -1046,6 +1047,7 @@ private fun BikeLockSettingsSlider(
     subtitle: String,
     options: List<String>,
     selected: Int,
+    onSelectFinished: ((Int) -> Unit)? = null,
     onSelect: (Int) -> Unit
 ) {
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
@@ -1077,6 +1079,7 @@ private fun BikeLockSettingsSlider(
             Slider(
                 value = safeSelected.toFloat(),
                 onValueChange = { onSelect(it.roundToInt().coerceIn(0, options.lastIndex)) },
+                onValueChangeFinished = { onSelectFinished?.invoke(safeSelected.coerceIn(0, options.lastIndex)) },
                 valueRange = 0f..options.lastIndex.toFloat(),
                 steps = (options.size - 2).coerceAtLeast(0),
                 interactionSource = interactionSource,
@@ -1335,6 +1338,8 @@ internal fun BikeLockSliderSection(
     title: String,
     options: List<String>,
     selected: Int,
+    /** 拖动结束（或点击档位）才回调；用于“只发一次 BLE 命令”，避免拖动时每帧写命令把队列堵死。 */
+    onSelectFinished: ((Int) -> Unit)? = null,
     onSelect: (Int) -> Unit
 ) {
     if (options.size < 2) return
@@ -1345,7 +1350,8 @@ internal fun BikeLockSliderSection(
         subtitle = bikeLockSettingSubtitle(title),
         options = options,
         selected = selected,
-        onSelect = onSelect
+        onSelect = onSelect,
+        onSelectFinished = onSelectFinished
     )
 }
 

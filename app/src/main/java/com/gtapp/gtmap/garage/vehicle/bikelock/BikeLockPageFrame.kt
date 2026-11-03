@@ -138,6 +138,8 @@ internal fun BikeLockPageFrame(
     settingsAvailable: Boolean = true,
     /** 是否显示车辆图片左下角的“胎压/电压”小卡片（QT 等车型可关闭）。 */
     showTelemetry: Boolean = true,
+    /** 打开“车辆设置”时是否自动查询主机设置（QT 会连发 3 条查询把命令队列占住，故关闭）。 */
+    refreshHostSettingsOnSettingsOpen: Boolean = true,
     settingsContent: @Composable ColumnScope.() -> Unit = {},
     vehicleOverlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
@@ -697,6 +699,7 @@ internal fun BikeLockPageFrame(
             args = args,
             brandLabel = brandLabel,
             settingsContent = settingsContent,
+            refreshHostSettingsOnOpen = refreshHostSettingsOnSettingsOpen,
             hasInstrumentModule = args.hasInstrumentModule,
             hasTboxModule = args.hasTboxModule,
             onManageInstrument = { instrumentManagementOpen = true },

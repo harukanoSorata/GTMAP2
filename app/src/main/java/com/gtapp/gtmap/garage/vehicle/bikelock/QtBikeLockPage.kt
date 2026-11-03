@@ -144,6 +144,7 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
         args = args,
         pageTitle = "$versionLabel 专属车控",
         showTelemetry = false,
+        refreshHostSettingsOnSettingsOpen = false,
         settingsContent = {
             BikeLockSliderSection(
                 args = args,
@@ -151,9 +152,11 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
                 options = listOf("近", "中", "远"),
                 selected = distanceLevel - 1,
                 onSelect = { index ->
-                    val level = index + 1
-                    distanceLevel = level
-                    args.onSendSetting("reaction", 0x32, level)
+                    // 拖动过程只更新 UI，避免每帧写一条 BLE 命令把队列堵死。
+                    distanceLevel = index + 1
+                },
+                onSelectFinished = { index ->
+                    args.onSendSetting("reaction", 0x32, index + 1)
                 },
             )
             BikeLockChoiceSection(
