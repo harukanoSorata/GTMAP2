@@ -27,12 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -82,11 +79,18 @@ internal fun DwBikeLockPageContent(
     args: BikeLockBrandPageArgs,
     pageTitle: String
 ) {
-    var vibrationSensitivity by rememberSaveable { mutableIntStateOf(0) }
-    var bluetoothDistance by rememberSaveable { mutableIntStateOf(1) }
-    var vibrationPowerOn by rememberSaveable { mutableIntStateOf(0) }
-    var autoLock by rememberSaveable { mutableIntStateOf(0) }
-    var leavePowerOff by rememberSaveable { mutableIntStateOf(0) }
+    // DW01 只保留厂家表里实际存在的设置：
+    // 自动感应距离（0x32，三档同 QT）、离开自动锁车（0x36）、重配遥控/NFC。
+    var autoSensingDistance by rememberSaveable { mutableIntStateOf(1) }
+    var leaveAutoLock by rememberSaveable { mutableIntStateOf(0) }
+
+    // 主机查询回包到达后回填当前值（本地改动仍然即时生效）。
+    LaunchedEffect(args.hostSettings) {
+        args.hostSettings?.let { settings ->
+            autoSensingDistance = settings.autoSensingLevel.coerceIn(1, 3)
+            leaveAutoLock = if (settings.autoLockEnabled) 1 else 0
+        }
+    }
 
     // 页面全局入场动画状态
     var playEntrance by remember { mutableStateOf(false) }
@@ -101,41 +105,39 @@ internal fun DwBikeLockPageContent(
     BikeLockPageFrame(
         args = args,
         pageTitle = pageTitle,
+        // DW 模板不再显示胎压/电压，也不显示通用“主机设置”卡。
+        showTelemetry = false,
+        showHostSettingsCard = false,
+        refreshHostSettingsOnSettingsOpen = false,
         settingsContent = {
             AnimatedSettingItem(playEntrance, index = 0) {
-                BikeLockSliderSection(args, "震动灵敏度", listOf("关闭", "低", "中", "高"), vibrationSensitivity) {
-                    vibrationSensitivity = it
-                    args.onSendSetting("menu_shake_level", 0x31, it)
-                }
+                BikeLockChoiceSection(
+                    args = args,
+                    title = "离开自动锁车/蓝牙靠近解锁",
+                    options = listOf("关", "开"),
+                    selected = leaveAutoLock,
+                    onSelect = { value ->
+                        leaveAutoLock = value
+                        args.onSendSetting("leaveToLock", 0x36, value)
+                    },
+                )
             }
             AnimatedSettingItem(playEntrance, index = 1) {
-                BikeLockSliderSection(args, "蓝牙感应距离", listOf("关闭", "近", "中", "远"), bluetoothDistance) {
-                    bluetoothDistance = it
-                    args.onSendSetting("reaction_dw", 0x32, it)
-                }
+                BikeLockSliderSection(
+                    args = args,
+                    title = "自动感应距离",
+                    options = listOf("近", "中", "远"),
+                    selected = autoSensingDistance - 1,
+                    onSelect = { index -> autoSensingDistance = index + 1 },
+                    onSelectFinished = { index ->
+                        args.onSendSetting("reaction", 0x32, index + 1)
+                    },
+                )
             }
             AnimatedSettingItem(playEntrance, index = 2) {
-                BikeLockChoiceSection(args, "震动触发上电", listOf("关", "开"), vibrationPowerOn) {
-                    vibrationPowerOn = it
-                    args.onSendSetting("menu_shake_power", 0x38, it)
-                }
-            }
-            AnimatedSettingItem(playEntrance, index = 3) {
-                BikeLockChoiceSection(args, "自动设防时锁车", listOf("关", "开"), autoLock) {
-                    autoLock = it
-                    args.onSendSetting("menu_auto_lock", 0x36, it)
-                }
-            }
-            AnimatedSettingItem(playEntrance, index = 4) {
-                BikeLockChoiceSection(args, "离开自动断电", listOf("关", "开"), leavePowerOff) {
-                    leavePowerOff = it
-                    args.onSendSetting("menu_leave_power", 0x37, it)
-                }
-            }
-            AnimatedSettingItem(playEntrance, index = 5) {
                 BikeLockReconfigurationRow(args, "重配遥控器", 0x34, 1, Icons.Default.Key)
             }
-            AnimatedSettingItem(playEntrance, index = 6) {
+            AnimatedSettingItem(playEntrance, index = 3) {
                 BikeLockReconfigurationRow(args, "重配 NFC 卡片", 0x35, 1, Icons.Default.CreditCard)
             }
         },
@@ -189,49 +191,7 @@ internal fun DwBikeLockPageContent(
                 }
             }
 
-            // 全功能模板：协议里的其余控制也保留入口。BCM 不支持时由回执提示。
-            Row(
-                modifier = Modifier.fillMaxWidth().alpha(barAlpha).offset(y = barOffsetY),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BikeLockActionButton(
-                    args,
-                    "油箱锁",
-                    0x25,
-                    1,
-                    Icons.Default.Lock,
-                    Modifier.weight(1f),
-                )
-                BikeLockActionButton(
-                    args,
-                    "坐垫锁",
-                    0x26,
-                    1,
-                    Icons.Default.Lock,
-                    Modifier.weight(1f),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().alpha(barAlpha).offset(y = barOffsetY),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BikeLockActionButton(
-                    args,
-                    "洗车模式",
-                    0x27,
-                    1,
-                    Icons.Default.DirectionsCar,
-                    Modifier.weight(1f),
-                )
-                BikeLockActionButton(
-                    args,
-                    "打开车门",
-                    0x28,
-                    1,
-                    Icons.Default.Search,
-                    Modifier.weight(1f),
-                )
-            }
+            // 油箱锁/坐垫锁/洗车模式/打开车门按需求隐藏，DW 只保留上电滑条 + 四个常用键。
         }
     }
 }

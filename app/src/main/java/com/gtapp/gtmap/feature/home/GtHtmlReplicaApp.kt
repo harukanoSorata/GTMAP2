@@ -425,7 +425,21 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val vehicleActivation = appContainer.vehicleActivation
     val tboxPairingAdapter = appContainer.tboxPairingAdapter
     val vehicleRuntimeRouter = appContainer.vehicleRuntimeRouter
-    val uiScope = rememberCoroutineScope()
+    val compositionScope = rememberCoroutineScope()
+    // 添加/删除车辆、云端同步与设备激活会并发改状态；任何后台 UI 任务抛异常
+    // 都不允许把进程带崩（之前表现为“概率闪退”），统一记录后忽略。
+    val uiScope = remember(compositionScope) {
+        kotlinx.coroutines.CoroutineScope(
+            compositionScope.coroutineContext + kotlinx.coroutines.CoroutineExceptionHandler { _, error ->
+                if (error !is kotlinx.coroutines.CancellationException) {
+                    com.gtapp.gtmap.core.GtLog.w(
+                        "GarageUi",
+                        "ui coroutine failed message=${error.message} ${error::class.simpleName}"
+                    )
+                }
+            }
+        )
+    }
     // Login is mandatory. Signing out clears this account's local garage; a later
     // login re-pulls the authoritative snapshot from the cloud.
     val isAuthenticated = localAccountState.loggedIn
@@ -680,7 +694,14 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     LaunchedEffect(accountScope, garageState.vehicles, selectedVehicleId) {
         val fallback = effectiveSelectedVehicle ?: return@LaunchedEffect
         if (selectedVehicleId != fallback.id) {
-            garageViewModel.selectVehicle(fallback.id)
+            // 车辆可能刚被云端同步/删除，选中失败不能把异常抛进 Compose 协程。
+            runCatching { garageViewModel.selectVehicle(fallback.id) }
+                .onFailure { error ->
+                    com.gtapp.gtmap.core.GtLog.w(
+                        "Garage",
+                        "select fallback failed vehicle=${fallback.id} message=${error.message}"
+                    )
+                }
         }
     }
 
@@ -1277,9 +1298,16 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     },
                     onOpenVehicle = { vehicle ->
                         uiScope.launch {
-                            garageViewModel.selectVehicle(vehicle.id)
-                            vehicleSession.selectVehicle(vehicle.id)
-                            vehicleActivation.activate(accountScope, vehicle.id)
+                            runCatching {
+                                garageViewModel.selectVehicle(vehicle.id)
+                                vehicleSession.selectVehicle(vehicle.id)
+                                vehicleActivation.activate(accountScope, vehicle.id)
+                            }.onFailure { error ->
+                                com.gtapp.gtmap.core.GtLog.w(
+                                    "Garage",
+                                    "open vehicle failed id=${vehicle.id} message=${error.message}"
+                                )
+                            }
                         }
                         if (vehicle.bikeLockAddress != null ||
                             vehicle.moduleTypes.contains(com.gtapp.gtmap.vehicle.domain.VehicleModuleType.TBOX) ||

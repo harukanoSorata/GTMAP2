@@ -84,10 +84,27 @@ class GarageViewModel(private val repository: VehicleRepository) {
         }
     }
 
-    suspend fun selectVehicle(vehicleId: String) {
-        val accountScope = accountRef.get() ?: return
-        repository.selectVehicle(accountScope, vehicleId)
-        _state.value = _state.value.copy(selectedVehicleId = vehicleId)
+    /**
+     * Persists the selected vehicle. The Room row can be gone by the time this
+     * runs (cloud sync / delete races), which used to throw
+     * IllegalArgumentException out of a Compose LaunchedEffect and kill the
+     * process. Selection is best-effort: a missing vehicle is ignored because
+     * the garage state flow immediately exposes the new authoritative list.
+     */
+    suspend fun selectVehicle(vehicleId: String): Boolean {
+        val accountScope = accountRef.get() ?: return false
+        val selected = runCatching {
+            repository.selectVehicle(accountScope, vehicleId)
+        }.onFailure { error ->
+            com.gtapp.gtmap.core.GtLog.w(
+                "Garage",
+                "select vehicle skipped id=$vehicleId account=$accountScope message=${error.message}",
+            )
+        }.isSuccess
+        if (selected) {
+            _state.value = _state.value.copy(selectedVehicleId = vehicleId)
+        }
+        return selected
     }
 
     fun close() {

@@ -21,6 +21,7 @@ import com.gtapp.gtmap.vehicle.domain.InstrumentConnectionHint
 import com.gtapp.gtmap.device.instrument.connection.internal.DevicePairingCoordinator
 import com.gtapp.gtmap.device.instrument.domain.RememberedInstrumentDevice
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,7 +42,14 @@ internal class VehicleDeviceActivationCoordinator(
     private val bikeLock: BikeLockConnectionPort = BikeLockConnectionAdapter(context),
     private val instrument: InstrumentConnectionAdapter = InstrumentConnectionAdapter(context),
     private val tbox: TboxConnectionAdapter = TboxConnectionAdapter(context),
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    private val scope: CoroutineScope = CoroutineScope(
+        // 激活过程与“添加/删除车辆”并发，任何一次设备异常都不能冒泡成进程崩溃。
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            if (error !is CancellationException) {
+                GtLog.w(TAG, "activation coroutine failed message=${error.message}")
+            }
+        },
+    ),
 ) {
     private val applicationContext = context.applicationContext
     private var activationJob: Job? = null
@@ -63,7 +71,12 @@ internal class VehicleDeviceActivationCoordinator(
         session.selectVehicle(vehicleId)
         val generation = session.beginVehicleTask()
         activationJob = scope.launch {
-            val aggregate = repository.observeVehicle(vehicleId).first() ?: return@launch
+            val aggregate = runCatching { repository.observeVehicle(vehicleId).first() }
+                .onFailure { error ->
+                    if (error is CancellationException) throw error
+                    GtLog.w(TAG, "load vehicle failed vehicle=$vehicleId message=${error.message}")
+                }
+                .getOrNull() ?: return@launch
             GtLog.i(TAG, "vehicle loaded vehicle=$vehicleId modules=${aggregate.modules.map { it.type to it.id }}")
             if (aggregate.vehicle.accountId != accountId || !session.isCurrent(generation, vehicleId)) return@launch
             val activatingAt = System.currentTimeMillis()

@@ -231,7 +231,14 @@ internal fun BikeLockPageFrame(
     ) {
         Box(
             modifier = modifier
-                .fillMaxWidth(if (brandLabel == "DW") 0.6075f else 1f)
+                .fillMaxWidth(
+                    when (brandLabel) {
+                        "DW" -> 0.6075f
+                        // QT 的徽标整体缩小约 30%（屏幕占比 70%）
+                        "QT" -> 0.70f
+                        else -> 1f
+                    },
+                )
                 .aspectRatio(
                     if (vehicleBitmap != null) {
                         if (brandLabel == "DW") 2236f / 1920f
