@@ -80,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -122,6 +123,21 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
         args.onSendCommand(0x1F, 1)
     }
 
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
+    var coolingDown by remember { mutableStateOf(false) }
+    val pressedSound: () -> Unit = { runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) } }
+    val runAction: (() -> Unit) -> Unit = { action ->
+        if (!coolingDown) {
+            pressedSound()
+            coolingDown = true
+            action()
+            scope.launch {
+                delay(BUTTON_COOLDOWN_MILLIS)
+                coolingDown = false
+            }
+        }
+    }
     BikeLockPageFrame(
         args = args,
         pageTitle = "$versionLabel 专属车控",
@@ -149,27 +165,40 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
             )
         },
     ) {
-        Column(modifier = Modifier.padding(top = 20.dp)) {
-            QtControlPanel(
-                args = args,
-                versionLabel = versionLabel,
-                minimalProduct = minimalProduct,
-                engineOn = engineOn,
-                locked = locked,
-                onToggleEngine = {
-                    val next = !engineOn
-                    engineOn = next
-                    if (next) args.onSendCommand(0x24, 1) else args.onSendCommand(0x23, 1)
-                },
-                onLock = {
-                    locked = true
-                    args.onSendCommand(0x21, 0)
-                },
-                onUnlock = {
-                    locked = false
-                    args.onSendCommand(0x21, 1)
-                },
-            )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(top = 20.dp)) {
+                QtControlPanel(
+                    args = args,
+                    versionLabel = versionLabel,
+                    minimalProduct = minimalProduct,
+                    engineOn = engineOn,
+                    locked = locked,
+                    coolingDown = coolingDown,
+                    runAction = runAction,
+                    onToggleEngine = {
+                        val next = !engineOn
+                        engineOn = next
+                        if (next) args.onSendCommand(0x24, 1) else args.onSendCommand(0x23, 1)
+                    },
+                    onLock = {
+                        locked = true
+                        args.onSendCommand(0x21, 0)
+                    },
+                    onUnlock = {
+                        locked = false
+                        args.onSendCommand(0x21, 1)
+                    },
+                )
+            }
+            if (coolingDown) {
+                Text(
+                    text = "发送处理中...",
+                    color = HtmlReplicaColors.Primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp),
+                )
+            }
         }
     }
 }
@@ -184,11 +213,9 @@ private fun QtControlPanel(
     onToggleEngine: () -> Unit,
     onLock: () -> Unit,
     onUnlock: () -> Unit,
+    coolingDown: Boolean,
+    runAction: (() -> Unit) -> Unit,
 ) {
-    val view = LocalView.current
-    val pressedSound: () -> Unit = { runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) } }
-    val scope = rememberCoroutineScope()
-    var coolingDown by remember { mutableStateOf(false) }
     val pulse = rememberInfiniteTransition(label = "qtEnginePulse")
     val pulseAlpha by pulse.animateFloat(
         initialValue = 0.55f,
@@ -199,18 +226,6 @@ private fun QtControlPanel(
         ),
         label = "qtPulseAlpha",
     )
-    val runAction: (() -> Unit) -> Unit = { action ->
-        if (!coolingDown) {
-            pressedSound()
-            coolingDown = true
-            action()
-            scope.launch {
-                delay(BUTTON_COOLDOWN_MILLIS)
-                coolingDown = false
-            }
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -383,7 +398,6 @@ private fun QtRoundActionButton(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (enabled) 1f else 0.55f
             }
             .drawBehind {
                 if (active) return@drawBehind
@@ -512,7 +526,6 @@ private fun QtEngineStartButton(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
-                alpha = if (enabled) 1f else 0.55f
             }
             .clip(CircleShape)
             .background(
