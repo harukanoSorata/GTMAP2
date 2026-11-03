@@ -110,6 +110,7 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
     val minimalProduct = functionVersion == 0 && productNumber == 2
 
     var distanceLevel by rememberSaveable { mutableIntStateOf(1) }
+    var shakeLevel by rememberSaveable { mutableIntStateOf(1) }
     var leaveToLock by rememberSaveable { mutableIntStateOf(0) }
     // 上电/门锁状态本地即时切换；查询回包到达后再对齐。
     var engineOn by rememberSaveable { mutableStateOf(args.poweredOn ?: false) }
@@ -162,13 +163,21 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
             )
             BikeLockChoiceSection(
                 args = args,
-                title = "离开自动锁车",
+                title = "自动解锁",
                 options = listOf("关", "开"),
                 selected = leaveToLock,
                 onSelect = { value ->
                     leaveToLock = value
                     args.onSendSetting("leaveToLock", 0x36, value)
                 },
+            )
+            BikeLockSliderSection(
+                args = args,
+                title = "震动灵敏度",
+                options = listOf("低", "中", "高"),
+                selected = shakeLevel - 1,
+                onSelect = { index -> shakeLevel = index + 1 },
+                onSelectFinished = { index -> args.onSendSetting("shakeLv", 0x31, index + 1) },
             )
         },
     ) {
