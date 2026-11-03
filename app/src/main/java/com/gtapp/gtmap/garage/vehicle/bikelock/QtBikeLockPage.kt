@@ -148,22 +148,10 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
         refreshHostSettingsOnSettingsOpen = false,
         showHostSettingsCard = false,
         settingsContent = {
-            BikeLockSliderSection(
-                args = args,
-                title = "蓝牙感应距离",
-                options = listOf("近", "中", "远"),
-                selected = distanceLevel - 1,
-                onSelect = { index ->
-                    // 拖动过程只更新 UI，避免每帧写一条 BLE 命令把队列堵死。
-                    distanceLevel = index + 1
-                },
-                onSelectFinished = { index ->
-                    args.onSendSetting("reaction", 0x32, index + 1)
-                },
-            )
+            // 开关放最上面，滑动条放下面
             BikeLockChoiceSection(
                 args = args,
-                title = "自动解锁",
+                title = "离开自动锁车",
                 options = listOf("关", "开"),
                 selected = leaveToLock,
                 onSelect = { value ->
@@ -178,6 +166,19 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
                 selected = shakeLevel - 1,
                 onSelect = { index -> shakeLevel = index + 1 },
                 onSelectFinished = { index -> args.onSendSetting("shakeLv", 0x31, index + 1) },
+            )
+            BikeLockSliderSection(
+                args = args,
+                title = "蓝牙感应距离",
+                options = listOf("近", "中", "远"),
+                selected = distanceLevel - 1,
+                onSelect = { index ->
+                    // 拖动过程只更新 UI，避免每帧写一条 BLE 命令把队列堵死。
+                    distanceLevel = index + 1
+                },
+                onSelectFinished = { index ->
+                    args.onSendSetting("reaction", 0x32, index + 1)
+                },
             )
         },
     ) {
