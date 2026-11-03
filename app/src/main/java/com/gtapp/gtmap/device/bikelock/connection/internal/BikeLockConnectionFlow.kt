@@ -317,8 +317,8 @@ internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnec
     val state = requestMutex.withLock {
         val queries = if (legacyProtocol) {
             listOf(BikeLockProtocol.legacyHostStateQueryFrame())
-        } else if (active.vehicleBrand?.trim()?.uppercase() == "DW") {
-            // DW 实机优先回复 0x14；先发它可省去一次无效的 0x30 等待。
+        } else if (active.vehicleBrand?.trim()?.uppercase() in setOf("DW", "QT")) {
+            // DW/QT 实机优先回复 0x14；先发它可省去一次无效的 0x30 等待。
             listOf(BikeLockProtocol.hostStateQueryFrame(), BikeLockProtocol.vehicleStateQueryFrame())
         } else {
             listOf(BikeLockProtocol.vehicleStateQueryFrame(), BikeLockProtocol.hostStateQueryFrame())
