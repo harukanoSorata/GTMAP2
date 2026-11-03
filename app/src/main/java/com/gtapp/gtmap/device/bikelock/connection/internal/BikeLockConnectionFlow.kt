@@ -314,26 +314,47 @@ internal suspend fun BikeLockCoordinator.refreshVehicleStateInternal(trackConnec
     val active = _state.value.activeDevice ?: return false
     val legacyProtocol = active.vehicleBrand?.trim()?.uppercase() in setOf("BN", "WS")
     _state.value = _state.value.copy(isRefreshingVehicleState = true)
+    val brandCode = active.vehicleBrand?.trim()?.uppercase()
     val state = requestMutex.withLock {
         val queries = if (legacyProtocol) {
             listOf(BikeLockProtocol.legacyHostStateQueryFrame())
-        } else if (active.vehicleBrand?.trim()?.uppercase() in setOf("DW", "QT")) {
+        } else if (brandCode in setOf("DW", "QT")) {
             // DW/QT 实机优先回复 0x14；先发它可省去一次无效的 0x30 等待。
             listOf(BikeLockProtocol.hostStateQueryFrame(), BikeLockProtocol.vehicleStateQueryFrame())
         } else {
             listOf(BikeLockProtocol.vehicleStateQueryFrame(), BikeLockProtocol.hostStateQueryFrame())
         }
-        queries.firstNotNullOfOrNull { query ->
-            recordSentFrame(query)
-            if (!connected.write(query)) return@firstNotNullOfOrNull null
-            val deadline = System.currentTimeMillis() + HEALTH_RESPONSE_TIMEOUT_MS
-            var parsed: BikeLockVehicleState? = null
-            while (parsed == null && System.currentTimeMillis() < deadline) {
-                val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
-                val response = connected.receive(remaining) ?: break
-                parsed = BikeLockProtocol.parseVehicleStateResponse(response)
+        if (brandCode == "QT") {
+            // QT 表里只列了 0x14/0x1F，但门锁状态来自 0x30：
+            // 两条都发并合并（0x14 给上电/电压，0x30 给门锁），否则闭锁/解锁图标没有状态可用。
+            var merged: BikeLockVehicleState? = null
+            queries.forEachIndexed { index, query ->
+                recordSentFrame(query)
+                if (!connected.write(query)) return@forEachIndexed
+                val timeout = if (index == 0) HEALTH_RESPONSE_TIMEOUT_MS else HEALTH_RESPONSE_TIMEOUT_MS / 2
+                val deadline = System.currentTimeMillis() + timeout
+                var parsed: BikeLockVehicleState? = null
+                while (parsed == null && System.currentTimeMillis() < deadline) {
+                    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                    val response = connected.receive(remaining) ?: break
+                    parsed = BikeLockProtocol.parseVehicleStateResponse(response)
+                }
+                parsed?.let { merged = mergeVehicleState(merged, it) }
             }
-            parsed
+            merged
+        } else {
+            queries.firstNotNullOfOrNull { query ->
+                recordSentFrame(query)
+                if (!connected.write(query)) return@firstNotNullOfOrNull null
+                val deadline = System.currentTimeMillis() + HEALTH_RESPONSE_TIMEOUT_MS
+                var parsed: BikeLockVehicleState? = null
+                while (parsed == null && System.currentTimeMillis() < deadline) {
+                    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
+                    val response = connected.receive(remaining) ?: break
+                    parsed = BikeLockProtocol.parseVehicleStateResponse(response)
+                }
+                parsed
+            }
         }
     }
     if (state != null) {
@@ -575,3 +596,27 @@ internal suspend fun BikeLockCoordinator.refreshActiveDeviceIdentityInternal(per
     return true
 }
 
+/** 合并 0x14 / 0x30 两次查询的结果（QT 需要一边给上电、一边给门锁）。 */
+private fun mergeVehicleState(
+    base: BikeLockVehicleState?,
+    next: BikeLockVehicleState,
+): BikeLockVehicleState = if (base == null) {
+    next
+} else {
+    next.copy(
+        poweredOn = next.poweredOn ?: base.poweredOn,
+        doorsLocked = next.doorsLocked ?: base.doorsLocked,
+        armed = next.armed ?: base.armed,
+        hasDirectDoorState = next.hasDirectDoorState || base.hasDirectDoorState,
+        shakeLevel = next.shakeLevel ?: base.shakeLevel,
+        autoSensingLevel = next.autoSensingLevel ?: base.autoSensingLevel,
+        alarmEnabled = next.alarmEnabled ?: base.alarmEnabled,
+        autoLockEnabled = next.autoLockEnabled ?: base.autoLockEnabled,
+        leavePowerOff = next.leavePowerOff ?: base.leavePowerOff,
+        vibrationScanEnabled = next.vibrationScanEnabled ?: base.vibrationScanEnabled,
+        batteryVoltage = next.batteryVoltage ?: base.batteryVoltage,
+        tpmsPressure = next.tpmsPressure ?: base.tpmsPressure,
+        tpmsRaw = next.tpmsRaw ?: base.tpmsRaw,
+        hasHostSettings = next.hasHostSettings || base.hasHostSettings,
+    )
+}

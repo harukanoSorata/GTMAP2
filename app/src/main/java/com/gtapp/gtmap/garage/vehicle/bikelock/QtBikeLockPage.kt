@@ -8,17 +8,18 @@
  * - 完整能力：开锁 0x21/01、关锁 0x21/00、上电 0x24/01、下电 0x23/01、开尾箱锁 0x22/01、寻车 0x29/01；
  *   设置：蓝牙感应距离 0x32（1 近 / 2 中 / 3 远）、离开自动锁车 0x36（0 关 / 1 开）；
  * - 表格里的“功能版本号 0 + 产品序号 2”是精简版（只有开/关锁 + 两项设置）；其它版本按完整能力显示；
- * - 查询整体：主机状态 0x14/01、主机设置项 0x1F/01（进页面自动查一次）。
+ * - 查询整体：主机状态 0x14/01、主机设置项 0x1F/01；门锁状态用 0x30 查询（QT 轮询里两条都发并合并）。
  *
  * UI 对照用户提供的 `car_control_panel.html`：
- * - 白色 Neumorphism：**未按下 = 凸起**（右下柔和暗影 + 左上高光）；
- *   **按下 = 内凹**（缩放 0.96、去掉外阴影、叠一层内阴影、图标变品牌蓝 #0984E3）；
- * - 中央 ENGINE START（上电/下电，本地即时切换）；
- * - 左侧锁/寻车、右侧解锁/尾箱；
- * - 所有按钮共享 **1.5 秒冷却**；两侧装饰线已去掉。
+ * - 四个圆钮**无描边**，Neumorphism 双重柔和阴影（右下暗影 + 左上高光），白→浅灰渐变；
+ * - 按下：缩放 0.96、外阴影消失、叠内阴影（内凹）；
+ * - 状态色：**闭锁时闭锁图标变蓝；解锁时解锁图标变蓝**（由查询到的门锁状态决定，点击后本地即时更新）；
+ * - 所有按钮共享 **1.5 秒冷却**。
  */
 package com.gtapp.gtmap.garage.vehicle.bikelock
 
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import android.view.SoundEffectConstants
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -70,7 +71,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -104,10 +108,14 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
 
     var distanceLevel by rememberSaveable { mutableIntStateOf(1) }
     var leaveToLock by rememberSaveable { mutableIntStateOf(0) }
-    // 上电状态本地即时切换：0x14 回包慢/缺失时也能点上电→下电；回包到了再对齐。
+    // 上电/门锁状态本地即时切换；查询回包到达后再对齐。
     var engineOn by rememberSaveable { mutableStateOf(args.poweredOn ?: false) }
+    var locked by rememberSaveable { mutableStateOf(args.doorsLocked) }
     LaunchedEffect(args.poweredOn) {
         args.poweredOn?.let { engineOn = it }
+    }
+    LaunchedEffect(args.doorsLocked) {
+        args.doorsLocked?.let { locked = it }
     }
     LaunchedEffect(Unit) {
         args.onSendCommand(0x14, 1)
@@ -147,10 +155,19 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
                 versionLabel = versionLabel,
                 minimalProduct = minimalProduct,
                 engineOn = engineOn,
+                locked = locked,
                 onToggleEngine = {
                     val next = !engineOn
                     engineOn = next
                     if (next) args.onSendCommand(0x24, 1) else args.onSendCommand(0x23, 1)
+                },
+                onLock = {
+                    locked = true
+                    args.onSendCommand(0x21, 0)
+                },
+                onUnlock = {
+                    locked = false
+                    args.onSendCommand(0x21, 1)
                 },
             )
         }
@@ -163,7 +180,10 @@ private fun QtControlPanel(
     versionLabel: String,
     minimalProduct: Boolean,
     engineOn: Boolean,
+    locked: Boolean?,
     onToggleEngine: () -> Unit,
+    onLock: () -> Unit,
+    onUnlock: () -> Unit,
 ) {
     val view = LocalView.current
     val pressedSound: () -> Unit = { runCatching { view.playSoundEffect(SoundEffectConstants.CLICK) } }
@@ -246,12 +266,12 @@ private fun QtControlPanel(
                         size = buttonSize,
                         label = "关锁",
                         enabled = !coolingDown,
-                        onClick = { runAction { args.onSendCommand(0x21, 0) } },
-                    ) { pressed ->
+                        onClick = { runAction(onLock) },
+                    ) {
                         Icon(
                             Icons.Default.Lock,
                             null,
-                            tint = if (pressed) BrandBlue else IconGray,
+                            tint = if (locked == true) BrandBlue else IconGray,
                             modifier = Modifier.size(buttonSize * 0.42f),
                         )
                     }
@@ -261,11 +281,11 @@ private fun QtControlPanel(
                             label = "寻车",
                             enabled = !coolingDown,
                             onClick = { runAction { args.onSendCommand(0x29, 1) } },
-                        ) { pressed ->
+                        ) {
                             Icon(
                                 Icons.Default.Notifications,
                                 null,
-                                tint = if (pressed) BrandBlue else IconGray,
+                                tint = IconGray,
                                 modifier = Modifier.size(buttonSize * 0.42f),
                             )
                         }
@@ -280,12 +300,12 @@ private fun QtControlPanel(
                         size = buttonSize,
                         label = "开锁",
                         enabled = !coolingDown,
-                        onClick = { runAction { args.onSendCommand(0x21, 1) } },
-                    ) { pressed ->
+                        onClick = { runAction(onUnlock) },
+                    ) {
                         Icon(
                             Icons.Default.LockOpen,
                             null,
-                            tint = if (pressed) BrandBlue else IconGray,
+                            tint = if (locked == false) BrandBlue else IconGray,
                             modifier = Modifier.size(buttonSize * 0.42f),
                         )
                     }
@@ -295,11 +315,11 @@ private fun QtControlPanel(
                             label = "开尾箱锁",
                             enabled = !coolingDown,
                             onClick = { runAction { args.onSendCommand(0x22, 1) } },
-                        ) { pressed ->
+                        ) {
                             VehicleControlSvgIcon(
                                 icon = VehicleControlSvg.RearTrunk,
                                 active = args.tailgateOpen == true,
-                                tint = if (pressed || args.tailgateOpen == true) "#0984E3" else "#4B5563",
+                                tint = if (args.tailgateOpen == true) "#0984E3" else "#4B5563",
                                 modifier = Modifier.size(buttonSize * 0.5f),
                             )
                         }
@@ -321,10 +341,24 @@ private fun QtControlPanel(
     }
 }
 
+/** 用原生 Canvas + BlurMaskFilter 画 CSS `box-shadow` 效果（Compose 单阴影做不出双阴影）。 */
+private fun DrawScope.drawSoftShadow(radius: Float, offset: Offset, color: Color, sigma: Float) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color.toArgb()
+        maskFilter = BlurMaskFilter(sigma, BlurMaskFilter.Blur.NORMAL)
+    }
+    drawContext.canvas.nativeCanvas.drawCircle(
+        center.x + offset.x,
+        center.y + offset.y,
+        radius,
+        paint,
+    )
+}
+
 /**
- * 圆形动作按钮（Neumorphism）：
- * - 未按下：凸起（右下柔和暗影 + 左上高光 + 白→浅灰渐变）；
- * - 按下：缩放 0.96、外阴影消失、叠内阴影（内凹）、图标变品牌蓝；
+ * 圆形动作按钮（1:1 复刻 HTML `.action-btn`）：
+ * - 无描边；凸起 = 右下 `#D1D9E6` 柔和阴影 + 左上白色高光（6px 偏移 / 16px 模糊的比例）；
+ * - 按下 = 缩放 0.96、外阴影消失、叠内阴影（内凹）+ 渐变反转；
  * - 冷却中：半透明且不可点。
  */
 @Composable
@@ -333,7 +367,7 @@ private fun QtRoundActionButton(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    content: @Composable (pressed: Boolean) -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -354,40 +388,24 @@ private fun QtRoundActionButton(
             .drawBehind {
                 if (active) return@drawBehind
                 val r = size.toPx() / 2f
-                // 右下柔和暗影
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(ShadowDeeper.copy(alpha = 0.55f), Color.Transparent),
-                        center = center + Offset(r * 0.16f, r * 0.22f),
-                        radius = r * 1.42f,
-                    ),
-                    radius = r * 1.42f,
-                    center = center + Offset(r * 0.12f, r * 0.16f),
-                )
-                // 左上高光
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.95f), Color.Transparent),
-                        center = center - Offset(r * 0.35f, r * 0.35f),
-                        radius = r * 1.25f,
-                    ),
-                    radius = r * 1.25f,
-                    center = center - Offset(r * 0.35f, r * 0.35f),
-                )
+                // 对应 CSS: 6px 6px 16px #d1d9e6（按按钮尺寸等比）
+                drawSoftShadow(r, Offset(r * 0.18f, r * 0.18f), ShadowDark, r * 0.45f)
+                // 对应 CSS: -6px -6px 16px #ffffff
+                drawSoftShadow(r, Offset(-r * 0.18f, -r * 0.18f), Color.White, r * 0.45f)
             }
             .clip(CircleShape)
             .background(
                 if (active) {
                     Brush.linearGradient(listOf(Color(0xFFE1E8F2), Color(0xFFF8FAFD)))
                 } else {
-                    Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE8EEF7)))
+                    Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE6ECF5)))
                 },
             )
             .drawWithContent {
                 drawContent()
                 if (active) {
                     val r = size.toPx() / 2f
-                    // 内阴影（左上角压暗，形成按下凹陷感）
+                    // 对应 CSS: inset 4px 4px 8px #d1d9e6（左上内阴影）
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(Color.Transparent, Color(0x40506386)),
@@ -398,11 +416,6 @@ private fun QtRoundActionButton(
                     )
                 }
             }
-            .border(
-                width = 1.dp,
-                color = if (active) ShadowDeeper.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.95f),
-                shape = CircleShape,
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -412,7 +425,7 @@ private fun QtRoundActionButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        content(active)
+        content()
     }
 }
 
@@ -434,15 +447,7 @@ private fun QtEngineBezel(
             .size(size)
             .drawBehind {
                 val r = size.toPx() / 2f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(ShadowDeeper.copy(alpha = 0.45f), Color.Transparent),
-                        center = center + Offset(r * 0.16f, r * 0.2f),
-                        radius = r * 1.42f,
-                    ),
-                    radius = r * 1.42f,
-                    center = center + Offset(r * 0.12f, r * 0.15f),
-                )
+                drawSoftShadow(r, Offset(r * 0.16f, r * 0.2f), ShadowDark, r * 0.4f)
             }
             .clip(CircleShape)
             .background(Brush.linearGradient(listOf(BezelLight, BezelLight2)))
