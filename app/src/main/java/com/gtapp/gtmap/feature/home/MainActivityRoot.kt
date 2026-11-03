@@ -976,17 +976,23 @@ internal fun MainActivity.MainActivityRoot() {
                 }
             }
 
+            // 连接抖动时先观察 3 秒：状态若恢复，LaunchedEffect 会被取消，不会弹窗；
+            // 30 秒内最多提示一次，避免"疯狂跳弹窗"。
+            val lastBikeLockFailurePromptAt = remember { longArrayOf(0L) }
             LaunchedEffect(bikeLockState.status, bikeLockState.error) {
-                if (bikeLockState.status == BikeLockStatus.Failed) {
-                    activity.showPrompt(
-                        AppPromptState(
-                            title = "蓝牙车锁连接失败",
-                            message = bikeLockState.error ?: "请确认车锁已配对并处于可连接状态。",
-                            tone = AppPromptTone.Warning,
-                            confirmLabel = "知道了"
-                        )
+                if (bikeLockState.status != BikeLockStatus.Failed) return@LaunchedEffect
+                delay(3_000L)
+                val now = System.currentTimeMillis()
+                if (now - lastBikeLockFailurePromptAt[0] < 30_000L) return@LaunchedEffect
+                lastBikeLockFailurePromptAt[0] = now
+                activity.showPrompt(
+                    AppPromptState(
+                        title = "蓝牙车锁连接失败",
+                        message = bikeLockState.error ?: "请确认车锁已配对并处于可连接状态。",
+                        tone = AppPromptTone.Warning,
+                        confirmLabel = "知道了"
                     )
-                }
+                )
             }
 
             LaunchedEffect(
