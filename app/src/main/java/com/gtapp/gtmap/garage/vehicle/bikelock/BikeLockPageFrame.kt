@@ -140,6 +140,8 @@ internal fun BikeLockPageFrame(
     showTelemetry: Boolean = true,
     /** 打开“车辆设置”时是否自动查询主机设置（QT 会连发 3 条查询把命令队列占住，故关闭）。 */
     refreshHostSettingsOnSettingsOpen: Boolean = true,
+    /** 是否显示通用的“主机设置”卡（防盗报警/断电/震动扫描等，QT 表里没有这些能力，故关闭）。 */
+    showHostSettingsCard: Boolean = true,
     settingsContent: @Composable ColumnScope.() -> Unit = {},
     vehicleOverlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable ColumnScope.() -> Unit
@@ -700,6 +702,7 @@ internal fun BikeLockPageFrame(
             brandLabel = brandLabel,
             settingsContent = settingsContent,
             refreshHostSettingsOnOpen = refreshHostSettingsOnSettingsOpen,
+            showHostSettingsCard = showHostSettingsCard,
             hasInstrumentModule = args.hasInstrumentModule,
             hasTboxModule = args.hasTboxModule,
             onManageInstrument = { instrumentManagementOpen = true },

@@ -223,6 +223,7 @@ internal fun BikeLockSettingsPage(
     onManageInstrument: () -> Unit,
     onManageTbox: () -> Unit,
     refreshHostSettingsOnOpen: Boolean = true,
+    showHostSettingsCard: Boolean = true,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -270,13 +271,15 @@ internal fun BikeLockSettingsPage(
             )
         }
 
-        Column(
-            modifier = bikeLockCardModifier(
-                args.darkMode,
-                padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            ),
-        ) {
-            HostSettingsCard(args)
+        if (showHostSettingsCard) {
+            Column(
+                modifier = bikeLockCardModifier(
+                    args.darkMode,
+                    padding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                ),
+            ) {
+                HostSettingsCard(args)
+            }
         }
         // 品牌专属设置（感应距离/自动锁车等）。此前这个参数从未被调用，
         // 导致所有厂商页传进来的设置项都不可见，用户以为"设置里的按钮用不了"。

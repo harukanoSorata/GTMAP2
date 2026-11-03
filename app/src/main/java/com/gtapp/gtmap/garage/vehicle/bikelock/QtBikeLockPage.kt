@@ -145,6 +145,7 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
         pageTitle = "$versionLabel 专属车控",
         showTelemetry = false,
         refreshHostSettingsOnSettingsOpen = false,
+        showHostSettingsCard = false,
         settingsContent = {
             BikeLockSliderSection(
                 args = args,
