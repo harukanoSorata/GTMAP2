@@ -172,6 +172,8 @@ internal fun BikeLockPageFrame(
     val vehicleBitmap = remember(brandLabel) {
         val assetPath = when (brandLabel) {
             "DW" -> "vehicle_models/DW01.png"
+            // QT01/QT02 暂时共用同一张厂商徽标（放在 assets，和 DW 一样的加载方式）。
+            "QT" -> "vehicle_models/QT01.png"
             else -> null
         } ?: return@remember null
         runCatching {
@@ -229,8 +231,15 @@ internal fun BikeLockPageFrame(
     ) {
         Box(
             modifier = modifier
-                .fillMaxWidth(if (vehicleBitmap != null) 0.6075f else 1f)
-                .aspectRatio(if (vehicleBitmap != null) 2236f / 1920f else 16f / 7f)
+                .fillMaxWidth(if (brandLabel == "DW") 0.6075f else 1f)
+                .aspectRatio(
+                    if (vehicleBitmap != null) {
+                        if (brandLabel == "DW") 2236f / 1920f
+                        else vehicleBitmap.width.toFloat() / vehicleBitmap.height.toFloat()
+                    } else {
+                        16f / 7f
+                    },
+                )
                 .offset(y = imageOffset)
                 .zIndex(if (brandLabel == "DW") 0.2f else -1f)
         ) {
