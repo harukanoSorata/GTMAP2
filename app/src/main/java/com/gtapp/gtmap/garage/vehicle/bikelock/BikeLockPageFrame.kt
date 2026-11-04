@@ -150,6 +150,7 @@ internal fun BikeLockPageFrame(
     val titleColor = if (args.darkMode) Color.White else Color(0xFF111827)
     val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
     val context = LocalContext.current
+    var showTrailHistory by remember { mutableStateOf(false) }
     val brandLabel = args.vehicleBrand?.trim()?.uppercase().orEmpty()
     val imageId = remember(args.imageAsset, brandLabel) {
         val requested = args.imageAsset?.lowercase()
@@ -645,7 +646,27 @@ internal fun BikeLockPageFrame(
                 modifier = bikeLockCardModifier(args.darkMode),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                BikeLockSectionTitle("车辆定位", args.darkMode)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    BikeLockSectionTitle("车辆定位", args.darkMode)
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (args.tboxDeviceId != null) {
+                        Text(
+                            text = "历史轨迹",
+                            color = HtmlReplicaColors.Primary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable { showTrailHistory = true },
+                        )
+                    }
+                }
+                if (showTrailHistory && args.tboxDeviceId != null) {
+                    TrailHistoryScreen(
+                        deviceId = args.tboxDeviceId,
+                        darkMode = args.darkMode,
+                    ) { showTrailHistory = false }
+                }
                 TboxLocationMap(
                     darkMode = args.darkMode,
                     latitude = args.tboxLatitude,

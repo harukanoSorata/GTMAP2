@@ -1,4 +1,4 @@
-/*
+﻿/*
  * UI/state root note:
  * This file owns Compose state and screen orchestration only. Business/device logic
  * lives in AppContainer, services and feature models. It is intentionally kept as a
@@ -1656,6 +1656,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     },
                     hasTboxModule = selectedGarageVehicle?.tboxModuleId != null,
                     tboxSerial = (selectedTboxDevice?.moduleSn ?: persistedTboxSnapshot?.moduleSn)?.takeIf { it.isNotBlank() },
+                    tboxDeviceId = (selectedTboxDevice?.id ?: persistedTboxSnapshot?.serverDeviceId)?.takeIf { it.isNotBlank() },
                     tboxHostProductCode = selectedTboxDevice?.hostProductCode ?: persistedTboxSnapshot?.hostProductCode,
                     tboxHostModelCode = selectedTboxDevice?.hostModelCode ?: persistedTboxSnapshot?.hostModelCode,
                     tboxHostVersion = listOfNotNull(
