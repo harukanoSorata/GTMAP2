@@ -698,13 +698,33 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             while (true) {
                 runCatching {
                     TboxEventStream.connect(context) { event ->
-                        if (event.optString("type") == "deviceStatus") {
-                            event.optJSONObject("status")?.let { status ->
+                        when (event.optString("type")) {
+                            "deviceStatus" -> event.optJSONObject("status")?.let { status ->
                                 TboxCoordinator.applyStatusPush(
                                     deviceId = event.optString("deviceId"),
                                     status = status,
                                     statusUpdatedAtMs = event.optLong("statusUpdatedAt").takeIf { it > 0L },
                                 )
+                            }
+                            // Admin bind/unbind or a new container changed the
+                            // user's garage: pull the authoritative snapshot now
+                            // instead of waiting for the 30s fallback poll.
+                            "vehicleChanged" -> uiScope.launch {
+                                runCatching { cloudVehicleRepository.sync(accountScope) }
+                            }
+                            "geofenceAlert" -> {
+                                val payload = event.optJSONObject("payload")
+                                val exit = payload?.optString("eventType") == "exit"
+                                uiScope.launch {
+                                    onShowPrompt(
+                                        AppPromptState(
+                                            title = if (exit) "车辆离开围栏" else "车辆进入围栏",
+                                            message = if (exit) "车辆已驶出电子围栏范围，请确认是否本人操作。" else "车辆已回到电子围栏范围内。",
+                                            tone = if (exit) AppPromptTone.Warning else AppPromptTone.Info,
+                                            confirmLabel = "知道了",
+                                        )
+                                    )
+                                }
                             }
                         }
                     }

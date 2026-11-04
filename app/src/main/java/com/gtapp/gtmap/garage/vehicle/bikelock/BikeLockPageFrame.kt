@@ -151,6 +151,7 @@ internal fun BikeLockPageFrame(
     val subtitleColor = if (args.darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
     val context = LocalContext.current
     var showTrailHistory by remember { mutableStateOf(false) }
+    var showGeofence by remember { mutableStateOf(false) }
     val brandLabel = args.vehicleBrand?.trim()?.uppercase().orEmpty()
     val imageId = remember(args.imageAsset, brandLabel) {
         val requested = args.imageAsset?.lowercase()
@@ -659,6 +660,13 @@ internal fun BikeLockPageFrame(
                             fontSize = 13.sp,
                             modifier = Modifier.clickable { showTrailHistory = true },
                         )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "电子围栏",
+                            color = HtmlReplicaColors.Primary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clickable { showGeofence = true },
+                        )
                     }
                 }
                 if (showTrailHistory && args.tboxDeviceId != null) {
@@ -666,6 +674,14 @@ internal fun BikeLockPageFrame(
                         deviceId = args.tboxDeviceId,
                         darkMode = args.darkMode,
                     ) { showTrailHistory = false }
+                }
+                if (showGeofence && args.tboxDeviceId != null) {
+                    GeofenceScreen(
+                        deviceId = args.tboxDeviceId,
+                        centerLat = args.tboxLatitude,
+                        centerLon = args.tboxLongitude,
+                        darkMode = args.darkMode,
+                    ) { showGeofence = false }
                 }
                 TboxLocationMap(
                     darkMode = args.darkMode,
