@@ -180,6 +180,8 @@ import androidx.compose.ui.window.Dialog
 import com.gtapp.gtmap.ota.OtaUpdateStage
 import com.gtapp.gtmap.ota.OtaUpdateUiState
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxStatus
+import com.gtapp.gtmap.device.tbox.connection.internal.TboxCoordinator
+import com.gtapp.gtmap.device.tbox.connection.internal.TboxEventStream
 import com.gtapp.gtmap.device.tbox.connection.internal.TboxUiState
 import com.gtapp.gtmap.device.tbox.domain.TboxHostSettings
 import com.gtapp.gtmap.garage.vehicle.bikelock.HostSettingsSnapshot
@@ -681,20 +683,37 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     cloudVehicleRepository.sync(accountScope)
-                    delay(3_000L)
+                    delay(30_000L)
                 }
             }
         }
     }
     // 打开 APP / 回到前台：立即刷新一次 TBOX 快照（一次 HTTP，读云端 device_status）。
     // 车辆页可见期间每 60s 刷新一次，不再向设备发命令。真正缺失状态时才在下方补一次查询。
+    // Primary sync path: server pushes deviceStatus over SSE. Polling below is
+    // only a reconnect/fallback safety net, not the state transport.
     LaunchedEffect(isAuthenticated, accountScope) {
         if (!isAuthenticated) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            FormalDeviceModules.refreshTbox()
-            // 3s while the app is in the foreground: BCM changes reach the
-            // server within ~2s, so the phone reflects them within a few seconds.
-            delay(3_000L)
+            while (true) {
+                runCatching {
+                    TboxEventStream.connect(context) { event ->
+                        if (event.optString("type") == "deviceStatus") {
+                            event.optJSONObject("status")?.let { status ->
+                                TboxCoordinator.applyStatusPush(
+                                    deviceId = event.optString("deviceId"),
+                                    status = status,
+                                    statusUpdatedAtMs = event.optLong("statusUpdatedAt").takeIf { it > 0L },
+                                )
+                            }
+                        }
+                    }
+                }
+                // Stream closed (network/lifecycle): retry shortly; a full
+                // snapshot refresh covers any events missed while offline.
+                runCatching { FormalDeviceModules.refreshTbox() }
+                delay(3_000L)
+            }
         }
     }
     // 冷启动按“最常用优先”补查 TBOX 容器状态（最多 3 台，串行，避免挤占控制命令）。

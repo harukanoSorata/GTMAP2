@@ -64,12 +64,18 @@ internal object TboxCoordinator {
         if (context != null) return
         context = value.applicationContext
         mutableState.value = TboxUiState()
-        if (!SettingsStore.getRemoteToken(context!!).isNullOrBlank()) refresh()
+        val hasToken = !SettingsStore.getRemoteToken(context!!).isNullOrBlank()
+        android.util.Log.i("TBOXDBG", "initialize tokenPresent=$hasToken")
+        if (hasToken) refresh()
     }
 
     fun refresh(): Job {
-        val ctx = context ?: return Job().apply { complete() }
+        val ctx = context ?: run {
+            android.util.Log.w("TBOXDBG", "refresh skipped: context=null")
+            return Job().apply { complete() }
+        }
         if (SettingsStore.getRemoteToken(ctx).isNullOrBlank()) {
+            android.util.Log.w("TBOXDBG", "refresh skipped: token blank")
             mutableState.value = TboxUiState()
             return Job().apply { complete() }
         }
@@ -77,9 +83,11 @@ internal object TboxCoordinator {
         val requestListGeneration = deviceListGeneration
         return scope.launch(Dispatchers.IO) {
             runCatching { TboxApi.list(ctx) }.onSuccess { devices ->
+                android.util.Log.i("TBOXDBG", "list ok n=${devices.size} power=${devices.firstOrNull()?.poweredOn} lock=${devices.firstOrNull()?.doorsLocked}")
                 if (requestGeneration != accountGeneration || requestListGeneration != deviceListGeneration) return@onSuccess
                 mutableState.value = uiStateFromDevices(devices)
             }.onFailure { error ->
+                android.util.Log.e("TBOXDBG", "list failed: ${error.message}", error)
                 if (requestGeneration == accountGeneration) {
                     mutableState.value = mutableState.value.copy(status = TboxStatus.Error, error = error.message ?: "4G/GPS 模块 加载失败")
                 }
@@ -331,6 +339,47 @@ internal object TboxCoordinator {
             )
         }
         mutableState.value = mutableState.value.copy(devices = next)
+    }
+
+    /**
+     * Applies a server-pushed device status snapshot. Stale pushes (older than
+     * the currently displayed statusUpdatedAt) are ignored.
+     */
+    fun applyStatusPush(deviceId: String, status: org.json.JSONObject, statusUpdatedAtMs: Long?) {
+        val current = mutableState.value.devices.firstOrNull { it.id.equals(deviceId, ignoreCase = true) } ?: return
+        val incoming = statusUpdatedAtMs ?: status.optLong("statusUpdatedAt").takeIf { it > 0L }
+        if (incoming != null && current.statusUpdatedAt != null && incoming <= current.statusUpdatedAt) {
+            android.util.Log.i("TBOXDBG", "push stale incoming=$incoming current=${current.statusUpdatedAt}")
+            return
+        }
+        val powered = status.boolOrNull("powerOn") ?: status.boolOrNull("poweredOn") ?: current.poweredOn
+        val locked = status.boolOrNull("doorsLocked") ?: status.boolOrNull("locked")
+            ?: status.boolOrNull("lockOpened")?.let { !it } ?: current.doorsLocked
+        val next = mutableState.value.devices.map { device ->
+            if (!device.id.equals(deviceId, ignoreCase = true)) device
+            else device.copy(
+                poweredOn = powered,
+                doorsLocked = locked,
+                tailgateOpen = status.boolOrNull("tailgateOpen") ?: device.tailgateOpen,
+                statusUpdatedAt = incoming ?: device.statusUpdatedAt,
+            )
+        }
+        mutableState.value = uiStateFromDevices(next)
+        android.util.Log.i("TBOXDBG", "push applied device=$deviceId power=$powered lock=$locked ts=$incoming")
+    }
+
+    private fun org.json.JSONObject.boolOrNull(key: String): Boolean? {
+        val roots = listOf(this, optJSONObject("state"), optJSONObject("parsedHostReport"))
+        for (root in roots) {
+            if (root == null || !root.has(key) || root.isNull(key)) continue
+            return when (val value = root.opt(key)) {
+                is Boolean -> value
+                is Number -> value.toInt() != 0
+                is String -> value.equals("true", true) || value == "1"
+                else -> null
+            }
+        }
+        return null
     }
 
     fun updateVehicleState(deviceId: String, data: org.json.JSONObject) {
