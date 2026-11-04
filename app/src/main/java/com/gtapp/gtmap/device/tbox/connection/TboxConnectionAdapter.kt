@@ -440,6 +440,18 @@ class TboxModuleRuntimeAdapter(
         check(status in setOf("success", "succeeded", "completed")) {
             final.optString("message").ifBlank { "4G/GPS 模块 命令未成功（$status）" }
         }
+        // Feed the response back into the shared TBOX state/identity so query
+        // results (state/parsedHostReport) are not discarded.
+        val deviceId = runCatching {
+            resolveDeviceId(
+                VehicleCoordinatorTargetResolver(repository).requireAnyModule(
+                    accountId, vehicleId, VehicleModuleType.TBOX,
+                )
+            )
+        }.getOrNull()
+        if (deviceId != null) {
+            runCatching { TboxCoordinator.applyResponse(deviceId, final) }
+        }
         return final
     }
 

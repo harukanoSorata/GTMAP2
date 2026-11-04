@@ -311,6 +311,28 @@ internal object TboxCoordinator {
     }
 
     /** Explicit vehicle-targeted operations must not overwrite another active vehicle's UI state. */
+    /** Applies a device command/query response to the device's state + identity. */
+    fun applyResponse(deviceId: String, response: org.json.JSONObject) {
+        val payload = response.optJSONObject("data") ?: response
+        updateVehicleState(deviceId, payload)
+        val parsed = payload.optJSONObject("parsedHostReport") ?: return
+        val model = parsed.optString("modelCode").takeIf { it.isNotBlank() && it != "null" }
+        val product = parsed.optString("productCode").takeIf { it.isNotBlank() && it != "null" }
+        val high = if (parsed.has("hostVersionHigh") && !parsed.isNull("hostVersionHigh")) parsed.optInt("hostVersionHigh") else null
+        val low = if (parsed.has("hostVersionLow") && !parsed.isNull("hostVersionLow")) parsed.optInt("hostVersionLow") else null
+        if (model == null && product == null && high == null && low == null) return
+        val next = mutableState.value.devices.map { device ->
+            if (!device.id.equals(deviceId, ignoreCase = true)) device
+            else device.copy(
+                hostModelCode = model ?: device.hostModelCode,
+                hostProductCode = product ?: device.hostProductCode,
+                hostVersionHigh = high ?: device.hostVersionHigh,
+                hostVersionLow = low ?: device.hostVersionLow,
+            )
+        }
+        mutableState.value = mutableState.value.copy(devices = next)
+    }
+
     fun updateVehicleState(deviceId: String, data: org.json.JSONObject) {
         updateForDevice(deviceId) {
             applyVehicleState(it, "queryhoststatus", data).copy(status = TboxStatus.Online, error = null)
@@ -366,8 +388,13 @@ internal object TboxCoordinator {
     }
 
     private fun applyVehicleState(state: TboxUiState, action: String, data: org.json.JSONObject?): TboxUiState {
-        val parsed = data?.optJSONObject("parsedHostReport")
-        val source = parsed ?: data?.optJSONObject("vehicleState") ?: data?.optJSONObject("state") ?: data
+        // parsedHostReport only carries host identity (model/version); the real
+        // vehicle flags live in state/vehicleState. Mixing them made every
+        // query response look like "no state change".
+        val source = data?.optJSONObject("state")
+            ?: data?.optJSONObject("vehicleState")
+            ?: data?.optJSONObject("parsedHostReport")
+            ?: data
         val incomingTime = data?.opt("statusUpdatedAt")?.let(::parseTimestamp)
             ?: data?.opt("updatedAt")?.let(::parseTimestamp)
         if (incomingTime != null && state.statusUpdatedAt != null && incomingTime < state.statusUpdatedAt!!) {

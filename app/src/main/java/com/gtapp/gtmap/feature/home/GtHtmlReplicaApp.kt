@@ -504,6 +504,18 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
     }
     val selectedTboxId = selectedTboxDevice?.id
+    // 车型代号未知时自动查一次设备身份：设备回包里的 parsedHostReport
+    // 现在会被 TboxCoordinator.applyResponse 消费，查完即可切到对应厂商页，
+    // 不再一直停在“暂不支持的车辆型号/重新查询设备代号”。
+    var autoIdentityQueried by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(selectedVehicleId, selectedTboxDevice?.id, selectedTboxDevice?.hostModelCode) {
+        val vehicleId = selectedVehicleId ?: return@LaunchedEffect
+        val device = selectedTboxDevice ?: return@LaunchedEffect
+        if (!device.online || !device.hostModelCode.isNullOrBlank()) return@LaunchedEffect
+        if (autoIdentityQueried == vehicleId) return@LaunchedEffect
+        autoIdentityQueried = vehicleId
+        runCatching { tboxRuntimeAdapter.queryIdentity(accountScope, vehicleId) }
+    }
     var persistedTboxSnapshot by remember { mutableStateOf<com.gtapp.gtmap.vehicle.domain.TboxModuleSnapshot?>(null) }
     LaunchedEffect(accountScope, selectedGarageVehicle?.tboxModuleId) {
         persistedTboxSnapshot = selectedGarageVehicle?.tboxModuleId?.let { vehicleRepository.tboxSnapshot(it) }
