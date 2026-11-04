@@ -692,7 +692,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         if (!isAuthenticated) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             FormalDeviceModules.refreshTbox()
-            delay(60_000L)
+            // 3s while the app is in the foreground: BCM changes reach the
+            // server within ~2s, so the phone reflects them within a few seconds.
+            delay(3_000L)
         }
     }
     // 冷启动按“最常用优先”补查 TBOX 容器状态（最多 3 台，串行，避免挤占控制命令）。
@@ -881,10 +883,12 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         bikeLockState.poweredOn,
         bikeLockState.doorsLocked,
         selectedTboxDevice?.online,
-        tboxState.poweredOn,
-        tboxState.doorsLocked,
+        selectedTboxDevice?.statusUpdatedAt,
+        selectedTboxDevice?.poweredOn,
+        selectedTboxDevice?.doorsLocked,
     ) {
         val vehicleId = selectedVehicleId ?: return@LaunchedEffect
+        val tbox = selectedTboxDevice
         when {
             selectedActiveBikeLock != null &&
                 (bikeLockState.poweredOn != null || bikeLockState.doorsLocked != null) -> {
@@ -894,12 +898,15 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     poweredOn = bikeLockState.poweredOn,
                 )
             }
-            selectedTboxDevice?.online == true &&
-                (tboxState.poweredOn != null || tboxState.doorsLocked != null) -> {
+            // Per-device state, not the account-wide aggregate: with more than
+            // one TBOX the global tboxState belonged to whichever device changed
+            // last, so the selected vehicle could show another car's state.
+            tbox?.online == true &&
+                (tbox.poweredOn != null || tbox.doorsLocked != null) -> {
                 bcmRuntimeBridge.acceptTboxStatus(
                     vehicleId = vehicleId,
-                    locked = tboxState.doorsLocked,
-                    poweredOn = tboxState.poweredOn,
+                    locked = tbox.doorsLocked,
+                    poweredOn = tbox.poweredOn,
                 )
             }
         }

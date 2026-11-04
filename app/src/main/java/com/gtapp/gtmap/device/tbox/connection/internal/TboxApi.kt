@@ -145,15 +145,28 @@ object TboxApi {
     }
 
     private fun JSONObject.booleanOrNull(key: String): Boolean? {
-        val root = optJSONObject("parsedHostReport") ?: this
-        val value = root.opt(key)
-        if (value == null || value === JSONObject.NULL) return null
-        return when (value) {
-            is Boolean -> value
-            is Number -> value.toInt() != 0
-            is String -> value.equals("true", true) || value == "1"
-            else -> null
+        // Order matters: vehicle flags live at the payload top level or in the
+        // nested "state" object; parsedHostReport only carries identity/settings.
+        // The old implementation read parsedHostReport first and therefore
+        // dropped every power/lock update coming from hostStateChange.
+        val candidates = listOf(
+            this,
+            optJSONObject("state"),
+            optJSONObject("deviceStatus"),
+            optJSONObject("parsedHostReport"),
+        )
+        for (root in candidates) {
+            if (root == null) continue
+            val value = root.opt(key)
+            if (value == null || value === JSONObject.NULL) continue
+            return when (value) {
+                is Boolean -> value
+                is Number -> value.toInt() != 0
+                is String -> value.equals("true", true) || value == "1"
+                else -> null
+            }
         }
+        return null
     }
 
     private fun JSONObject.intValue(key: String): Int? = if (has(key) && !isNull(key)) optInt(key).takeIf { it != 0 || optString(key) == "0" } else null
