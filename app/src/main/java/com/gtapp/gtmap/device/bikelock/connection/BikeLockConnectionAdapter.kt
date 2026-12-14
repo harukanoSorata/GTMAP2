@@ -76,6 +76,9 @@ internal class BikeLockConnectionAdapter(
 
     override fun observeState(): StateFlow<DeviceConnectionState> = _state.asStateFlow()
 
+    /** Latest identity resolved by the shared coordinator, for Room persistence. */
+    fun currentDevice(): BikeLockSavedDevice? = coordinator.state.value.activeDevice
+
     override suspend fun connect(target: DeviceConnectionTarget): DeviceConnectionResult {
         val normalized = target.normalized()
         GtLog.i(TAG, "connect vehicle=${normalized.vehicleId} module=${normalized.moduleId} target=${normalized.identity.hardwareKey}")

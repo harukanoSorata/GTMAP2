@@ -141,8 +141,35 @@ class CloudVehicleRepository(
             .put("clientRequestId", clientRequestId))
     }
 
-    suspend fun sendCommand(serverVehicleId: String, serverModuleId: String, action: String, clientRequestId: String): JSONObject =
-        sendNamedCommand(serverVehicleId, serverModuleId, "vehicleControl", JSONObject().put("action", action), clientRequestId)
+    suspend fun sendCommand(
+        serverVehicleId: String,
+        serverModuleId: String,
+        action: String,
+        clientRequestId: String,
+        controlKey: String? = null,
+        desired: Int? = null,
+    ): JSONObject {
+        val params = JSONObject().put("action", action)
+        if (controlKey != null) params.put("controlKey", controlKey)
+        if (desired != null) params.put("desired", desired)
+        return sendNamedCommand(serverVehicleId, serverModuleId, "vehicleControl", params, clientRequestId)
+    }
+
+    suspend fun getShadow(serverVehicleId: String): JSONObject = withContext(Dispatchers.IO) {
+        api.shadow(serverVehicleId)
+    }
+
+    suspend fun sendShadowIntent(
+        serverVehicleId: String,
+        control: String,
+        desired: Boolean,
+        clientMutationId: String = java.util.UUID.randomUUID().toString(),
+    ): JSONObject = withContext(Dispatchers.IO) {
+        api.shadowIntent(serverVehicleId, JSONObject()
+            .put("control", control)
+            .put("desired", desired)
+            .put("clientMutationId", clientMutationId))
+    }
 
     suspend fun sendLocationCommand(serverVehicleId: String, serverModuleId: String, clientRequestId: String): JSONObject =
         withContext(Dispatchers.IO) {
@@ -154,10 +181,10 @@ class CloudVehicleRepository(
                 .put("clientRequestId", clientRequestId))
         }
 
-    suspend fun awaitCommand(commandId: String, attempts: Int = 10): JSONObject =
+    suspend fun awaitCommand(commandId: String, attempts: Int = 60): JSONObject =
         awaitCommandInternal(commandId, attempts, setOf("success", "succeeded", "completed", "failed", "error", "timeout", "offline"))
 
-    suspend fun awaitCommandAccepted(commandId: String, attempts: Int = 10): JSONObject =
+    suspend fun awaitCommandAccepted(commandId: String, attempts: Int = 60): JSONObject =
         awaitCommandInternal(commandId, attempts, setOf("success", "succeeded", "completed", "accepted", "failed", "error", "timeout", "offline"))
 
     private suspend fun awaitCommandInternal(commandId: String, attempts: Int, terminalStatuses: Set<String>): JSONObject =
@@ -414,6 +441,12 @@ internal class CloudVehicleApi(private val context: Context) {
 
     fun commandStatus(commandId: String): JSONObject =
         dataObject(request("GET", "/api/gt/app/commands/$commandId"))
+
+    fun shadow(serverVehicleId: String): JSONObject =
+        dataObject(request("GET", "/api/gt/app/vehicles/$serverVehicleId/shadow"))
+
+    fun shadowIntent(serverVehicleId: String, body: JSONObject): JSONObject =
+        dataObject(request("POST", "/api/gt/app/vehicles/$serverVehicleId/shadow/intent", body))
 
     private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
         val result = try {

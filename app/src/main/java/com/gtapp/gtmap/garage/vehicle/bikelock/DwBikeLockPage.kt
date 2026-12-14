@@ -89,8 +89,12 @@ internal fun DwBikeLockPageContent(
     var leaveAutoLock by rememberSaveable { mutableIntStateOf(0) }
     // 锁车/解锁按钮本地即时切换，查询回包到达后再对齐。
     var dwLocked by rememberSaveable { mutableStateOf(args.doorsLocked != false) }
+    var dwPowered by rememberSaveable { mutableStateOf(args.poweredOn ?: false) }
     LaunchedEffect(args.doorsLocked) {
         args.doorsLocked?.let { dwLocked = it }
+    }
+    LaunchedEffect(args.poweredOn) {
+        args.poweredOn?.let { dwPowered = it }
     }
 
     // 主机查询回包到达后回填当前值（本地改动仍然即时生效）。
@@ -151,63 +155,31 @@ internal fun DwBikeLockPageContent(
             }
         },
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val roundButtonSize = maxWidth * 0.21f
-            Column(
-                modifier = Modifier.padding(top = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                Box(modifier = Modifier.alpha(slideAlpha).offset(y = slideOffsetY)) {
-                    DwPowerSlideControl(args)
-                }
-
-                // 灰底四格控制条已删除（只删按钮底板，车辆底图保留）。
-                // 现在只有两个 QT 同款大圆钮：闭锁/解锁切换 + 开尾箱。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .alpha(barAlpha)
-                        .offset(y = barOffsetY),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AnimatedControlItem(playEntrance, index = 0, modifier = Modifier) {
-                        BikeLockRoundActionButton(
-                            size = roundButtonSize,
-                            label = if (dwLocked) "开锁" else "关锁",
-                            enabled = true,
-                            hapticPulses = if (dwLocked) 2 else 3,
-                            onClick = {
-                                // 0x21 控制字：0=闭锁，1=解锁（和 QT 一致）。
-                                val next = !dwLocked
-                                dwLocked = next
-                                args.onSendCommand(0x21, if (next) 0 else 1)
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (dwLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                contentDescription = if (dwLocked) "开锁" else "关锁",
-                                tint = if (dwLocked) BrandBlue else IconGray,
-                                modifier = Modifier.size(roundButtonSize * 0.42f),
-                            )
-                        }
-                    }
-                    AnimatedControlItem(playEntrance, index = 1, modifier = Modifier) {
-                        BikeLockRoundActionButton(
-                            size = roundButtonSize,
-                            label = "开尾箱",
-                            enabled = true,
-                            onClick = { args.onSendCommand(0x22, 1) },
-                        ) {
-                            VehicleControlSvgIcon(
-                                icon = VehicleControlSvg.RearTrunk,
-                                active = args.tailgateOpen == true,
-                                tint = if (args.tailgateOpen == true) "#0984E3" else "#4B5563",
-                                modifier = Modifier.size(roundButtonSize * 0.5f),
-                            )
-                        }
-                    }
-                }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                QtControlPanel(
+                    args = args,
+                    versionLabel = "DW",
+                    minimalProduct = false,
+                    engineOn = dwPowered,
+                    locked = dwLocked,
+                    onToggleEngine = {
+                        val next = !dwPowered
+                        dwPowered = next
+                        args.onSendCommand(if (next) 0x24 else 0x23, 1)
+                    },
+                    onLock = {
+                        dwLocked = true
+                        args.onSendCommand(0x21, 0)
+                    },
+                    onUnlock = {
+                        dwLocked = false
+                        args.onSendCommand(0x21, 1)
+                    },
+                    coolingDown = false,
+                    runAction = { action -> action() },
+                    showFindCar = true,
+                )
             }
         }
     }

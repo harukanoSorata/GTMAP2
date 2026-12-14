@@ -88,6 +88,9 @@ internal fun BluetoothAdvancedOptionsScreen(
     val context = LocalContext.current
     LaunchedEffect(Unit) { OtaCoordinator.initialize(context) }
     val otaState by OtaCoordinator.state.collectAsStateWithLifecycle()
+    // A single */* OpenDocument opens the native MIUI file manager. The
+    // Google DocumentsUI opened by GetContent loops through orientation
+    // relaunches on this ROM.
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -99,7 +102,7 @@ internal fun BluetoothAdvancedOptionsScreen(
     val subtitleColor = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
     val subCardColor = if (darkMode) Color(0xFF111827) else Color(0xFFF3F4F6)
     val requestPackage: () -> Unit = {
-        runCatching { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
+        runCatching { picker.launch(arrayOf("*/*")) }
     }
 
     FullScreenPanel(

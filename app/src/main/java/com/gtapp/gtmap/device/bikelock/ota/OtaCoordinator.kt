@@ -48,6 +48,7 @@ import com.gtapp.gtmap.device.bikelock.ota.transport.BikeLockOtaTransport
 import com.gtapp.gtmap.device.bikelock.ota.transport.OtaGattTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,7 +95,16 @@ object OtaCoordinator {
      */
     private const val BATCH_IDLE_SCAN_TIMEOUT_MILLIS = 60_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            if (error !is CancellationException) {
+                com.gtapp.gtmap.core.GtLog.w(
+                    "BikeLockOta",
+                    "coroutine failed message=${error.message} ${error::class.simpleName}",
+                )
+            }
+        }
+    )
     private val _state = MutableStateFlow(OtaUiState())
     val state: StateFlow<OtaUiState> = _state.asStateFlow()
 
@@ -412,9 +422,17 @@ object OtaCoordinator {
             return
         }
         scope.launch {
-            val displayName = OtaPackageStore.displayName(context, uri) ?: "firmware.zip"
+            // ContentResolver queries can block for seconds on OEM cloud
+            // providers. Never run them on the main thread.
+            val displayName = withTimeoutOrNull(3_000L) {
+                withContext(Dispatchers.IO) {
+                    OtaPackageStore.displayName(context, uri)
+                }
+            } ?: "firmware.zip"
             appendLog("读取固件包：$displayName")
-            val bytes = withContext(Dispatchers.IO) { OtaPackageStore.readBytes(context, uri) }
+            val bytes = withTimeoutOrNull(20_000L) {
+                withContext(Dispatchers.IO) { OtaPackageStore.readBytes(context, uri) }
+            }
             if (bytes == null) {
                 selectedPackage = null
                 update {

@@ -169,9 +169,22 @@ object BikeLockProtocol {
 
     fun deviceInfoQueryFrame(): ByteArray = controlFrame(0x10, byteArrayOf(0x01))
 
-    /** The product model uses the vendor prefix plus the two-digit host generation. */
-    fun modelCode(identity: BikeLockDeviceIdentity): String =
-        identity.brand.trim().uppercase() + identity.hostsUpVersion.coerceAtLeast(0).toString().padStart(2, '0')
+    /**
+     * Product model code.
+     *
+     * GT models encode both the protocol version and host generation:
+     * identity (GT, version=1, hostsUpVersion=2) => GT12.
+     * Other vendors keep the existing brand + hostsUp code.
+     */
+    fun modelCode(identity: BikeLockDeviceIdentity): String {
+        val brand = identity.brand.trim().uppercase()
+        if (brand == "GT") {
+            val version = identity.version.coerceAtLeast(0)
+            val hostsUp = identity.hostsUpVersion.coerceAtLeast(0)
+            return "GT$version$hostsUp"
+        }
+        return brand + identity.hostsUpVersion.coerceAtLeast(0).toString().padStart(2, '0')
+    }
 
     fun vehicleStateQueryFrame(): ByteArray = controlFrame(0x30)
 

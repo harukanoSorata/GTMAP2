@@ -66,34 +66,6 @@ internal fun AppGlobalSettingsScreenReplica(
         ) {
             HtmlCard(darkMode = darkMode) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LeadingBadge(
-                        darkMode = darkMode,
-                        icon = Icons.Default.PlayCircle,
-                        tint = HtmlReplicaColors.Primary,
-                    )
-                    Text(
-                        text = "启动直接进入上次车辆",
-                        color = textColor,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp),
-                    )
-                    Switch(
-                        checked = openLastVehicleOnLaunch,
-                        onCheckedChange = onOpenLastVehicleOnLaunchChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = HtmlReplicaColors.Primary,
-                        ),
-                    )
-                }
-            }
-
-            HtmlCard(darkMode = darkMode) {
-                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenCastAdvancedOptions)

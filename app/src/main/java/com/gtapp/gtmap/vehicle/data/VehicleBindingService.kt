@@ -19,7 +19,10 @@ import com.gtapp.gtmap.vehicle.cloud.CloudModulePayload
 import com.gtapp.gtmap.vehicle.cloud.CloudVehicleRepository
 import java.util.UUID
 import org.json.JSONObject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /** The persisted vehicle affected by a binding operation. */
 data class VehicleBindingOutcome(
@@ -171,6 +174,17 @@ class VehicleBindingService(
     }
 
     suspend fun bindTbox(
+        accountScope: String,
+        context: AddDeviceContext,
+        device: TboxDevice,
+        publishToCloud: Boolean = true,
+    ): VehicleBindingOutcome = withContext(Dispatchers.IO) {
+        withTimeout(20_000L) {
+            bindTboxInternal(accountScope, context, device, publishToCloud)
+        }
+    }
+
+    private suspend fun bindTboxInternal(
         accountScope: String,
         context: AddDeviceContext,
         device: TboxDevice,
@@ -404,6 +418,22 @@ class VehicleBindingService(
     }
 
     private suspend fun bind(
+        accountScope: String,
+        context: AddDeviceContext,
+        type: VehicleModuleType,
+        hardwareKey: String,
+        displayName: String?,
+        modelCode: String?,
+        details: ModuleDetails,
+        profileKey: String? = null,
+        publishToCloud: Boolean = true,
+    ): VehicleBindingOutcome = withContext(Dispatchers.IO) {
+        withTimeout(20_000L) {
+            bindInternal(accountScope, context, type, hardwareKey, displayName, modelCode, details, profileKey, publishToCloud)
+        }
+    }
+
+    private suspend fun bindInternal(
         accountScope: String,
         context: AddDeviceContext,
         type: VehicleModuleType,

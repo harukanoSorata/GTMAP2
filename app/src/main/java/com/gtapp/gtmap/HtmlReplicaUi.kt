@@ -732,6 +732,7 @@ internal fun tboxActionForBikeLockCommand(command: Int, value: Int): String? = w
     0x26 -> "openSeat"
     0x27 -> "washMode"
     0x28 -> "openDoor"
+    0x29 -> "findCar"
     else -> null
 }
 

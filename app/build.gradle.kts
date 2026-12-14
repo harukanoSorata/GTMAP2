@@ -58,6 +58,11 @@ android {
         targetSdk = 35
         versionCode = appBuildCode
         versionName = appBuildVersion
+        // 2026-11-06: 只保留 64 位 ARM。产品确认不再支持纯 32 位设备，
+        // 这样可以去掉 armeabi-v7a 的高德 NAVI/neonui so（约 46MB）。
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         buildConfigField("String", "APP_BUILD_VERSION", "\"$appBuildVersion\"")
         buildConfigField("String", "GT_API_BASE_URL", "\"$gtApiBaseUrl\"")

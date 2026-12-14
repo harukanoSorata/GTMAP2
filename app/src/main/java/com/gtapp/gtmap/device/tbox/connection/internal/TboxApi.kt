@@ -130,6 +130,12 @@ object TboxApi {
             hostIdentityUpdatedAt = parseTimestamp(item.opt("hostIdentityUpdatedAt") ?: item.opt("host_identity_updated_at")),
             statusUpdatedAt = parseTimestamp(statusObject(item).opt("statusUpdatedAt") ?: statusObject(item).opt("updatedAt") ?: item.opt("statusUpdatedAt")),
             statusSource = statusObject(item).optString("statusSource").takeIf { it.isNotBlank() } ?: item.optString("statusSource").takeIf { it.isNotBlank() },
+            bootId = statusObject(item).optString("bootId").takeIf { it.isNotBlank() } ?: item.optString("bootId").takeIf { it.isNotBlank() },
+            stateSeq = statusObject(item).optLong("stateSeq").takeIf { it > 0L } ?: item.optLong("stateSeq").takeIf { it > 0L },
+            appliedControls = parseAppliedControls(statusObject(item).optJSONObject("applied") ?: item.optJSONObject("applied")),
+            syncFence = (statusObject(item).optLong("syncFence", 0L) ?: item.optLong("syncFence", 0L)).takeIf { it > 0L },
+            syncControl = statusObject(item).optString("syncControl").takeIf { it.isNotBlank() }
+                ?: item.optString("syncControl").takeIf { it.isNotBlank() },
             poweredOn = statusObject(item).booleanOrNull("powerOn") ?: statusObject(item).booleanOrNull("poweredOn"),
             doorsLocked = statusObject(item).booleanOrNull("doorsLocked") ?: statusObject(item).booleanOrNull("locked") ?: statusObject(item).booleanOrNull("lockOpened")?.let { !it },
             tailgateOpen = statusObject(item).booleanOrNull("tailgateOpen"),
@@ -187,4 +193,18 @@ object TboxApi {
                 }
         else -> null
     }
+
+private fun parseAppliedControls(value: org.json.JSONObject?): Map<String, TboxControlSeq> {
+    if (value == null) return emptyMap()
+    val out = mutableMapOf<String, TboxControlSeq>()
+    val keys = value.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val item = value.optJSONObject(key) ?: continue
+        val seq = item.optLong("seq", 0L)
+        if (seq > 0L) out[key] = TboxControlSeq(seq)
+    }
+    return out
+}
+
 }

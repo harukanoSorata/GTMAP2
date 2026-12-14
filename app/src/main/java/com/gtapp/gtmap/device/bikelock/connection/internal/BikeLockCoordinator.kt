@@ -136,6 +136,8 @@ internal object BikeLockCoordinator {
     internal const val RECONNECT_INTERVAL_MS = 300L
     internal const val RECONNECT_GATT_TIMEOUT_MS = 1_700L
     internal const val HEALTH_RESPONSE_TIMEOUT_MS = 800L
+    /** Identity can arrive after the first status window on slower GT modules. */
+    internal const val IDENTITY_RESPONSE_TIMEOUT_MS = 1_500L
     // 8 polls × 2 s ≈ 16 s of complete protocol silence. At that point the GATT
     // object can still claim "connected" after a radio toggle, so force a clean
     // reconnect instead of showing a permanently fake online state.

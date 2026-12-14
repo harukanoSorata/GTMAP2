@@ -1,4 +1,4 @@
-﻿/*
+/*
  * UI/state root note:
  * This file owns Compose state and screen orchestration only. Business/device logic
  * lives in AppContainer, services and feature models. It is intentionally kept as a
@@ -235,6 +235,7 @@ import com.gtapp.gtmap.vehicle.runtime.VehicleRuntimeRouter
 import com.gtapp.gtmap.vehicle.runtime.bcm.BcmLockState
 import com.gtapp.gtmap.vehicle.runtime.bcm.BcmPowerState
 import com.gtapp.gtmap.vehicle.runtime.bcm.BcmControlRuntimeBridge
+import com.gtapp.gtmap.vehicle.runtime.bcm.BcmControlSeq
 import com.gtapp.gtmap.vehicle.ui.GarageViewModel
 import com.gtapp.gtmap.vehicle.ui.GarageVehicleSummary
 import com.gtapp.gtmap.garage.GarageScreenReplica
@@ -653,12 +654,21 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
             // Restore Room first, then validate the persisted token. A failed
             // session check must never send an empty/expired token sync that
             // could replace a confirmed local snapshot.
-            val session = GtAccountApi.validateSession(context)
-            if (session.isSuccess) {
+            val session = withTimeoutOrNull(8_000L) {
+                GtAccountApi.validateSession(context)
+            }
+            if (session?.isSuccess == true) {
                 // Cloud sync is best effort. A network or legacy-server
                 // conflict must not hide confirmed local vehicles or block
                 // new bindings.
-                cloudVehicleRepository.sync(accountScope)
+                withTimeoutOrNull(15_000L) {
+                    cloudVehicleRepository.sync(accountScope)
+                }
+            } else if (session == null) {
+                com.gtapp.gtmap.core.GtLog.w(
+                    "Account",
+                    "validateSession timeout; showing local garage first"
+                )
             } else {
                 val error = session.exceptionOrNull()
                 if (error is GtSessionException && error.code in setOf("AUTH_REQUIRED", "TOKEN_EXPIRED", "ACCOUNT_SCOPE_MISMATCH")) {
@@ -755,15 +765,27 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     var showAdvancedPanel by rememberSaveable { mutableStateOf(false) }
     var showAppSettings by rememberSaveable { mutableStateOf(false) }
     var showBluetoothAdvancedPanel by rememberSaveable { mutableStateOf(false) }
-    var openLastVehicleOnLaunch by remember {
-        mutableStateOf(SettingsStore.isOpenLastVehicleOnLaunchEnabled(context))
-    }
+    // Disabled permanently: startup auto-entry has been a source of OEM ROM
+    // freezes and is no longer exposed as a user setting.
+    val openLastVehicleOnLaunch = false
     var startupAutoEnterConsumed by rememberSaveable(accountScope) { mutableStateOf(false) }
     // While the garage data is still loading we do not know yet whether the
     // startup target is the vehicle container. Rendering the garage first and
     // then replacing it made the app visibly "flash" the garage. Hold a neutral
     // startup screen until the route decision is made.
     var startupRouteResolving by remember { mutableStateOf(true) }
+    // Never let a stale Room/cloud flow trap the user on the startup spinner.
+    // On some OEM ROMs the garage flow can fail to deliver its first emission.
+    LaunchedEffect(Unit) {
+        delay(3_000L)
+        if (startupRouteResolving) {
+            com.gtapp.gtmap.core.GtLog.w(
+                "StartupRoute",
+                "resolve timeout after 3s; showing garage fallback"
+            )
+            startupRouteResolving = false
+        }
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_START) {
@@ -774,6 +796,12 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(garageState.error, isAuthenticated) {
+        if (garageState.error != null || !isAuthenticated) {
+            startupRouteResolving = false
+        }
     }
 
     LaunchedEffect(accountScope, garageState.vehicles, selectedVehicleId) {
@@ -798,6 +826,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         openLastVehicleOnLaunch,
         startupAutoEnterConsumed,
     ) {
+        if (!openLastVehicleOnLaunch) {
+            startupRouteResolving = false
+            return@LaunchedEffect
+        }
         if (garageState.loading) return@LaunchedEffect
         val vehicle = effectiveSelectedVehicle
         if (vehicle == null) {
@@ -834,10 +866,11 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         startupRouteResolving = false
     }
 
-    LaunchedEffect(accountScope, effectiveSelectedVehicle?.id, garageState.loading) {
-        if (!garageState.loading) {
-            effectiveSelectedVehicle?.let { vehicleActivation.activate(accountScope, it.id) }
-        }
+    LaunchedEffect(accountScope, effectiveSelectedVehicle?.id) {
+        // Once a concrete vehicle exists, activation must start even if the
+        // garage loading flag is stale; otherwise the page shows the previous
+        // "connecting" state forever and never queries identity.
+        effectiveSelectedVehicle?.let { vehicleActivation.activate(accountScope, it.id) }
     }
     LaunchedEffect(selectedVehicleId, bikeLockState.activeDevice, tboxState.devices, pairingState.rememberedDevices) {
         val vehicleId = selectedVehicleId ?: return@LaunchedEffect
@@ -925,6 +958,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         selectedTboxDevice?.statusUpdatedAt,
         selectedTboxDevice?.poweredOn,
         selectedTboxDevice?.doorsLocked,
+        selectedTboxDevice?.bootId,
+        selectedTboxDevice?.stateSeq,
     ) {
         val vehicleId = selectedVehicleId ?: return@LaunchedEffect
         val tbox = selectedTboxDevice
@@ -946,6 +981,11 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                     vehicleId = vehicleId,
                     locked = tbox.doorsLocked,
                     poweredOn = tbox.poweredOn,
+                    bootId = tbox.bootId,
+                    stateSeq = tbox.stateSeq,
+                    appliedControls = tbox.appliedControls.mapValues { BcmControlSeq(it.value.seq) },
+                    syncFence = tbox.syncFence,
+                    syncControl = tbox.syncControl,
                 )
             }
         }
@@ -966,7 +1006,9 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val isDw01CarControl = selectedRoute == FormalGarageRoute.Vehicle &&
         (selectedGarageVehicle?.profileKey.equals("DW01A", ignoreCase = true) ||
             selectedGarageVehicle?.profileKey.equals("DW01", ignoreCase = true) ||
-        selectedBikeLockIdentity?.vehicleModelCode.equals("DW01", ignoreCase = true))
+            selectedGarageVehicle?.profileKey.equals("GT12", ignoreCase = true) ||
+        selectedBikeLockIdentity?.vehicleModelCode.equals("DW01", ignoreCase = true) ||
+        selectedBikeLockIdentity?.vehicleModelCode.equals("GT12", ignoreCase = true))
     val activeBikeLockTemplate = remember(
         selectedBikeLockIdentity?.vehicleBrand,
         selectedBikeLockIdentity?.vehicleVersion,
@@ -2586,6 +2628,7 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
                             "powerOn" -> VehicleAction.PowerOn
                             "powerOff" -> VehicleAction.PowerOff
                             "openTrunk" -> VehicleAction.OpenTailgate
+                            "findCar" -> VehicleAction.FindCar
                             else -> null
                         }
                         // 车辆动作（锁/解锁/上电…）走云端/TBOX；其余 BCM 指令
@@ -2943,11 +2986,8 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
         ) {
             AppGlobalSettingsScreenReplica(
                 darkMode = darkMode,
-                openLastVehicleOnLaunch = openLastVehicleOnLaunch,
-                onOpenLastVehicleOnLaunchChange = { enabled ->
-                    openLastVehicleOnLaunch = enabled
-                    SettingsStore.setOpenLastVehicleOnLaunchEnabled(context, enabled)
-                },
+                openLastVehicleOnLaunch = false,
+                onOpenLastVehicleOnLaunchChange = { /* disabled */ },
                 onOpenCastAdvancedOptions = {
                     showAppSettings = false
                     showAdvancedPanel = true

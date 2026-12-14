@@ -139,11 +139,11 @@ internal fun BikeLockCoordinator.connect(
             // protocol-mandated wait between "notify enabled" and the static
             // handshake, so start authentication immediately; the old 500 ms
             // settle delay only made startup slower.
-            val appFrames = BikeLockProtocol.authenticationFrames(
-                profile = device.profile,
-                systemBonded = false
-            )
-            suspend fun sendAppHandshake() {
+            suspend fun sendAppHandshake(systemBonded: Boolean = false) {
+                val appFrames = BikeLockProtocol.authenticationFrames(
+                    profile = device.profile,
+                    systemBonded = systemBonded
+                )
                 appFrames.forEachIndexed { index, frame ->
                     if (!connected.write(frame)) {
                         throw BikeLockGattException("AUTH_WRITE_FAILED", "车锁认证数据发送失败")
@@ -151,19 +151,25 @@ internal fun BikeLockCoordinator.connect(
                     if (index < appFrames.lastIndex) delay(500L)
                 }
             }
+            var freshIdentity: BikeLockDeviceIdentity? = null
             if (mode == BikeLockConnectionMode.SYSTEM) {
                 // Protocol v2-6: the system-bond path connects and queries the
                 // device identity directly, without the app handshake.
                 val identity = readDeviceIdentityWithRetries(connected)
+                freshIdentity = identity
                 if (identity == null) {
                     GtLog.w(
                         FLOW_TAG,
                         "system-bond path got no identity reply; falling back to app handshake"
                     )
-                    sendAppHandshake()
+                    sendAppHandshake(systemBonded = false)
+                } else {
+                    // GT12 answers 0x10 on a system-bonded link but requires
+                    // the static app handshake before answering 0x30/0x14.
+                    sendAppHandshake(systemBonded = true)
                 }
             } else {
-                sendAppHandshake()
+                sendAppHandshake(systemBonded = false)
             }
 
             val cached = savedDevices().firstOrNull { it.address.equals(device.address, ignoreCase = true) }
@@ -172,8 +178,13 @@ internal fun BikeLockCoordinator.connect(
                 version = cached?.vehicleVersion,
                 hostsUpVersion = cached?.vehicleHostsUpVersion
             )
-            // 车型身份只在会话内查一次：有缓存就直接复用，避免每次重连都发 0x10。
-            val cachedIdentity = identityCache[device.address.uppercase()]
+            // Fresh wire identity must win over any stale cached code; otherwise
+            // a previously wrong code (for example GT02) can survive forever.
+            val cachedIdentity = freshIdentity ?: identityCache[device.address.uppercase()]
+            if (freshIdentity != null) {
+                identityCache[device.address.uppercase()] = freshIdentity
+            }
+            val freshCode = freshIdentity?.let { BikeLockProtocol.modelCode(it) }
             val provisional = BikeLockSavedDevice(
                 address = device.address,
                 name = device.name,
@@ -181,15 +192,28 @@ internal fun BikeLockCoordinator.connect(
                 systemBonded = runCatching {
                     target.bondState == BluetoothDevice.BOND_BONDED
                 }.getOrDefault(false),
-                vehicleModelCode = cached?.vehicleModelCode ?: cachedIdentity?.let { BikeLockProtocol.modelCode(it) },
-                vehicleBrand = cached?.vehicleBrand ?: cachedIdentity?.brand,
-                vehicleVersion = cached?.vehicleVersion ?: cachedIdentity?.version,
-                vehicleHostsUpVersion = cached?.vehicleHostsUpVersion ?: cachedIdentity?.hostsUpVersion,
+                vehicleModelCode = freshCode ?: cached?.vehicleModelCode
+                    ?: cachedIdentity?.let { BikeLockProtocol.modelCode(it) },
+                vehicleBrand = freshIdentity?.brand ?: cached?.vehicleBrand ?: cachedIdentity?.brand,
+                vehicleVersion = freshIdentity?.version ?: cached?.vehicleVersion ?: cachedIdentity?.version,
+                vehicleHostsUpVersion = freshIdentity?.hostsUpVersion
+                    ?: cached?.vehicleHostsUpVersion
+                    ?: cachedIdentity?.hostsUpVersion,
                 vehiclePageKey = cached?.vehiclePageKey ?: template.pageKey,
                 vehicleImageAsset = cached?.vehicleImageAsset ?: template.imageAsset,
-                identityConfirmedAt = cached?.identityConfirmedAt ?: 0L,
+                identityConfirmedAt = if (freshIdentity != null) {
+                    System.currentTimeMillis()
+                } else {
+                    cached?.identityConfirmedAt ?: 0L
+                },
                 lastSuccessfulConnectionAt = cached?.lastSuccessfulConnectionAt ?: 0L,
                 lastSelectedAt = cached?.lastSelectedAt ?: 0L
+            )
+            GtLog.i(
+                FLOW_TAG,
+                "identity resolved address=${device.address} model=${provisional.vehicleModelCode} " +
+                    "brand=${provisional.vehicleBrand} version=${provisional.vehicleVersion} " +
+                    "hostsUp=${provisional.vehicleHostsUpVersion}"
             )
             if (persistLegacy) store.save(provisional)
             val inMemorySaved = (_state.value.savedDevices + provisional)
@@ -209,8 +233,17 @@ internal fun BikeLockCoordinator.connect(
                     delay(120L)
                     refreshVehicleStateInternal(trackConnectionHealth = false)
                 }
-                if (!healthy) {
+                if (!healthy && freshIdentity == null) {
                     throw BikeLockGattException("PROTOCOL_NO_RESPONSE", "车锁已建立蓝牙连接，但没有回复状态查询")
+                }
+                if (!healthy) {
+                    // GT12 answers identity but currently exposes no 0x30/0x14
+                    // status reply. Keep the confirmed session usable instead
+                    // of reconnecting forever and hiding the vehicle page.
+                    GtLog.w(
+                        FLOW_TAG,
+                        "identity confirmed but state probe timed out address=${device.address}; continuing"
+                    )
                 }
             } else {
                 GtLog.i(
@@ -295,7 +328,7 @@ internal suspend fun BikeLockCoordinator.readDeviceIdentityWithRetries(
         val query = BikeLockProtocol.deviceInfoQueryFrame()
         recordSentFrame(query)
         check(connected.write(query)) { "车型查询发送失败" }
-        val deadline = System.currentTimeMillis() + HEALTH_RESPONSE_TIMEOUT_MS
+        val deadline = System.currentTimeMillis() + IDENTITY_RESPONSE_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline) {
             val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(1L)
             val response = connected.receive(remaining) ?: break

@@ -16,6 +16,8 @@ import java.util.UUID
  * Small deterministic reducer for one vehicle's BCM state. The reducer never
  * talks to a product coordinator and ignores events from an old session.
  */
+private const val CONFIRM_GUARD_MS = 8_000L
+
 class BcmControlStateMachine(private val vehicleId: String) {
     private val generationCounter = AtomicLong(0L)
     private val _state = MutableStateFlow(BcmControlCoreState(vehicleId = vehicleId))
@@ -48,7 +50,8 @@ class BcmControlStateMachine(private val vehicleId: String) {
     private fun reduce(
         current: BcmControlCoreState,
         event: BcmControlEvent,
-    ): BcmControlCoreState = when (event) {
+    ): BcmControlCoreState {
+        return when (event) {
         is BcmControlEvent.SessionStarted -> current.copy(
             pendingAction = null,
             pendingRequestId = null,
@@ -57,6 +60,7 @@ class BcmControlStateMachine(private val vehicleId: String) {
             lockConfidence = BcmStateConfidence.DEFAULTED,
             powerConfidence = BcmStateConfidence.DEFAULTED,
             queryState = BcmQueryState.IDLE,
+            fieldGuards = emptyMap(),
         )
         is BcmControlEvent.SessionStopped -> BcmControlCoreState(
             vehicleId = vehicleId,
@@ -67,23 +71,82 @@ class BcmControlStateMachine(private val vehicleId: String) {
             activeChannel = event.channel,
             queryState = BcmQueryState.QUERYING,
         )
-        is BcmControlEvent.StatusQuerySucceeded -> current.copy(
-            activeChannel = event.channel,
-            lockState = event.locked?.let { if (it) BcmLockState.LOCKED else BcmLockState.UNLOCKED }
-                ?: current.lockState,
-            powerState = event.poweredOn?.let { if (it) BcmPowerState.POWERED_ON else BcmPowerState.POWERED_OFF }
-                ?: current.powerState,
-            lockConfidence = if (event.locked == null) current.lockConfidence else BcmStateConfidence.CONFIRMED,
-            powerConfidence = if (event.poweredOn == null) current.powerConfidence else BcmStateConfidence.CONFIRMED,
-            lastConfirmedAt = event.receivedAt,
-            queryState = BcmQueryState.CONFIRMED,
-        )
+        is BcmControlEvent.CommandSequenced -> {
+            val next = BcmControlSeq(event.seq)
+            val previous = current.intentSeq[event.controlKey]
+            if (next.isNewerThan(previous) || previous == null) {
+                current.copy(intentSeq = current.intentSeq + (event.controlKey to next))
+            } else current
+        }
+        is BcmControlEvent.StatusQuerySucceeded -> {
+            // P2: when the device provides bootId/stateSeq, old snapshots are
+            // rejected even if they arrive after the P1 guard window.
+            var base = current
+            if (event.bootId != null && event.stateSeq != null) {
+                if (event.bootId == base.lastBootId &&
+                    base.lastStateSeq != null &&
+                    event.stateSeq <= base.lastStateSeq
+                ) {
+                    return current
+                }
+                if (event.bootId != base.lastBootId) {
+                    // Device rebooted: sequence resets; drop pending/guards
+                    // from the previous boot instead of applying them forever.
+                    base = base.copy(
+                        lastBootId = event.bootId,
+                        lastStateSeq = event.stateSeq,
+                        fieldGuards = emptyMap(),
+                        pendingAction = null,
+                        pendingRequestId = null,
+                    )
+                }
+            }
+            val pendingField = base.pendingAction?.field()
+            val guards = base.fieldGuards.toMutableMap()
+            val lockIncoming = if (
+                isAppliedStale("lock", event.appliedControls["lock"], base.intentSeq["lock"]) ||
+                isSyncStale("lock", event, base)
+            ) null else event.locked
+            val powerIncoming = if (
+                isAppliedStale("power", event.appliedControls["power"], base.intentSeq["power"]) ||
+                isSyncStale("power", event, base)
+            ) null else event.poweredOn
+            val lock = resolveStatusField(
+                incoming = lockIncoming,
+                field = BcmControlField.LOCK,
+                event = event,
+                pendingField = pendingField,
+                guards = guards,
+            )
+            val power = resolveStatusField(
+                incoming = powerIncoming,
+                field = BcmControlField.POWER,
+                event = event,
+                pendingField = pendingField,
+                guards = guards,
+            )
+            base.copy(
+                activeChannel = event.channel,
+                lockState = lock?.let { if (it) BcmLockState.LOCKED else BcmLockState.UNLOCKED }
+                    ?: base.lockState,
+                powerState = power?.let { if (it) BcmPowerState.POWERED_ON else BcmPowerState.POWERED_OFF }
+                    ?: base.powerState,
+                lockConfidence = if (lock == null) base.lockConfidence else BcmStateConfidence.CONFIRMED,
+                powerConfidence = if (power == null) base.powerConfidence else BcmStateConfidence.CONFIRMED,
+                lastConfirmedAt = if (lock != null || power != null) event.receivedAt else base.lastConfirmedAt,
+                queryState = BcmQueryState.CONFIRMED,
+                fieldGuards = guards,
+                lastBootId = event.bootId ?: base.lastBootId,
+                lastStateSeq = event.stateSeq ?: base.lastStateSeq,
+            )
+        }
         is BcmControlEvent.QueryUnsupported -> current.copy(
             lockState = BcmLockState.LOCKED,
             powerState = BcmPowerState.POWERED_OFF,
             lockConfidence = BcmStateConfidence.DEFAULTED,
             powerConfidence = BcmStateConfidence.DEFAULTED,
             queryState = BcmQueryState.UNSUPPORTED,
+            fieldGuards = emptyMap(),
         )
         is BcmControlEvent.QueryTimedOut -> current.copy(
             lockState = BcmLockState.LOCKED,
@@ -91,16 +154,27 @@ class BcmControlStateMachine(private val vehicleId: String) {
             lockConfidence = BcmStateConfidence.DEFAULTED,
             powerConfidence = BcmStateConfidence.DEFAULTED,
             queryState = BcmQueryState.TIMED_OUT,
+            fieldGuards = emptyMap(),
         )
         is BcmControlEvent.ActionStarted -> current.copy(
             activeChannel = event.channel,
             pendingAction = event.action,
             pendingRequestId = event.requestId,
+            fieldGuards = event.action.field()?.let { current.fieldGuards - it } ?: current.fieldGuards,
         )
         is BcmControlEvent.ActionAcknowledged -> {
             if (current.pendingRequestId != event.requestId || current.pendingAction != event.action) {
                 current
             } else {
+                val field = event.action.field()
+                val desired = field?.let { event.action.desiredValue(it) }
+                val guards = if (field != null && desired != null) {
+                    current.fieldGuards + (field to BcmFieldGuard(
+                        desired = desired,
+                        until = event.receivedAt + CONFIRM_GUARD_MS,
+                        requestId = event.requestId,
+                    ))
+                } else current.fieldGuards
                 current.copy(
                     activeChannel = event.channel,
                     lockState = event.action.toLockState(current.lockState),
@@ -110,12 +184,92 @@ class BcmControlStateMachine(private val vehicleId: String) {
                     pendingAction = null,
                     pendingRequestId = null,
                     lastConfirmedAt = event.receivedAt,
+                    fieldGuards = guards,
                 )
             }
         }
         is BcmControlEvent.ActionRejected -> if (current.pendingRequestId == event.requestId) {
-            current.copy(pendingAction = null, pendingRequestId = null)
+            current.copy(
+                pendingAction = null,
+                pendingRequestId = null,
+                fieldGuards = current.pendingAction?.field()?.let { current.fieldGuards - it } ?: current.fieldGuards,
+            )
         } else current
+        }
+    }
+
+    /**
+     * Server sends a sync fence for states observed after a quiet window. If the
+     * user has already issued a newer command for the same control, the state
+     * was observed before that command and must not overwrite the local intent.
+     * A pending action is covered separately by resolveStatusField().
+     */
+    private fun isSyncStale(
+        controlKey: String,
+        event: BcmControlEvent.StatusQuerySucceeded,
+        state: BcmControlCoreState,
+    ): Boolean {
+        val fence = event.syncFence ?: return false
+        if (event.syncControl != null && event.syncControl != controlKey) return false
+        val latest = state.intentSeq[controlKey]?.seq ?: return false
+        return latest > fence
+    }
+
+    private fun isAppliedStale(
+        controlKey: String,
+        applied: BcmControlSeq?,
+        intent: BcmControlSeq?,
+    ): Boolean {
+        if (applied == null || intent == null) return false
+        // applied must be the latest intent or newer; an older applied snapshot
+        // is recorded by the caller's logs but must not overwrite the UI.
+        return !applied.isNewerThan(intent) && applied != intent
+    }
+
+    private fun VehicleAction.field(): BcmControlField? = when (this) {
+        VehicleAction.Lock, VehicleAction.Unlock -> BcmControlField.LOCK
+        VehicleAction.PowerOn, VehicleAction.PowerOff -> BcmControlField.POWER
+        else -> null
+    }
+
+    private fun VehicleAction.desiredValue(field: BcmControlField): Boolean? = when (field) {
+        BcmControlField.LOCK -> when (this) {
+            VehicleAction.Lock -> true
+            VehicleAction.Unlock -> false
+            else -> null
+        }
+        BcmControlField.POWER -> when (this) {
+            VehicleAction.PowerOn -> true
+            VehicleAction.PowerOff -> false
+            else -> null
+        }
+    }
+
+    /**
+     * P1 状态保护：pending 字段不接收回包；ACK 后 8 秒内，旧状态不能覆盖
+     * 最新意图；如果回包里出现与最新意图匹配的值，则提前确认并释放保护。
+     */
+    private fun resolveStatusField(
+        incoming: Boolean?,
+        field: BcmControlField,
+        event: BcmControlEvent.StatusQuerySucceeded,
+        pendingField: BcmControlField?,
+        guards: MutableMap<BcmControlField, BcmFieldGuard>,
+    ): Boolean? {
+        if (incoming == null) return null
+        if (pendingField == field) return null
+        val guard = guards[field]
+        if (guard != null) {
+            if (event.receivedAt >= guard.until) {
+                guards.remove(field)
+                return incoming
+            }
+            // 匹配最新意图的状态可以显示，但窗口内继续压住迟到的旧状态；
+            // 否则“最新状态先到、旧状态后到”仍会跳变。
+            if (incoming == guard.desired) return incoming
+            return null
+        }
+        return incoming
     }
 
     private fun VehicleAction.isLockAction(): Boolean = this == VehicleAction.Lock || this == VehicleAction.Unlock
@@ -145,6 +299,23 @@ enum class BcmControlChannel { BLE, TBOX, NONE }
 
 enum class BcmQueryState { IDLE, QUERYING, CONFIRMED, UNSUPPORTED, TIMED_OUT }
 
+enum class BcmControlField { LOCK, POWER }
+
+data class BcmFieldGuard(
+    val desired: Boolean,
+    val until: Long,
+    val requestId: String?,
+)
+
+data class BcmControlSeq(
+    val seq: Long = 0L,
+) {
+    fun isNewerThan(other: BcmControlSeq?): Boolean {
+        if (other == null) return seq > 0L
+        return seq > other.seq
+    }
+}
+
 /**
  * Runtime-only state for one vehicle container. It is intentionally not a
  * Room entity: a state observed in a previous process may already be stale.
@@ -161,6 +332,10 @@ data class BcmControlCoreState(
     val lastConfirmedAt: Long? = null,
     val queryState: BcmQueryState = BcmQueryState.IDLE,
     val sessionGeneration: Long = 0L,
+    val fieldGuards: Map<BcmControlField, BcmFieldGuard> = emptyMap(),
+    val lastBootId: String? = null,
+    val lastStateSeq: Long? = null,
+    val intentSeq: Map<String, BcmControlSeq> = emptyMap(),
 )
 
 /** Events normalized from BLE and TBOX before they reach the BCM reducer. */
@@ -197,6 +372,11 @@ sealed interface BcmControlEvent {
         val locked: Boolean?,
         val poweredOn: Boolean?,
         val receivedAt: Long = System.currentTimeMillis(),
+        val bootId: String? = null,
+        val stateSeq: Long? = null,
+        val appliedControls: Map<String, BcmControlSeq> = emptyMap(),
+        val syncFence: Long? = null,
+        val syncControl: String? = null,
     ) : BcmControlEvent
 
     data class QueryUnsupported(
@@ -207,6 +387,13 @@ sealed interface BcmControlEvent {
     data class QueryTimedOut(
         override val vehicleId: String,
         override val generation: Long,
+    ) : BcmControlEvent
+
+    data class CommandSequenced(
+        override val vehicleId: String,
+        override val generation: Long,
+        val controlKey: String,
+        val seq: Long,
     ) : BcmControlEvent
 
     data class ActionStarted(
@@ -250,8 +437,13 @@ class BcmControlRuntimeBridge(private val store: BcmControlStateStore) {
         vehicleId: String,
         locked: Boolean?,
         poweredOn: Boolean?,
+        bootId: String? = null,
+        stateSeq: Long? = null,
+        appliedControls: Map<String, BcmControlSeq> = emptyMap(),
+        syncFence: Long? = null,
+        syncControl: String? = null,
     ) {
-        acceptStatus(vehicleId, BcmControlChannel.TBOX, locked, poweredOn)
+        acceptStatus(vehicleId, BcmControlChannel.TBOX, locked, poweredOn, bootId, stateSeq, appliedControls, syncFence, syncControl)
     }
 
     private fun acceptStatus(
@@ -259,6 +451,11 @@ class BcmControlRuntimeBridge(private val store: BcmControlStateStore) {
         channel: BcmControlChannel,
         locked: Boolean?,
         poweredOn: Boolean?,
+        bootId: String? = null,
+        stateSeq: Long? = null,
+        appliedControls: Map<String, BcmControlSeq> = emptyMap(),
+        syncFence: Long? = null,
+        syncControl: String? = null,
     ) {
         if (locked == null && poweredOn == null) return
         val generation = store.ensureSession(vehicleId)
@@ -269,6 +466,11 @@ class BcmControlRuntimeBridge(private val store: BcmControlStateStore) {
                 channel = channel,
                 locked = locked,
                 poweredOn = poweredOn,
+                bootId = bootId,
+                stateSeq = stateSeq,
+                appliedControls = appliedControls,
+                syncFence = syncFence,
+                syncControl = syncControl,
             )
         )
     }

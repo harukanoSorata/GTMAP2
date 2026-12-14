@@ -8,6 +8,8 @@ package com.gtapp.gtmap.ota
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -58,7 +61,16 @@ object OtaUpdateCoordinator {
     private const val UPLOAD_BUFFER_SIZE = 128 * 1024
     private const val UPLOAD_PROGRESS_MIN_INTERVAL_MS = 120L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            if (error !is CancellationException) {
+                com.gtapp.gtmap.core.GtLog.w(
+                    "OtaUpdate",
+                    "coroutine failed message=${error.message} ${error::class.simpleName}",
+                )
+            }
+        }
+    )
     private val _state = MutableStateFlow(OtaUpdateUiState())
     private var preparedFile: PreparedOtaFile? = null
     private var activeJob: Job? = null
@@ -77,9 +89,11 @@ object OtaUpdateCoordinator {
                 statusText = "正在读取 OTA 文件并计算校验值"
             )
             runCatching {
-                withContext(Dispatchers.IO) {
-                    prepareFile(context.applicationContext, uri)
-                }
+                withTimeoutOrNull(30_000L) {
+                    withContext(Dispatchers.IO) {
+                        prepareFile(context.applicationContext, uri)
+                    }
+                } ?: throw java.io.IOException("文件读取超时，请重新选择")
             }.onSuccess { file ->
                 preparedFile = file
                 _state.value = OtaUpdateUiState(

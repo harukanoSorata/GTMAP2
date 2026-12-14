@@ -652,20 +652,44 @@ internal fun BikeLockPageFrame(
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     BikeLockSectionTitle("车辆定位", args.darkMode)
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (args.tboxDeviceId != null) {
-                        Text(
-                            text = "历史轨迹",
-                            color = HtmlReplicaColors.Primary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.clickable { showTrailHistory = true },
+                }
+                TboxLocationMap(
+                    darkMode = args.darkMode,
+                    latitude = args.tboxLatitude,
+                    longitude = args.tboxLongitude,
+                    userLocation = args.currentLocation,
+                    lastUpdatedAt = args.tboxLocationUpdatedAt,
+                    refreshing = args.tboxLocationRefreshing,
+                    onRefreshLocation = args.onRefreshTboxLocation,
+                )
+                if (args.tboxDeviceId != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TboxMapQuickAction(
+                            title = "历史轨迹",
+                            subtitle = "14 天轨迹",
+                            icon = Icons.Default.Map,
+                            darkMode = args.darkMode,
+                            selected = showTrailHistory,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showTrailHistory = !showTrailHistory
+                                if (showTrailHistory) showGeofence = false
+                            },
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            text = "电子围栏",
-                            color = HtmlReplicaColors.Primary,
-                            fontSize = 13.sp,
-                            modifier = Modifier.clickable { showGeofence = true },
+                        TboxMapQuickAction(
+                            title = "电子围栏",
+                            subtitle = "进出提醒",
+                            icon = Icons.Default.Navigation,
+                            darkMode = args.darkMode,
+                            selected = showGeofence,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                showGeofence = !showGeofence
+                                if (showGeofence) showTrailHistory = false
+                            },
                         )
                     }
                 }
@@ -683,15 +707,6 @@ internal fun BikeLockPageFrame(
                         darkMode = args.darkMode,
                     ) { showGeofence = false }
                 }
-                TboxLocationMap(
-                    darkMode = args.darkMode,
-                    latitude = args.tboxLatitude,
-                    longitude = args.tboxLongitude,
-                    userLocation = args.currentLocation,
-                    lastUpdatedAt = args.tboxLocationUpdatedAt,
-                    refreshing = args.tboxLocationRefreshing,
-                    onRefreshLocation = args.onRefreshTboxLocation,
-                )
             }
         }
             if (showModuleBinding) {
@@ -802,6 +817,73 @@ private fun TboxManagementRow(
         } else {
             Spacer(modifier = Modifier.weight(1f))
         }
+    }
+}
+
+@Composable
+private fun TboxMapQuickAction(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    darkMode: Boolean,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val titleColor = if (darkMode) Color(0xFFE8EAED) else Color(0xFF111827)
+    val subtitleColor = if (darkMode) HtmlReplicaColors.SubtitleDark else HtmlReplicaColors.SubtitleLight
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (selected) HtmlReplicaColors.Primary.copy(alpha = 0.12f)
+                else if (darkMode) Color(0xFF24272E) else Color(0xFFF5F7FA)
+            )
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.nightSurfaceBorder(darkMode, RoundedCornerShape(14.dp))
+                }
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(HtmlReplicaColors.Primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = HtmlReplicaColors.Primary,
+                modifier = Modifier.size(19.dp),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 9.dp),
+        ) {
+            Text(title, color = titleColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(
+                subtitle,
+                color = subtitleColor,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.Default.KeyboardArrowRight,
+            contentDescription = null,
+            tint = subtitleColor,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

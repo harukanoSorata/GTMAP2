@@ -433,7 +433,7 @@ class TboxModuleRuntimeAdapter(
         val attempts = when {
             method.startsWith("query", ignoreCase = true) -> 40
             method in TBOX_PAIRING_FIELDS -> 40
-            else -> 10
+            else -> 60
         }
         val final = commandId?.let { cloudRepository.awaitCommand(it, attempts) } ?: submitted
         val status = final.optString("status", "submitted").lowercase()

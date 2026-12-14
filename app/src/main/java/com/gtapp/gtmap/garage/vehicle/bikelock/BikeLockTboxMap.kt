@@ -7,7 +7,10 @@ package com.gtapp.gtmap.garage.vehicle.bikelock
 
 import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.location.Location
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -110,6 +113,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.gtapp.gtmap.R
 import com.gtapp.gtmap.SearchResultItem
 import com.gtapp.gtmap.AmapBrandingController
 import com.gtapp.gtmap.garage.ui.nightSurfaceBorder
@@ -117,8 +121,10 @@ import com.gtapp.gtmap.garage.ui.nightSurfaceShadow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.material.icons.filled.MyLocation
+import com.amap.api.maps.model.BitmapDescriptor
 import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.LatLngBounds
+import androidx.core.content.ContextCompat
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.AMap
 import com.amap.api.maps.MapView
@@ -240,6 +246,8 @@ internal fun TboxLocationMap(
     val vehicleKey = vehiclePoint?.let { "%.6f,%.6f".format(Locale.US, it.latitude, it.longitude) }
     val userKey = userPoint?.let { "%.6f,%.6f".format(Locale.US, it.latitude, it.longitude) }
     val markerKey = "$vehicleKey|$userKey"
+    val vehicleMarkerIcon = remember(context) { buildAmapVehicleMarker(context) }
+    val userMarkerIcon = remember(context) { buildAmapUserMarker(context) }
 
     Column(modifier = Modifier.fillMaxWidth()) {
     Box(
@@ -274,7 +282,9 @@ internal fun TboxLocationMap(
                                 MarkerOptions()
                                     .position(point)
                                     .title("车辆位置")
-                                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_GREEN))
+                                    .icon(vehicleMarkerIcon)
+                                    .anchor(0.5f, 0.5f)
+                                    .zIndex(2f)
                             )
                         }
                         userPoint?.let { point ->
@@ -282,7 +292,9 @@ internal fun TboxLocationMap(
                                 MarkerOptions()
                                     .position(point)
                                     .title("我的位置")
-                                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_BLUE))
+                                    .icon(userMarkerIcon)
+                                    .anchor(0.5f, 0.5f)
+                                    .zIndex(3f)
                             )
                         }
                         when {
@@ -403,6 +415,95 @@ private fun MapActionButton(
             modifier = Modifier.size(22.dp),
         )
     }
+}
+
+/**
+ * AMap-style flat vehicle marker: white ring + blue disc + white car glyph.
+ * Drawn into a bitmap so it stays crisp at every map zoom and looks close to
+ * the official AMap app marker instead of the default teardrop pin.
+ */
+private fun buildAmapVehicleMarker(context: android.content.Context): BitmapDescriptor {
+    val density = context.resources.displayMetrics.density
+    val size = (52f * density).roundToInt().coerceAtLeast(104)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = size / 2f
+    val outerRadius = size * 0.40f
+    val innerRadius = outerRadius - 3.5f * density
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.TRANSPARENT
+        setShadowLayer(5f * density, 0f, 2f * density, 0x66000000)
+    }
+    canvas.drawCircle(center, center, outerRadius, shadowPaint)
+
+    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+    }
+    canvas.drawCircle(center, center, outerRadius, ringPaint)
+
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#1677FF")
+    }
+    canvas.drawCircle(center, center, innerRadius, fillPaint)
+
+    val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x22FFFFFF
+    }
+    canvas.drawCircle(
+        center - innerRadius * 0.22f,
+        center - innerRadius * 0.28f,
+        innerRadius * 0.72f,
+        highlightPaint,
+    )
+
+    ContextCompat.getDrawable(context, R.drawable.ic_amap_vehicle_marker)?.let { glyph ->
+        val glyphSize = (size * 0.47f).roundToInt()
+        val left = ((size - glyphSize) / 2f).roundToInt()
+        val top = ((size - glyphSize) / 2f).roundToInt()
+        glyph.setBounds(left, top, left + glyphSize, top + glyphSize)
+        glyph.setTint(android.graphics.Color.WHITE)
+        glyph.draw(canvas)
+    }
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
+/**
+ * AMap-style “my location” dot: soft shadow, white ring, blue center.
+ */
+private fun buildAmapUserMarker(context: android.content.Context): BitmapDescriptor {
+    val density = context.resources.displayMetrics.density
+    val size = (30f * density).roundToInt().coerceAtLeast(60)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val center = size / 2f
+    val outerRadius = size * 0.40f
+    val innerRadius = outerRadius - 3f * density
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.TRANSPARENT
+        setShadowLayer(4f * density, 0f, 1.5f * density, 0x55000000)
+    }
+    canvas.drawCircle(center, center, outerRadius, shadowPaint)
+
+    canvas.drawCircle(
+        center,
+        center,
+        outerRadius,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE },
+    )
+    val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#1677FF")
+    }
+    canvas.drawCircle(center, center, innerRadius, bluePaint)
+    // Slight top-left highlight, matching AMap's flat blue location dot.
+    canvas.drawCircle(
+        center - innerRadius * 0.20f,
+        center - innerRadius * 0.24f,
+        innerRadius * 0.48f,
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x24FFFFFF },
+    )
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
 
 private fun formatTboxUpdateTime(millis: Long): String {

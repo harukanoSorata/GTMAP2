@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +55,9 @@ import com.gtapp.gtmap.ui.theme.HtmlReplicaColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val alertTimeFormat = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
 
@@ -74,6 +78,7 @@ internal fun GeofenceScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("我的围栏") }
     var radiusText by remember { mutableStateOf("500") }
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         val view = MapView(context).apply { onCreate(null) }
@@ -94,13 +99,19 @@ internal fun GeofenceScreen(
     }
 
     fun reload() {
-        loading = true
-        error = null
-        runCatching {
-            fences = GeofenceApi.list(context, deviceId)
-            alerts = GeofenceApi.alerts(context, deviceId)
-        }.onFailure { error = it.message ?: "围栏加载失败" }
-        loading = false
+        scope.launch {
+            loading = true
+            error = null
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    Pair(GeofenceApi.list(context, deviceId), GeofenceApi.alerts(context, deviceId))
+                }
+            }.onSuccess { (loadedFences, loadedAlerts) ->
+                fences = loadedFences
+                alerts = loadedAlerts
+            }.onFailure { error = it.message ?: "围栏加载失败" }
+            loading = false
+        }
     }
 
     LaunchedEffect(deviceId) { reload() }
@@ -182,14 +193,19 @@ internal fun GeofenceScreen(
                                 enabled = centerLat != null && centerLon != null,
                                 onClick = {
                                     val radius = radiusText.toIntOrNull() ?: 500
-                                    runCatching {
-                                        GeofenceApi.create(
-                                            context, deviceId, name.ifBlank { "我的围栏" },
-                                            centerLat ?: return@Button, centerLon ?: return@Button,
-                                            radius.coerceIn(50, 50000),
-                                        )
-                                    }.onSuccess { reload() }
-                                        .onFailure { error = it.message }
+                                    val lat = centerLat ?: return@Button
+                                    val lon = centerLon ?: return@Button
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                GeofenceApi.create(
+                                                    context, deviceId, name.ifBlank { "我的围栏" },
+                                                    lat, lon, radius.coerceIn(50, 50000),
+                                                )
+                                            }
+                                        }.onSuccess { reload() }
+                                            .onFailure { error = it.message }
+                                    }
                                 },
                             ) { Text("以车辆位置创建") }
                         }
@@ -228,9 +244,12 @@ internal fun GeofenceScreen(
                                     )
                                 }
                                 TextButton(onClick = {
-                                    runCatching { GeofenceApi.delete(context, deviceId, fence.id) }
-                                        .onSuccess { reload() }
-                                        .onFailure { error = it.message }
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) { GeofenceApi.delete(context, deviceId, fence.id) }
+                                        }.onSuccess { reload() }
+                                            .onFailure { error = it.message }
+                                    }
                                 }) { Text("删除", color = Color(0xFFE05252)) }
                             }
                         }

@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>车辆状态同步 v3 · 架构演示</title>
+<style>
+  :root{
+    --ink:#0b1220;
+    --ink2:#16233b;
+    --muted:#5b6b82;
+    --line:#dbe3ee;
+    --paper:#f4f7fb;
+    --white:#ffffff;
+    --teal:#0f9d8a;
+    --teal2:#0b7c6e;
+    --blue:#2563eb;
+    --orange:#f59e0b;
+    --red:#e5484d;
+    --purple:#7c3aed;
+    --shadow:0 18px 50px rgba(15,23,42,.08);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    color:var(--ink);
+    background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(15,157,138,.10), transparent 60%),
+      radial-gradient(900px 500px at 0% 0%, rgba(37,99,235,.08), transparent 55%),
+      var(--paper);
+    font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,-apple-system,"Segoe UI",sans-serif;
+    line-height:1.75;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+  .hero{
+    position:relative;
+    overflow:hidden;
+    background:
+      radial-gradient(900px 420px at 80% 0%, rgba(15,157,138,.35), transparent 60%),
+      radial-gradient(700px 380px at 10% 100%, rgba(37,99,235,.28), transparent 60%),
+      linear-gradient(135deg,#08111f 0%,#0d1b30 55%,#10243a 100%);
+    color:#eef4ff;
+    padding:64px 0 48px;
+  }
+  .hero:before{
+    content:"";
+    position:absolute;inset:0;
+    background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),
+                     linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);
+    background-size:44px 44px;
+    mask-image:linear-gradient(to bottom,rgba(0,0,0,.8),transparent 85%);
+    pointer-events:none;
+  }
+  .hero .wrap{position:relative;z-index:1}
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:8px;
+    color:#9fe7db;font-size:13px;letter-spacing:.14em;font-weight:700;
+    text-transform:uppercase;
+  }
+  .eyebrow .dot{width:8px;height:8px;border-radius:50%;background:#39d5c0;box-shadow:0 0 0 6px rgba(57,213,192,.12)}
+  h1{font-size:54px;line-height:1.12;margin:16px 0 12px;letter-spacing:-.02em;font-weight:800}
+  .hero .lead{
+    font-size:22px;line-height:1.5;color:#d9e6f8;margin:0 0 10px;font-weight:600;
+  }
+  .hero .sub{
+    margin:0;color:#a9bdd6;font-size:15.5px;max-width:820px;
+  }
+  .hero-stats{
+    display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:32px;
+  }
+  .stat{
+    background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.14);
+    border-radius:16px;padding:16px 18px;
+    backdrop-filter:blur(8px);
+  }
+  .stat b{display:block;font-size:28px;line-height:1.2;color:#fff;letter-spacing:-.01em}
+  .stat span{display:block;color:#a9bdd6;font-size:13px;margin-top:2px}
+  main{padding:12px 0 40px}
+  .section{
+    background:var(--white);
+    border:1px solid rgba(219,227,238,.9);
+    border-radius:26px;
+    padding:42px 44px;
+    margin:28px 0;
+    box-shadow:var(--shadow);
+  }
+  .kicker{
+    color:var(--teal2);font-weight:800;font-size:12.5px;letter-spacing:.16em;
+    text-transform:uppercase;margin-bottom:8px;
+  }
+  h2{font-size:31px;line-height:1.25;margin:0 0 10px;letter-spacing:-.015em}
+  h3{font-size:19px;margin:26px 0 10px}
+  p{margin:10px 0}
+  .muted{color:var(--muted)}
+  .small{font-size:13.5px}
+  .lead2{font-size:17px;color:#334155;margin:0 0 22px;max-width:900px}
+  .callout{
+    background:linear-gradient(90deg,#fffaf0,#fffdf8);
+    border:1px solid #fde4b3;
+    border-left:5px solid var(--orange);
+    border-radius:14px;
+    padding:16px 18px;
+    margin:18px 0;
+    color:#6b4a08;
+    font-size:14.5px;
+  }
+  .callout b{color:#8a5b00}
+  .note{
+    background:#f2fbf9;border:1px solid #c7eee7;border-left:5px solid var(--teal);
+    border-radius:14px;padding:16px 18px;margin:18px 0;color:#175e55;font-size:14.5px;
+  }
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .card{
+    border:1px solid var(--line);border-radius:18px;background:#fff;padding:20px;
+    box-shadow:0 8px 22px rgba(15,23,42,.04);
+  }
+  .card h4{margin:0 0 8px;font-size:16.5px}
+  .card p{margin:0;font-size:14px;color:var(--muted)}
+  .card .tag{
+    display:inline-block;font-size:11.5px;font-weight:800;letter-spacing:.06em;
+    padding:4px 9px;border-radius:999px;margin-bottom:10px;
+  }
+  .tag.red{background:#fff0f0;color:#b4232a}
+  .tag.blue{background:#edf4ff;color:#1e4fbf}
+  .tag.teal{background:#eafbf7;color:#0a6b5e}
+  .tag.orange{background:#fff7e8;color:#9a6100}
+  .tag.purple{background:#f4efff;color:#5b2bb5}
+  .source{border-top:5px solid var(--line)}
+  .source.red{border-top-color:var(--red)}
+  .source.blue{border-top-color:var(--blue)}
+  .source.teal{border-top-color:var(--teal)}
+  .source.orange{border-top-color:var(--orange)}
+  .source.purple{border-top-color:var(--purple)}
+  .arch{
+    background:#fbfdff;border:1px solid var(--line);border-radius:20px;padding:16px 12px 8px;
+  }
+  .arch svg{width:100%;height:auto;display:block}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;margin:10px 8px 4px;color:var(--muted);font-size:12.5px}
+  .legend i{display:inline-block;width:22px;height:0;border-top:2px solid #94a3b8;margin-right:6px;vertical-align:middle}
+  .legend i.dash{border-top-style:dashed}
+  .timeline{position:relative;margin:18px 0 0;padding-left:6px}
+  .timeline:before{
+    content:"";position:absolute;left:21px;top:8px;bottom:8px;width:2px;
+    background:linear-gradient(#0f9d8a,#b7e7df);
+  }
+  .step{position:relative;display:grid;grid-template-columns:44px 1fr;gap:14px;margin:0 0 18px}
+  .step .num{
+    position:relative;z-index:1;width:36px;height:36px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;font-weight:800;color:#fff;
+    background:var(--teal);box-shadow:0 0 0 5px #e8f8f4;font-size:14px;
+  }
+  .step .body{
+    border:1px solid var(--line);border-radius:16px;background:#fff;padding:16px 18px;
+  }
+  .step .who{
+    font-size:11.5px;font-weight:800;color:var(--teal2);letter-spacing:.08em;margin-bottom:4px;
+  }
+  .step .body h4{margin:0 0 6px;font-size:16px}
+  .step .body p{margin:0;color:var(--muted);font-size:14px}
+  .flow{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+  .flow-row{display:flex;align-items:stretch;gap:10px}
+  .flow-box{
+    flex:1;border:1px solid var(--line);border-radius:15px;background:#fff;padding:14px 16px;
+  }
+  .flow-box b{display:block;font-size:14.5px;margin-bottom:3px}
+  .flow-box span{font-size:13px;color:var(--muted)}
+  .flow-arrow{
+    display:flex;align-items:center;justify-content:center;color:#94a3b8;font-weight:800;
+    font-size:18px;min-width:28px;
+  }
+  .decision{
+    border:1.5px solid #f0b24a;background:#fffaf0;border-radius:14px;padding:13px 16px;
+    text-align:center;font-weight:800;color:#8a5b00;font-size:14.5px;
+  }
+  .branches{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px}
+  .branch{border:1px solid var(--line);border-radius:15px;padding:14px 16px;background:#fff}
+  .branch.yes{border-top:4px solid var(--teal)}
+  .branch.no{border-top:4px solid var(--red)}
+  .branch b{display:block;margin-bottom:4px}
+  .branch span{font-size:13px;color:var(--muted)}
+  .active-strip{
+    display:grid;grid-template-columns:1.5fr 1fr;gap:16px;margin-top:18px;
+  }
+  .bar-card{border:1px solid var(--line);border-radius:16px;padding:16px;background:#fff}
+  .bar{display:flex;height:44px;border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+  .bar .on{background:linear-gradient(90deg,#0f9d8a,#39d5c0);color:#fff;display:flex;align-items:center;padding:0 14px;font-weight:800;font-size:13px}
+  .bar .off{background:#eef2f7;color:#5b6b82;display:flex;align-items:center;padding:0 14px;font-weight:700;font-size:13px;flex:1}
+  .ticks{display:flex;justify-content:space-between;color:#7b8aa0;font-size:12px;margin-top:6px}
+  .metric-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+  .metric{border:1px solid var(--line);border-radius:16px;padding:18px;background:linear-gradient(180deg,#fff,#fbfdff)}
+  .metric b{display:block;font-size:26px;line-height:1.2;color:var(--teal2);letter-spacing:-.01em}
+  .metric span{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+  .rules{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+  .rule{display:flex;gap:14px;border:1px solid var(--line);border-radius:16px;padding:18px;background:#fff}
+  .rule .ic{
+    flex:0 0 40px;height:40px;border-radius:12px;background:#eafbf7;color:var(--teal2);
+    display:flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;
+  }
+  .rule b{display:block;font-size:15.5px;margin-bottom:4px}
+  .rule p{margin:0;color:var(--muted);font-size:13.5px}
+  .roadmap{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-top:18px}
+  .phase{
+    border:1px solid var(--line);border-radius:16px;padding:15px 14px;background:#fff;position:relative;
+  }
+  .phase:after{
+    content:"";position:absolute;top:26px;right:-12px;width:12px;height:2px;background:#cbd5e1;
+  }
+  .phase:last-child:after{display:none}
+  .phase .p{font-size:11.5px;font-weight:900;color:var(--teal2);letter-spacing:.08em}
+  .phase b{display:block;font-size:14px;margin:4px 0}
+  .phase span{font-size:12px;color:var(--muted);line-height:1.55;display:block}
+  .qa{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+  details{
+    border:1px solid var(--line);border-radius:16px;background:#fff;padding:0 18px;
+  }
+  details[open]{box-shadow:0 10px 24px rgba(15,23,42,.05)}
+  summary{
+    cursor:pointer;font-weight:800;font-size:15px;padding:16px 0;list-style:none;
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+  }
+  summary::-webkit-details-marker{display:none}
+  summary:after{content:"+";font-size:20px;color:var(--teal2);font-weight:700}
+  details[open] summary:after{content:"–"}
+  details p{font-size:13.8px;color:var(--muted);margin:0 0 16px}
+  .script{counter-reset:s;margin-top:14px}
+  .script .line{
+    display:grid;grid-template-columns:40px 1fr;gap:14px;padding:12px 0;border-bottom:1px dashed var(--line);
+  }
+  .script .line:last-child{border-bottom:0}
+  .script .n{
+    counter-increment:s;width:30px;height:30px;border-radius:50%;background:#eafbf7;color:var(--teal2);
+    display:flex;align-items:center;justify-content:center;font-weight:900;font-size:13px;
+  }
+  .script .n:before{content:counter(s)}
+  .script b{display:block;font-size:14.5px}
+  .script span{font-size:13px;color:var(--muted)}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;margin-top:16px}
+  table{width:100%;border-collapse:collapse;font-size:13.2px;min-width:760px;background:#fff}
+  th{background:#f6f9fd;color:#334155;text-align:left;font-size:12px;letter-spacing:.03em;padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:12px 14px;border-bottom:1px solid #eef2f7;color:#5b6b82;vertical-align:top}
+  td:first-child{color:#0b1220;font-weight:700;white-space:nowrap}
+  tr:last-child td{border-bottom:0}
+  .chain{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:18px 0}
+  .chain .node{
+    border:1px solid var(--line);border-radius:16px;background:#fff;padding:15px;position:relative;
+  }
+  .chain .node:after{
+    content:"→";position:absolute;right:-15px;top:50%;transform:translateY(-50%);
+    color:#94a3b8;font-weight:900;font-size:18px;
+  }
+  .chain .node:last-child:after{display:none}
+  .chain .node b{display:block;font-size:14.5px;margin-bottom:4px}
+  .chain .node span{display:block;font-size:12.5px;color:var(--muted);line-height:1.55}
+  .chain .node .badge{display:inline-block;margin-top:8px;font-size:10.5px;font-weight:800;padding:3px 8px;border-radius:999px;background:#fff7e8;color:#9a6100}
+  .hint-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .hint-chips span{font-size:12.5px;font-weight:700;padding:6px 10px;border-radius:999px;background:#f2fbf9;color:#0a6b5e;border:1px solid #c7eee7}
+  footer{color:#6b7c93;font-size:12.5px;padding:10px 0 40px}
+  .footer-card{
+    display:flex;justify-content:space-between;gap:20px;align-items:center;
+    border-top:1px solid var(--line);padding-top:18px;
+  }
+  .pill{display:inline-block;padding:5px 10px;border-radius:999px;background:#eef2f7;color:#475569;font-size:12px;font-weight:700}
+  @media (max-width:900px){
+    h1{font-size:40px}
+    .section{padding:30px 24px;border-radius:20px}
+    .hero-stats,.grid4,.metric-grid{grid-template-columns:repeat(2,1fr)}
+    .grid3,.roadmap{grid-template-columns:1fr 1fr}
+    .grid2,.qa,.rules,.branches,.active-strip,.chain{grid-template-columns:1fr}
+    .chain .node:after{content:"↓";right:50%;top:auto;bottom:-17px;transform:translateX(50%)}
+    .phase:after{display:none}
+    .flow-row{flex-direction:column}
+    .flow-arrow{transform:rotate(90deg);min-height:22px}
+  }
+  @media print{
+    body{background:#fff}
+    .hero{background:#0b1220 !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .section{box-shadow:none;break-inside:avoid}
+    details{border:1px solid #ddd}
+    details:not([open]) p{display:block}
+    details:not([open]) summary:after{content:""}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow"><span class="dot"></span> 技术方案汇报 · 用领导听得懂的话讲清楚</div>
+    <h1>车辆状态同步 v3</h1>
+    <p class="lead">让车、云、手机，对“车现在到底是什么状态”达成一致。</p>
+    <p class="sub">
+      过去：四本账本、五条写入路径、三种时间轴，谁后写谁赢，所以下电后会闪回上电。<br>
+      现在：云端一份权威状态，车端一个本地收敛器，手机只读一份投影；8 秒实时看车，5 分钟无操作自动降频，每条命令 12 秒生命周期。
+    </p>
+    <div class="hero-stats">
+      <div class="stat"><b>1 份</b><span>云端权威状态（不再各说各话）</span></div>
+      <div class="stat"><b>8 秒</b><span>APP 打开时的实时轮询</span></div>
+      <div class="stat"><b>5 分钟</b><span>无操作自动进入低频</span></div>
+      <div class="stat"><b>0 次</b><span>ACK 丢失导致的假成功/假失败</span></div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <section class="section" id="problem">
+    <div class="kicker">01 · 问题</div>
+    <h2>为什么会出现“下电后，过几秒又闪回上电”？</h2>
+    <p class="lead2">
+      不是某一个按钮写错了，而是同一辆车的同一个状态，被四套“账本”分别记录，最后谁后写，手机就显示谁。
+    </p>
+
+    <div class="grid4">
+      <div class="card source blue">
+        <span class="tag blue">账本 A</span>
+        <h4>BLE 车锁状态</h4>
+        <p>手机直连车锁，2 秒轮询一次；没有版本号，也没有“这条状态是旧的”标记。</p>
+      </div>
+      <div class="card source teal">
+        <span class="tag teal">账本 B</span>
+        <h4>TBOX 主机状态</h4>
+        <p>4G 模块通过 UART 读主机，再走 MQTT 上云；链更长，但最终状态通常是对的。</p>
+      </div>
+      <div class="card source orange">
+        <span class="tag orange">账本 C</span>
+        <h4>云端 device_status</h4>
+        <p>单行 JSON，多个来源往里合并；命令回执里的旧状态也可能被写进去。</p>
+      </div>
+      <div class="card source red">
+        <span class="tag red">账本 D</span>
+        <h4>手机 BCM / 乐观状态</h4>
+        <p>点击后先乐观显示，命令完成后靠 8 秒 guard 压住旧状态；8 秒一过，旧状态又能覆盖。</p>
+      </div>
+    </div>
+
+    <div class="callout">
+      <b>用一句话解释现场：</b>用户按了下电，命令其实成功了；但 8 秒后 BLE 又轮询到一条“上电”的旧状态，手机把它当成最新状态，于是 UI 闪回上电。云端其实一直是 false，所以“车没错、云没错，是手机读错了账本”。
+    </div>
+
+    <div class="grid3" style="margin-top:18px">
+      <div class="card"><h4>问题 1：命令当成了状态</h4><p>ACK 只代表“主机收到了”，不代表“电源真的切了”；但旧代码把它当成功。</p></div>
+      <div class="card"><h4>问题 2：旧状态没有版本</h4><p>BLE 状态没有序号、没有时间戳，晚到的旧帧无法被识别。</p></div>
+      <div class="card"><h4>问题 3：多源没有仲裁</h4><p>BLE 有状态时 TBOX 完全不进 BCM，BLE 错了就没人纠正。</p></div>
+    </div>
+  </section>
+
+  <section class="section" id="answer">
+    <div class="kicker">02 · 方案总览</div>
+    <h2>v3 的答案：一份权威状态，三条链路</h2>
+    <p class="lead2">
+      不是再补一个“防抖”，而是把“用户想要什么”和“车实际是什么”分开，再由车端本地完成确认。
+    </p>
+
+    <div class="arch">
+      <svg viewBox="0 0 1160 650" role="img" aria-label="车辆状态同步 v3 总体架构图">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8"></path>
+          </marker>
+          <marker id="arrowTeal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#0f9d8a"></path>
+          </marker>
+          <marker id="arrowOrange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b"></path>
+          </marker>
+        </defs>
+
+        <!-- lanes -->
+        <rect x="16" y="58" width="356" height="520" rx="22" fill="#f5f8ff" stroke="#dce6f7"/>
+        <rect x="396" y="58" width="356" height="520" rx="22" fill="#f4fbf9" stroke="#d5eee8"/>
+        <rect x="776" y="58" width="368" height="520" rx="22" fill="#fffaf0" stroke="#f6e6c8"/>
+
+        <text x="42" y="38" font-size="15" font-weight="800" fill="#1e4fbf">手机 APP</text>
+        <text x="422" y="38" font-size="15" font-weight="800" fill="#0a6b5e">云端影子</text>
+        <text x="802" y="38" font-size="15" font-weight="800" fill="#9a6100">TBOX / 车辆</text>
+
+        <!-- APP boxes -->
+        <g font-family="PingFang SC, Microsoft YaHei, sans-serif">
+          <rect x="46" y="92" width="296" height="70" rx="14" fill="#ffffff" stroke="#bcd0f2" stroke-width="1.5"/>
+          <text x="66" y="121" font-size="15" font-weight="800" fill="#0b1220">用户操作</text>
+          <text x="66" y="143" font-size="12.5" fill="#5b6b82">点击 / 语音 / 远程控制</text>
+
+          <rect x="46" y="192" width="296" height="70" rx="14" fill="#ffffff" stroke="#bcd0f2" stroke-width="1.5"/>
+          <text x="66" y="221" font-size="15" font-weight="800" fill="#0b1220">本地最新意图</text>
+          <text x="66" y="243" font-size="12.5" fill="#5b6b82">latest intent + 幂等编号</text>
+
+          <rect x="46" y="292" width="296" height="70" rx="14" fill="#ffffff" stroke="#bcd0f2" stroke-width="1.5"/>
+          <text x="66" y="321" font-size="15" font-weight="800" fill="#0b1220">单一投影</text>
+          <text x="66" y="343" font-size="12.5" fill="#5b6b82">UI 只读一份状态，不再拼四本账</text>
+
+          <rect x="46" y="392" width="296" height="70" rx="14" fill="#ffffff" stroke="#bcd0f2" stroke-width="1.5"/>
+          <text x="66" y="421" font-size="15" font-weight="800" fill="#0b1220">BLE 快速通道</text>
+          <text x="66" y="443" font-size="12.5" fill="#5b6b82">lease 协调；只确认，不绕过云端</text>
+
+          <!-- cloud boxes -->
+          <rect x="426" y="92" width="296" height="70" rx="14" fill="#ffffff" stroke="#b9e4dc" stroke-width="1.5"/>
+          <text x="446" y="121" font-size="15" font-weight="800" fill="#0b1220">意图入口</text>
+          <text x="446" y="143" font-size="12.5" fill="#5b6b82">编号 / 去重 / 权限 / 版本</text>
+
+          <rect x="426" y="192" width="296" height="70" rx="14" fill="#ffffff" stroke="#b9e4dc" stroke-width="1.5"/>
+          <text x="446" y="221" font-size="15" font-weight="800" fill="#0b1220">设备影子</text>
+          <text x="446" y="243" font-size="12.5" fill="#5b6b82">期望 + 实际 + 版本，一份权威</text>
+
+          <rect x="426" y="292" width="296" height="70" rx="14" fill="#ffffff" stroke="#b9e4dc" stroke-width="1.5"/>
+          <text x="446" y="321" font-size="15" font-weight="800" fill="#0b1220">实时会话</text>
+          <text x="446" y="343" font-size="12.5" fill="#5b6b82">active / idle，5 分钟自动到期</text>
+
+          <rect x="426" y="392" width="296" height="70" rx="14" fill="#ffffff" stroke="#b9e4dc" stroke-width="1.5"/>
+          <text x="446" y="421" font-size="15" font-weight="800" fill="#0b1220">SSE 推送</text>
+          <text x="446" y="443" font-size="12.5" fill="#5b6b82">8 秒实时状态 + 变化事件</text>
+
+          <!-- tbox boxes -->
+          <rect x="806" y="92" width="308" height="70" rx="14" fill="#ffffff" stroke="#f0d19a" stroke-width="1.5"/>
+          <text x="826" y="121" font-size="15" font-weight="800" fill="#0b1220">desired 镜像</text>
+          <text x="826" y="143" font-size="12.5" fill="#5b6b82">本地持久化，重启不丢</text>
+
+          <rect x="806" y="192" width="308" height="70" rx="14" fill="#ffffff" stroke="#f0d19a" stroke-width="1.5"/>
+          <text x="826" y="221" font-size="15" font-weight="800" fill="#0b1220">本地收敛器</text>
+          <text x="826" y="243" font-size="12.5" fill="#5b6b82">比较期望/实际，验证后才确认</text>
+
+          <rect x="806" y="292" width="308" height="70" rx="14" fill="#ffffff" stroke="#f0d19a" stroke-width="1.5"/>
+          <text x="826" y="321" font-size="15" font-weight="800" fill="#0b1220">0x14 轮询</text>
+          <text x="826" y="343" font-size="12.5" fill="#5b6b82">active 8s / idle 60s</text>
+
+          <rect x="806" y="392" width="308" height="70" rx="14" fill="#ffffff" stroke="#f0d19a" stroke-width="1.5"/>
+          <text x="826" y="421" font-size="15" font-weight="800" fill="#0b1220">命令执行</text>
+          <text x="826" y="443" font-size="12.5" fill="#5b6b82">0x23/0x24 + ACK/查询兜底</text>
+        </g>
+
+        <!-- bottom devices -->
+        <rect x="46" y="536" width="296" height="58" rx="14" fill="#f4efff" stroke="#d8c8f7"/>
+        <text x="66" y="561" font-size="14.5" font-weight="800" fill="#4c1d95">BLE 车锁 / 主机</text>
+        <text x="66" y="580" font-size="12" fill="#6b5a8a">低延迟直连</text>
+
+        <rect x="806" y="536" width="308" height="58" rx="14" fill="#fff4f4" stroke="#f4caca"/>
+        <text x="826" y="561" font-size="14.5" font-weight="800" fill="#9f1d23">BCM / 车辆主机</text>
+        <text x="826" y="580" font-size="12" fill="#8a4b4f">物理上/下电、闭锁</text>
+
+        <!-- arrows -->
+        <!-- app to cloud -->
+        <path d="M342 127 H426" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+        <text x="350" y="118" font-size="12" font-weight="700" fill="#475569">① 提交意图</text>
+
+        <!-- cloud to tbox desired -->
+        <path d="M722 227 C752 227 772 150 806 127" stroke="#0f9d8a" stroke-width="2.2" fill="none" marker-end="url(#arrowTeal)"/>
+        <text x="748" y="150" font-size="11.5" font-weight="700" fill="#0a6b5e">期望</text>
+        <text x="748" y="165" font-size="11.5" font-weight="700" fill="#0a6b5e">下发</text>
+
+        <!-- tbox to cloud reported -->
+        <path d="M806 227 H722" stroke="#f59e0b" stroke-width="2.2" fill="none" marker-end="url(#arrowOrange)"/>
+        <text x="736" y="246" font-size="11.5" font-weight="700" fill="#9a6100">实际</text>
+        <text x="736" y="261" font-size="11.5" font-weight="700" fill="#9a6100">上报</text>
+
+        <!-- cloud to app sse -->
+        <path d="M426 427 C390 427 372 350 342 327" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+        <text x="350" y="382" font-size="12" font-weight="700" fill="#1e4fbf">SSE 推送</text>
+
+        <!-- tbox command to bcm -->
+        <path d="M960 462 V536" stroke="#e5484d" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+        <text x="972" y="505" font-size="12" font-weight="700" fill="#9f1d23">UART</text>
+
+        <!-- app to ble -->
+        <path d="M194 462 V536" stroke="#7c3aed" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+        <text x="205" y="505" font-size="12" font-weight="700" fill="#5b2bb5">BLE</text>
+
+        <!-- internal vertical hints -->
+        <path d="M194 162 V192" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M194 262 V292" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M574 162 V192" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M574 262 V292" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M960 162 V192" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M960 262 V292" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <path d="M960 362 V392" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+      </svg>
+    </div>
+    <div class="legend">
+      <span><i></i> 主链路：意图 / 状态</span>
+      <span><i class="dash"></i> 内部流程 / 快速通道</span>
+      <span>APP 不再直接读 BLE/TBOX 裸状态；UI 只读“单一投影”</span>
+    </div>
+
+    <div class="grid3" style="margin-top:22px">
+      <div class="card"><span class="tag teal">原则 1</span><h4>期望和实际分开</h4><p>“用户想要下电”和“车实际下电了”是两件事。命令只是尝试，实际状态必须由设备确认。</p></div>
+      <div class="card"><span class="tag blue">原则 2</span><h4>每个操作有编号</h4><p>每次操作带版本号；旧结果晚到，也不会覆盖新操作。快速连点只认最后一次。</p></div>
+      <div class="card"><span class="tag orange">原则 3</span><h4>车端本地负责确认</h4><p>ACK 不代表成功。TBOX 发完命令后再查两次主机状态，确认后才上报“已执行”。</p></div>
+    </div>
+  </section>
+
+  <section class="section" id="normal">
+    <div class="kicker">03 · 正常一次下电</div>
+    <h2>用户按一下“下电”，背后发生什么？</h2>
+    <p class="lead2">每一步都有明确负责人，任何一步失败都不会直接回滚成“上电”。</p>
+
+    <div class="timeline">
+      <div class="step">
+        <div class="num">1</div>
+        <div class="body">
+          <div class="who">手机 APP</div>
+          <h4>用户点击“下电”</h4>
+          <p>本地立刻记录“最新意图 = 下电”，生成一个唯一编号，UI 马上跟手显示“下电（同步中）”。</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">2</div>
+        <div class="body">
+          <div class="who">云端</div>
+          <h4>云端接收意图，更新“期望状态”</h4>
+          <p>同一辆车、同一个控制项只保留最新版本；旧请求自动作废，不报错、不弹窗。云端把“下电”期望投递给 TBOX。</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">3</div>
+        <div class="body">
+          <div class="who">TBOX</div>
+          <h4>TBOX 执行并验证</h4>
+          <p>发 0x23 给主机；如果 ACK 正常，紧接着再查两次 0x14，确认主机真的是“下电”。只有确认后才推进“已执行”。</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">4</div>
+        <div class="body">
+          <div class="who">云端</div>
+          <h4>云端收到“实际状态”</h4>
+          <p>云端把实际状态和期望状态做比较：一致就是“已确认”；不一致就继续同步/重试，不会直接判失败。</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="num">5</div>
+        <div class="body">
+          <div class="who">手机 APP</div>
+          <h4>手机收到唯一投影</h4>
+          <p>UI 只显示“已确认/同步中”，不再被 BLE 的旧状态直接改写。所以下电后不会过几秒又闪回上电。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">
+      <b>人话解释：</b>以前是“按了按钮就算成功”，现在是“按了按钮 → 车真的动了 → 才显示成功”；中间任何旧消息晚到，都因为版本号更旧而被丢掉。
+    </div>
+  </section>
+
+  <section class="section" id="ack">
+    <div class="kicker">04 · 异常场景</div>
+    <h2>ACK 丢了怎么办？不猜，去问车。</h2>
+    <p class="lead2">
+      继电器干扰、UART 抖动时，主机可能没回 ACK，甚至 ACK 错位。v3 不把“没收到 ACK”直接当失败，而是主动查主机真实状态。
+    </p>
+
+    <div class="flow">
+      <div class="flow-row">
+        <div class="flow-box"><b>① 发 0x23 / 0x24</b><span>下电 / 上电命令</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-box"><b>② 等 ACK（5 秒）</b><span>可能收到、可能丢失、可能错位</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-box"><b>③ 没 ACK / 错位</b><span>先回一帧 0x14 给 BCM，别让它以为 TBOX 故障</span></div>
+      </div>
+      <div class="flow-row">
+        <div class="flow-box"><b>④ 连查两次 0x14</b><span>每次一帧，间隔 ≥150ms；只认查询之后的状态</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-box"><b>⑤ 两次一致？</b><span>一致才算“查到了”；不一致继续观察/重试</span></div>
+        <div class="flow-arrow">→</div>
+        <div class="flow-box"><b>⑥ 生成回执</b><span>把它当成命令回执 + 状态报告，一起回云端</span></div>
+      </div>
+    </div>
+
+    <div class="branches">
+      <div class="branch yes">
+        <b>查到的状态 = 目标</b>
+        <span>回执 success，标注“ACK 超时后查询确认”。云端更新命令记录 + 实际状态，手机看到“下电成功 + 真实状态”。</span>
+      </div>
+      <div class="branch no">
+        <b>查到的状态 ≠ 目标，或查询也失败</b>
+        <span>重试一次；仍不匹配 → failed，但把真实状态带回；查询失败 → “未确认”，不假成功。绝不直接回滚成旧状态。</span>
+      </div>
+    </div>
+
+    <div class="callout">
+      <b>领导视角的价值：</b>这次现场“下电后闪回”最容易误导人的就是 ACK 超时。v3 把“没收到 ACK”从“失败”改成“去查真实状态”，用户看到的最终状态与车一致，不会再被假失败/假成功带偏。
+    </div>
+
+    <div class="grid3" style="margin-top:18px">
+      <div class="card"><h4>为什么查两次？</h4><p>一次查询只回一帧；两次独立查询一致，才能排除“刚好拿到旧帧/半帧”。</p></div>
+      <div class="card"><h4>为什么先回 0x14？</h4><p>BCM 还在轮询 TBOX，长时间不应答可能被 BCM 判故障；先回一帧，保持链路健康。</p></div>
+      <div class="card"><h4>为什么不当场判成功？</h4><p>查询结果只是“当时的实际状态”，还要云端版本/命令编号对齐，避免旧结果覆盖新操作。</p></div>
+    </div>
+  </section>
+
+  <section class="section" id="active">
+    <div class="kicker">05 · 活跃模式</div>
+    <h2>打开 APP：8 秒看一次车；离开 5 分钟：自动降频。</h2>
+    <p class="lead2">
+      用户不需要一直“手动刷新”。APP 打开时，云端让 TBOX 进入活跃模式，TBOX 每 8 秒读一次主机并推给云端，云端立刻 SSE 推给手机。
+    </p>
+
+    <div class="active-strip">
+      <div class="bar-card">
+        <div class="small muted" style="margin-bottom:8px">一次典型使用：打开 APP → 操作 → 离开</div>
+        <div class="bar">
+          <div class="on" style="width:58%">活跃：8 秒 / 次</div>
+          <div class="off">低频：60 秒 / 次</div>
+        </div>
+        <div class="ticks"><span>0s 打开</span><span>8s / 16s / 24s …</span><span>5min 无操作</span><span>之后 60s 低频</span></div>
+        <div class="small muted" style="margin-top:10px">活跃期间状态变化立即推，不等 8 秒；8 秒只是“没有变化时的保底刷新”。</div>
+      </div>
+      <div class="bar-card">
+        <div class="small muted" style="margin-bottom:8px">关键数字</div>
+        <div class="grid2" style="gap:10px">
+          <div class="metric" style="padding:14px"><b>8s</b><span>活跃轮询</span></div>
+          <div class="metric" style="padding:14px"><b>60s</b><span>闲置低频</span></div>
+          <div class="metric" style="padding:14px"><b>5min</b><span>无操作退出</span></div>
+          <div class="metric" style="padding:14px"><b>~1.7MB</b><span>每月流量估算</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid2" style="margin-top:18px">
+      <div class="card">
+        <span class="tag teal">APP 打开</span>
+        <h4>云端下发“活跃”</h4>
+        <p>APP 调 `/live active`；云端记录 5 分钟有效会话，给 TBOX 发一条不保留的 session start；TBOX 进入 active，开始 8 秒轮询。</p>
+      </div>
+      <div class="card">
+        <span class="tag orange">APP 关闭</span>
+        <h4>云端下发“停止” + TTL 兜底</h4>
+        <p>APP 退后台发 idle；云端没有其它活跃会话就发 stop。即使 stop 丢了，TBOX 5 分钟 TTL 自动 idle，不会永久耗流量。</p>
+      </div>
+      <div class="card">
+        <span class="tag blue">多台手机</span>
+        <h4>取并集，不互相踩</h4>
+        <p>一台车只要还有一台手机活跃，就保持 active；全部退出才 stop。多用户不会互相把实时关掉。</p>
+      </div>
+      <div class="card">
+        <span class="tag purple">为什么闲置还要 60s</span>
+        <h4>不做“完全停轮询”</h4>
+        <p>APP 关闭时，钥匙上电、BLE 闭锁、报警仍会发生；完全停会让云端长期不知道。60 秒低频只查变化，流量很小。</p>
+      </div>
+    </div>
+
+    <div class="note">
+      <b>人话解释：</b>APP 打开时像“开视频监控”，8 秒刷新一次；离开 5 分钟后切成“每分钟看一眼”，既不漏状态，也不浪费流量。
+    </div>
+  </section>
+
+  <section class="section" id="why">
+    <div class="kicker">06 · 为什么这次不会闪回</div>
+    <h2>四个“硬规矩”，把旧状态挡在门外。</h2>
+
+    <div class="rules">
+      <div class="rule"><div class="ic">1</div><div><b>旧结果不能覆盖新操作</b><p>每次操作有递增版本号；晚到的旧回执只记录、不生效。</p></div></div>
+      <div class="rule"><div class="ic">2</div><div><b>没有确认就不算成功</b><p>TBOX 必须查到目标状态；云端必须收到 applied/report；手机才显示“已确认”。</p></div></div>
+      <div class="rule"><div class="ic">3</div><div><b>手机只读一份投影</b><p>UI 不再直接吃 BLE/TBOX 裸状态；BLE 只做快速通道/临时观测，不绕过云端。</p></div></div>
+      <div class="rule"><div class="ic">4</div><div><b>车端先持久化再执行</b><p>下电/上电意图写本地文件；重启后按最新意愿收敛，不重放历史点击。</p></div></div>
+    </div>
+
+    <div class="metric-grid">
+      <div class="metric"><b>&lt;5s</b><span>在线确认时延（P95）</span></div>
+      <div class="metric"><b>&lt;50ms</b><span>TBOX 主循环最大卡顿</span></div>
+      <div class="metric"><b>2 次</b><span>ACK 丢失后的 0x14 查询</span></div>
+      <div class="metric"><b>0</b><span>旧状态覆盖新意图</span></div>
+    </div>
+  </section>
+
+  <section class="section" id="failure">
+    <div class="kicker">07 · 异常场景</div>
+    <h2>六条链路，任何一条都可能慢、断、丢。</h2>
+    <p class="lead2">
+      用户不会说“MQTT 断了”，只会说“车怎么没反应”。所以系统必须把每种异常翻译成：
+      <b>用户看到什么、后台实际做什么、多久恢复、怎么兜底。</b>
+    </p>
+
+    <div class="chain">
+      <div class="node"><b>手机 APP</b><span>弱网 / 切网 / 被杀 / 无权限</span><span class="badge">本地 outbox 兜底</span></div>
+      <div class="node"><b>云端</b><span>重启 / DB 故障 / 多实例</span><span class="badge">影子 + 事务兜底</span></div>
+      <div class="node"><b>4G / MQTT</b><span>地库 / 隧道 / 欠费 / 重连</span><span class="badge">retained desired 兜底</span></div>
+      <div class="node"><b>TBOX / 车</b><span>ACK 丢失 / UART 干扰 / 重启 / OTA</span><span class="badge">0x14 查询 + 双槽兜底</span></div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>用户实际场景</th><th>用户看到</th><th>系统实际在做什么</th><th>兜底 / 恢复</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>地库/隧道没信号</td><td>“车辆离线，待同步”</td><td>本地保存意图；TBOX 上线后收 desired</td><td>12s 内上线才执行；超过直接过期</td></tr>
+          <tr><td>弱网，1–3 秒延迟</td><td>“同步中”</td><td>HTTP/MQTT 重试；版本不变</td><td>同 id 重试；不重复执行</td></tr>
+          <tr><td>APP 被杀/锁屏</td><td>下次打开继续显示</td><td>local_intent/outbox 已落库</td><td>启动/回前台/网络恢复重放</td></tr>
+          <tr><td>TBOX 离线 12 秒内</td><td>“车辆离线，待同步”</td><td>desired 只保留 12s；12s 内上线才执行</td><td>12s 内上线收敛最新意图</td></tr>
+          <tr><td>TBOX 离线超过 12 秒</td><td>“操作已过期，未执行”</td><td>云端/TBOX 双过期；不执行</td><td>用户重新操作</td></tr>
+          <tr><td>继电器干扰，ACK 丢失</td><td>多等 3–5 秒，最终“已确认”</td><td>3s ACK 超时；两次 0x14 查询；状态匹配即成功</td><td>查询结果当回执；不判失败</td></tr>
+          <tr><td>ACK 丢失且实际没执行</td><td>“未生效，正在重试”</td><td>查询不匹配→剩余时间足够才重试→仍失败</td><td>12s 窗口内；过期不再重试</td></tr>
+          <tr><td>服务端重启/DB 故障</td><td>短暂“网络异常”</td><td>事务不落半状态；SSE 重连</td><td>outbox 重试；影子从 DB 恢复</td></tr>
+          <tr><td>Broker 重启</td><td>“车辆离线/重连中”</td><td>TBOX 重连；retained desired</td><td>5–300s 退避；上线重发</td></tr>
+          <tr><td>两台手机同时操作</td><td>最终一致</td><td>服务端 latest-wins；旧 attempt superseded</td><td>SSE 同步最新；不弹旧错误</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid3" style="margin-top:20px">
+      <div class="card">
+        <span class="tag red">最容易误判</span>
+        <h4>APP 断网 ≠ TBOX 离线</h4>
+        <p>两条独立链路。APP 断网时 TBOX 可能还在线；不能因为手机没网就提示“车辆离线”，也不能贸然直接发 BLE 造成双执行。</p>
+      </div>
+      <div class="card">
+        <span class="tag orange">最影响体验</span>
+        <h4>ACK 丢失 ≠ 操作失败</h4>
+        <p>继电器干扰下 ACK 可能丢/错位。系统去查 0x14，查到什么回什么；不把“没收到 ACK”直接判失败。</p>
+      </div>
+      <div class="card">
+        <span class="tag teal">最容易被忽略</span>
+        <h4>旧状态晚到 ≠ 最新状态</h4>
+        <p>BLE/TBOX/云端/命令回执都可能有旧快照。版本号 + 单一投影 + 确认判据，保证旧结果不覆盖新操作。</p>
+      </div>
+    </div>
+
+    <h3>给用户看的提示，必须说人话</h3>
+    <div class="hint-chips">
+      <span>同步中</span><span>已确认</span><span>网络较慢，正在同步</span><span>车辆离线，待同步</span>
+      <span>操作已过期，未执行</span><span>正在确认车辆状态</span><span>未确认，请稍后重试</span>
+      <span>车辆升级中，暂不可控</span><span>状态待确认</span>
+    </div>
+
+    <div class="note">
+      <b>底线承诺：</b>网络差的时候不假成功；设备离线的时候不丢意图；旧状态晚到不覆盖新操作；超过有效期不偷偷执行。
+      详细到每一条链路的排障步骤，见配套文档《链路异常与用户场景手册》。
+    </div>
+  </section>
+
+  <section class="section" id="lifetime">
+    <div class="kicker">08 · 12 秒铁律</div>
+    <h2>命令像鲜奶：12 秒内有效，过期直接丢弃。</h2>
+    <p class="lead2">
+      地库/隧道出来时，用户往往已经手动重试了很多次。如果旧命令还能执行，网络恢复瞬间就会涌入一串“上电/下电/上电/下电”，形成控制风暴。v3 的统一规则是：<b>所有控制命令从用户发起起算 12 秒，超过就丢弃，重试也不延长。</b>
+    </p>
+
+    <div class="bar-card" style="margin-top:18px">
+      <div class="small muted" style="margin-bottom:8px">一条命令的生命周期</div>
+      <div class="bar">
+        <div class="on" style="width:42%">0–12s：有效，可执行</div>
+        <div class="off">12s 后：丢弃，不可补发</div>
+      </div>
+      <div class="ticks"><span>用户点击</span><span>云端接收</span><span>MQTT 到达</span><span>12s 截止</span><span>过期</span></div>
+    </div>
+
+    <div class="grid4" style="margin-top:18px">
+      <div class="card"><span class="tag blue">第 1 层</span><h4>APP</h4><p>outbox 超过 12s 停止重试；手动重试是新窗口；旧 intent 标“已过期”。</p></div>
+      <div class="card"><span class="tag teal">第 2 层</span><h4>服务端</h4><p>保存绝对 expiresAt；重试/重发不延长；outbox 过期不发布。</p></div>
+      <div class="card"><span class="tag orange">第 3 层</span><h4>TBOX</h4><p>按 expiresAt 校验；队列每 tick 清过期；重连不 drain 旧命令。</p></div>
+      <div class="card"><span class="tag red">第 4 层</span><h4>UART</h4><p>发送前再查 deadline；同控制项单飞；过期不执行。</p></div>
+    </div>
+
+    <div class="callout" style="margin-top:20px">
+      <b>控制风暴怎么被挡住：</b>幂等（同一 mutation 不重复）+ 合并（同一控制项 latest-wins）+ 过期（12s 三层丢弃）+ 单飞（TBOX 一次只发一条 UART）+ 重连不重放。网络恢复后最多执行最后一条仍在 12 秒内的命令。
+    </div>
+
+    <div class="grid2" style="margin-top:18px">
+      <div class="card">
+        <span class="tag purple">时间前提</span>
+        <h4>TBOX 上电先校准时间</h4>
+        <p>12 秒判定需要可信时钟。上电并行等 4G/GNSS：优先 GNSS UTC，其次服务器 HTTP 时间；时间无效就拒绝控制，报“校准中”，绝不拿 1970 年/重启推导时间凑合。</p>
+      </div>
+      <div class="card">
+        <span class="tag orange">用户看到</span>
+        <h4>过期不偷偷执行</h4>
+        <p>12 秒内恢复 → 可能执行；超过 12 秒 → “操作已过期，未执行”；时间未就绪 → “车辆正在校准时间，请稍后重试”。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="rollout">
+    <div class="kicker">09 · 上线路线</div>
+    <h2>先止血，再换发动机，最后全量。</h2>
+    <p class="lead2">不是一次性大爆炸上线；每个阶段都有开关、灰度和回滚，旧 APP / 旧 TBOX 不会一夜失效。</p>
+
+    <div class="roadmap">
+      <div class="phase"><div class="p">PHASE 0</div><b>止血</b><span>修假成功、旧状态回写；0x14 标定；现场抓帧</span></div>
+      <div class="phase"><div class="p">PHASE 0.5</div><b>5 个 spike</b><span>容量 / 线程 / 采样 / 时钟 / 版本回退，先证明能落地</span></div>
+      <div class="phase"><div class="p">PHASE 1</div><b>云端影子</b><span>只读双写；迁移回填；不改变用户行为</span></div>
+      <div class="phase"><div class="p">PHASE 2</div><b>意图 + 投递</b><span>新 API、outbox、SSE、权限/ACL</span></div>
+      <div class="phase"><div class="p">PHASE 3</div><b>TBOX 0.2.0</b><span>USB 首刷 1 台 → 小批量；desired/verify/report</span></div>
+      <div class="phase"><div class="p">PHASE 4/5</div><b>APP + 全量</b><span>投影切换、灰度、回滚演练、旧端兼容</span></div>
+    </div>
+
+    <div class="callout" style="margin-top:22px">
+      <b>为什么先做 Phase 0.5：</b>TBOX 的 `/usr` 实际只剩约 9 个 4KB 块（约 36KB），新功能不是“想加就能加”。先做容量、采样、时钟、线程、版本回退 5 个 spike，避免排期做完才发现装不下/做不到。
+    </div>
+  </section>
+
+  <section class="section" id="qa">
+    <div class="kicker">10 · 领导常问</div>
+    <h2>四个问题，直接回答。</h2>
+
+    <div class="qa">
+      <details open>
+        <summary>这会不会让流量费用变高？</summary>
+        <p>活跃模式用紧凑的 hostPoll（约 150B），8 秒一条；按每天 10 次、每次 5 分钟估算约 1.7MB/月/台。闲置只 60 秒低频、变化才报。相比“30 秒全量报告”的约 26MB/月，低很多。</p>
+      </details>
+      <details>
+        <summary>旧手机、旧 TBOX 怎么办？</summary>
+        <p>双向兼容：旧 APP 继续走旧接口；旧 TBOX 不发 desired、走 legacy 命令；新 APP 连旧服务端会自动降级到 legacy 模式。灰度期不会强制一刀切。</p>
+      </details>
+      <details>
+        <summary>会不会出现“车自己上电/下电”？</summary>
+        <p>这是本次设计的头号安全红线。迁移回填不把历史状态当意图；desired 有 TTL；TBOX 重启后不重放旧点击；所有执行前先确认目标未过期。评审专门把“迁移后 24h 无自发动作”列为验收项。</p>
+      </details>
+      <details>
+        <summary>出了问题怎么回滚？</summary>
+        <p>服务端有 shadow 开关，APP 可回退 legacy 读路径；TBOX 保留 legacy command 处理；首版 0.2.0 用 USB 刷入，OTA 只对已升级设备；数据库迁移只加表、不删旧表。</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section" id="script">
+    <div class="kicker">11 · 汇报脚本</div>
+    <h2>5 分钟怎么讲？</h2>
+    <div class="script">
+      <div class="line"><div class="n"></div><div><b>先讲现象，不先讲技术。</b><span>“下电成功了，手机过几秒又显示上电；车没错、云也没错，是手机读了四本账本里最旧的一本。”</span></div></div>
+      <div class="line"><div class="n"></div><div><b>再讲一句话方案。</b><span>“把四本账合成一本：云端一份权威状态，车端本地确认，手机只读一份投影。”</span></div></div>
+      <div class="line"><div class="n"></div><div><b>讲 ACK 兜底。</b><span>“继电器干扰导致 ACK 丢失时，不猜，发 0x14 去问车；查到什么就回什么，手机看到真实状态。”</span></div></div>
+      <div class="line"><div class="n"></div><div><b>讲实时体验。</b><span>“APP 打开 8 秒刷新，5 分钟没操作自动降到 60 秒，既不漏状态，也不烧流量。”</span></div></div>
+      <div class="line"><div class="n"></div><div><b>讲落地节奏。</b><span>“先止血、再做 5 个 spike、再云端影子、再 TBOX 小批量、最后 APP 全量；每步可回滚。”</span></div></div>
+      <div class="line"><div class="n"></div><div><b>最后讲验收。</b><span>“100 次上下电 0 次闪回；快速连点 0 次用户可见错误；旧 APP 关键流程 100% 可用。”</span></div></div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="footer-card">
+      <div>
+        <span class="pill">v3.1 · 设计方案</span>
+        <span class="pill">未改代码</span>
+        <span class="pill">待评审/拍板</span>
+      </div>
+      <div>详细技术设计：<b>D:\GT_EGTBOX\docs\2026-11-06_车辆状态同步架构v3_完整设计.md</b><br>
+      异常与用户场景：<b>D:\GT_EGTBOX\docs\2026-11-06_车辆状态同步v3_链路异常与用户场景手册.md</b></div>
+    </div>
+  </footer>
+
+</main>
+</body>
+</html>

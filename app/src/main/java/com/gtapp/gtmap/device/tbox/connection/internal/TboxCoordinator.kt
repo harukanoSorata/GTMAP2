@@ -42,6 +42,11 @@ data class TboxUiState(
     val poweredOn: Boolean? = null,
     val tailgateOpen: Boolean? = null,
     val statusUpdatedAt: Long? = null,
+    val bootId: String? = null,
+    val stateSeq: Long? = null,
+    val appliedControls: Map<String, TboxControlSeq> = emptyMap(),
+    val syncFence: Long? = null,
+    val syncControl: String? = null,
     val communicationLogs: List<String> = emptyList(),
     val isLocationRefreshing: Boolean = false,
 )
@@ -352,6 +357,18 @@ internal object TboxCoordinator {
             android.util.Log.i("TBOXDBG", "push stale incoming=$incoming current=${current.statusUpdatedAt}")
             return
         }
+        val incomingBootId = status.optString("bootId").takeIf { it.isNotBlank() }
+        val incomingStateSeq = status.optLong("stateSeq").takeIf { it > 0L }
+        val incomingApplied = parseAppliedControls(status.optJSONObject("applied"))
+        val incomingSyncFence = status.optLong("syncFence", 0L).takeIf { it > 0L }
+        val incomingSyncControl = status.optString("syncControl").takeIf { it.isNotBlank() }
+        if (incomingBootId != null && incomingStateSeq != null &&
+            incomingBootId == current.bootId && current.stateSeq != null &&
+            incomingStateSeq <= current.stateSeq
+        ) {
+            android.util.Log.i("TBOXDBG", "push stale seq=$incomingStateSeq current=${current.stateSeq}")
+            return
+        }
         val powered = status.boolOrNull("powerOn") ?: status.boolOrNull("poweredOn") ?: current.poweredOn
         val locked = status.boolOrNull("doorsLocked") ?: status.boolOrNull("locked")
             ?: status.boolOrNull("lockOpened")?.let { !it } ?: current.doorsLocked
@@ -362,6 +379,11 @@ internal object TboxCoordinator {
                 doorsLocked = locked,
                 tailgateOpen = status.boolOrNull("tailgateOpen") ?: device.tailgateOpen,
                 statusUpdatedAt = incoming ?: device.statusUpdatedAt,
+                bootId = incomingBootId ?: device.bootId,
+                stateSeq = incomingStateSeq ?: device.stateSeq,
+                appliedControls = if (incomingApplied.isNotEmpty()) incomingApplied else device.appliedControls,
+                syncFence = incomingSyncFence ?: device.syncFence,
+                syncControl = incomingSyncControl ?: device.syncControl,
             )
         }
         mutableState.value = uiStateFromDevices(next)
@@ -433,6 +455,11 @@ internal object TboxCoordinator {
             poweredOn = latest?.poweredOn,
             tailgateOpen = latest?.tailgateOpen,
             statusUpdatedAt = latest?.statusUpdatedAt,
+            bootId = latest?.bootId,
+            stateSeq = latest?.stateSeq,
+            appliedControls = latest?.appliedControls ?: emptyMap(),
+            syncFence = latest?.syncFence,
+            syncControl = latest?.syncControl,
         )
     }
 
@@ -444,6 +471,11 @@ internal object TboxCoordinator {
             ?: data?.optJSONObject("vehicleState")
             ?: data?.optJSONObject("parsedHostReport")
             ?: data
+        val incomingBootId = data?.optString("bootId")?.takeIf { it.isNotBlank() }
+        val incomingStateSeq = data?.optLong("stateSeq")?.takeIf { it > 0L }
+        val incomingApplied = parseAppliedControls(data?.optJSONObject("applied"))
+        val incomingSyncFence = data?.optLong("syncFence", 0L)?.takeIf { it > 0L }
+        val incomingSyncControl = data?.optString("syncControl")?.takeIf { it.isNotBlank() }
         val incomingTime = data?.opt("statusUpdatedAt")?.let(::parseTimestamp)
             ?: data?.opt("updatedAt")?.let(::parseTimestamp)
         if (incomingTime != null && state.statusUpdatedAt != null && incomingTime < state.statusUpdatedAt!!) {
@@ -456,6 +488,15 @@ internal object TboxCoordinator {
         source?.optBooleanValue("poweredOn")?.let { next = next.copy(poweredOn = it) }
         source?.optBooleanValue("powerOn")?.let { next = next.copy(poweredOn = it) }
         source?.optBooleanValue("tailgateOpen")?.let { next = next.copy(tailgateOpen = it) }
+        if (incomingBootId != null || incomingStateSeq != null || incomingApplied.isNotEmpty()) {
+            next = next.copy(
+                bootId = incomingBootId ?: state.bootId,
+                stateSeq = incomingStateSeq ?: state.stateSeq,
+                appliedControls = if (incomingApplied.isNotEmpty()) incomingApplied else state.appliedControls,
+                syncFence = incomingSyncFence ?: state.syncFence,
+                syncControl = incomingSyncControl ?: state.syncControl,
+            )
+        }
         if (next.poweredOn != state.poweredOn || next.doorsLocked != state.doorsLocked || next.tailgateOpen != state.tailgateOpen) {
             next = next.copy(statusUpdatedAt = incomingTime ?: System.currentTimeMillis())
         }
@@ -468,6 +509,19 @@ internal object TboxCoordinator {
             else -> next
         }
     }
+private fun parseAppliedControls(value: org.json.JSONObject?): Map<String, TboxControlSeq> {
+    if (value == null) return emptyMap()
+    val out = mutableMapOf<String, TboxControlSeq>()
+    val keys = value.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val item = value.optJSONObject(key) ?: continue
+        val seq = item.optLong("seq", 0L)
+        if (seq > 0L) out[key] = TboxControlSeq(seq)
+    }
+    return out
+}
+
 private fun org.json.JSONObject.optBooleanValue(key: String): Boolean? =
         if (!has(key) || isNull(key)) null else when (val value = opt(key)) {
             is Boolean -> value
@@ -505,6 +559,15 @@ data class TboxDevice(
     val poweredOn: Boolean? = null,
     val doorsLocked: Boolean? = null,
     val tailgateOpen: Boolean? = null,
+    val bootId: String? = null,
+    val stateSeq: Long? = null,
+    val appliedControls: Map<String, TboxControlSeq> = emptyMap(),
+    val syncFence: Long? = null,
+    val syncControl: String? = null,
+)
+
+data class TboxControlSeq(
+    val seq: Long = 0L,
 )
 
 data class TboxCommandResult(

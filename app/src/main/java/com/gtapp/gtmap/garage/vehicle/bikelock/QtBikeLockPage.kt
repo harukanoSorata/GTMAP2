@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -225,7 +226,7 @@ internal fun QtBikeLockPage(args: BikeLockBrandPageArgs) {
 }
 
 @Composable
-private fun QtControlPanel(
+internal fun QtControlPanel(
     args: BikeLockBrandPageArgs,
     versionLabel: String,
     minimalProduct: Boolean,
@@ -236,24 +237,37 @@ private fun QtControlPanel(
     onUnlock: () -> Unit,
     coolingDown: Boolean,
     runAction: (() -> Unit) -> Unit,
+    showFindCar: Boolean = true,
 ) {
-    val pulse = rememberInfiniteTransition(label = "qtEnginePulse")
-    val pulseAlpha by pulse.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "qtPulseAlpha",
-    )
+    // Brush instances must be stable across recompositions. Creating a new
+    // LinearGradient list every frame made Compose walk deep equals() chains on
+    // the main thread and was captured in a MIUI ANR stack.
+    val panelBrush = remember { Brush.linearGradient(listOf(PanelLight, PanelLight2)) }
+    val engineLineBrush = remember {
+        Brush.horizontalGradient(listOf(
+            BrandCyan.copy(alpha = 0.10f),
+            BrandCyan.copy(alpha = 0.60f),
+            BrandCyan,
+            BrandCyan.copy(alpha = 0.60f),
+            BrandCyan.copy(alpha = 0.10f),
+        ))
+    }
+    val idleLineBrush = remember {
+        Brush.horizontalGradient(listOf(
+            ShadowDark.copy(alpha = 0.10f),
+            ShadowDark.copy(alpha = 0.80f),
+            BrandCyan.copy(alpha = 0.55f),
+            ShadowDark.copy(alpha = 0.80f),
+            ShadowDark.copy(alpha = 0.10f),
+        ))
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1.75f)
             .shadow(22.dp, RoundedCornerShape(48.dp), ambientColor = PanelLight, spotColor = ShadowDark)
             .clip(RoundedCornerShape(48.dp))
-            .background(Brush.linearGradient(listOf(PanelLight, PanelLight2)))
+            .background(panelBrush)
             .border(1.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(48.dp)),
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -269,29 +283,7 @@ private fun QtControlPanel(
                         .align(Alignment.Center)
                         .fillMaxWidth()
                         .height(2.dp)
-                        .background(
-                            if (engineOn) {
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        BrandCyan.copy(alpha = 0.10f),
-                                        BrandCyan.copy(alpha = 0.60f),
-                                        BrandCyan,
-                                        BrandCyan.copy(alpha = 0.60f),
-                                        BrandCyan.copy(alpha = 0.10f),
-                                    ),
-                                )
-                            } else {
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        ShadowDark.copy(alpha = 0.10f),
-                                        ShadowDark.copy(alpha = 0.80f),
-                                        BrandCyan.copy(alpha = 0.55f),
-                                        ShadowDark.copy(alpha = 0.80f),
-                                        ShadowDark.copy(alpha = 0.10f),
-                                    ),
-                                )
-                            },
-                        ),
+                        .background(if (engineOn) engineLineBrush else idleLineBrush),
                 )
 
                 Column(
@@ -312,7 +304,7 @@ private fun QtControlPanel(
                             modifier = Modifier.size(buttonSize * 0.42f),
                         )
                     }
-                    if (!minimalProduct) {
+                    if (!minimalProduct && showFindCar) {
                         BikeLockRoundActionButton(
                             size = buttonSize,
                             label = "寻车",
@@ -326,6 +318,9 @@ private fun QtControlPanel(
                                 modifier = Modifier.size(buttonSize * 0.42f),
                             )
                         }
+                    } else {
+                        // 保持 QT 面板的两行高度，避免 DW 面板左侧塌陷。
+                        Spacer(modifier = Modifier.size(buttonSize))
                     }
                 }
 
@@ -368,7 +363,6 @@ private fun QtControlPanel(
                     modifier = Modifier.align(Alignment.Center),
                     size = bezelSize,
                     engineOn = engineOn,
-                    pulseAlpha = pulseAlpha,
                     minimalProduct = minimalProduct,
                     versionLabel = versionLabel,
                     enabled = !coolingDown,
@@ -419,6 +413,8 @@ internal fun BikeLockRoundActionButton(
         animationSpec = tween(90),
         label = "qtButtonScale",
     )
+    val activeBrush = remember { Brush.linearGradient(listOf(Color(0xFFD5DEEC), Color(0xFFEFF3F9))) }
+    val idleBrush = remember { Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE6ECF5))) }
     Box(
         modifier = Modifier
             .size(size)
@@ -433,13 +429,7 @@ internal fun BikeLockRoundActionButton(
                 drawSoftShadow(r, Offset(-r * 0.18f, -r * 0.18f), Color.White, r * 0.45f)
             }
             .clip(CircleShape)
-            .background(
-                if (active) {
-                    Brush.linearGradient(listOf(Color(0xFFD5DEEC), Color(0xFFEFF3F9)))
-                } else {
-                    Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE6ECF5)))
-                },
-            )
+            .background(if (active) activeBrush else idleBrush)
             .drawWithContent {
                 drawContent()
                 if (active) drawInsetShadows(size.toPx() / 2f)
@@ -503,12 +493,25 @@ private fun QtEngineBezel(
     modifier: Modifier = Modifier,
     size: Dp,
     engineOn: Boolean,
-    pulseAlpha: Float,
     minimalProduct: Boolean,
     versionLabel: String,
     enabled: Boolean,
     onToggle: () -> Unit,
 ) {
+    val pulse = rememberInfiniteTransition(label = "qtEnginePulse")
+    val pulseAlpha by pulse.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "qtPulseAlpha",
+    )
+    val bezelBrush = remember { Brush.linearGradient(listOf(BezelLight, BezelLight2)) }
+    val bezelFaceBrush = remember {
+        Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF2F7), Color(0xFFDFE6F0)))
+    }
     val ringColor = if (engineOn) BrandCyan.copy(alpha = pulseAlpha) else ShadowDark.copy(alpha = 0.6f)
     Box(
         modifier = modifier
@@ -518,7 +521,7 @@ private fun QtEngineBezel(
                 drawSoftShadow(r, Offset(r * 0.16f, r * 0.2f), ShadowDark, r * 0.4f)
             }
             .clip(CircleShape)
-            .background(Brush.linearGradient(listOf(BezelLight, BezelLight2)))
+            .background(bezelBrush)
             .padding(size * 0.07f),
         contentAlignment = Alignment.Center,
     ) {
@@ -535,7 +538,7 @@ private fun QtEngineBezel(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF2F7), Color(0xFFDFE6F0)))),
+                        .background(bezelFaceBrush),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -578,6 +581,8 @@ private fun QtEngineStartButton(
         animationSpec = tween(90),
         label = "qtEngineScale",
     )
+    val activeBrush = remember { Brush.radialGradient(listOf(Color(0xFFD5DEEC), Color(0xFFE3EAF4), Color(0xFFC7D3E3))) }
+    val idleBrush = remember { Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF2F7), Color(0xFFDFE6F0))) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -586,13 +591,7 @@ private fun QtEngineStartButton(
                 scaleY = scale
             }
             .clip(CircleShape)
-            .background(
-                if (active) {
-                    Brush.radialGradient(listOf(Color(0xFFD5DEEC), Color(0xFFE3EAF4), Color(0xFFC7D3E3)))
-                } else {
-                    Brush.radialGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF2F7), Color(0xFFDFE6F0)))
-                },
-            )
+            .background(if (active) activeBrush else idleBrush)
             .drawWithContent {
                 drawContent()
                 if (active) drawInsetShadows(size.toPx() / 2f)

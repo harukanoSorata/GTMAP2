@@ -9,6 +9,8 @@ import android.content.Context
 import com.gtapp.gtmap.core.GtLog
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockConnectionAdapter
 import com.gtapp.gtmap.device.bikelock.connection.BikeLockConnectionPort
+import com.gtapp.gtmap.vehicle.data.BikeLockDetailsEntity
+import com.gtapp.gtmap.vehicle.data.RoomVehicleRepository
 import com.gtapp.gtmap.device.core.DeviceConnectionResult
 import com.gtapp.gtmap.device.core.DeviceConnectionTarget
 import com.gtapp.gtmap.device.core.DeviceIdentity
@@ -254,7 +256,15 @@ internal class VehicleDeviceActivationCoordinator(
     ): Boolean {
         val target = deviceTarget(accountId, aggregate, module)
         val result = when (module.type) {
-            VehicleModuleType.BIKE_LOCK -> bikeLock.connect(target)
+            VehicleModuleType.BIKE_LOCK -> {
+                val connected = bikeLock.connect(target)
+                // Identity is authoritative once observed: persist it immediately
+                // so a later restart uses Room instead of requerying/guessing.
+                if (connected is DeviceConnectionResult.Connected) {
+                    persistBikeLockIdentity(module.id)
+                }
+                connected
+            }
             VehicleModuleType.INSTRUMENT -> {
                 rememberInstrumentEndpoint(module)
                 instrument.connect(target)
@@ -274,6 +284,37 @@ internal class VehicleDeviceActivationCoordinator(
             )))
         }
         return connected
+    }
+
+    private suspend fun persistBikeLockIdentity(moduleId: String) {
+        val adapter = bikeLock as? BikeLockConnectionAdapter ?: return
+        val device = adapter.currentDevice() ?: return
+        val model = device.vehicleModelCode?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val repo = repository as? RoomVehicleRepository ?: return
+        val profileKey = if (model.equals("DW01", ignoreCase = true)) "DW01A" else model.uppercase()
+        runCatching {
+            repo.updateModuleIdentity(moduleId, model, profileKey)
+            repo.syncBikeLockDetails(
+                moduleId = moduleId,
+                details = BikeLockDetailsEntity(
+                    moduleId = moduleId,
+                    address = device.address,
+                    profile = device.profile.name,
+                    vehicleBrand = device.vehicleBrand,
+                    vehicleVersion = device.vehicleVersion,
+                    vehicleHostsUpVersion = device.vehicleHostsUpVersion,
+                    vehiclePageKey = device.vehiclePageKey,
+                    vehicleImageAsset = device.vehicleImageAsset,
+                    systemBonded = device.systemBonded,
+                    identityConfirmedAt = device.identityConfirmedAt,
+                    lastSuccessfulConnectionAt = System.currentTimeMillis(),
+                    lastSelectedAt = device.lastSelectedAt,
+                    vehicleModelCode = model,
+                ),
+            )
+        }.onFailure { error ->
+            GtLog.w(TAG, "persist bike identity failed module=$moduleId message=${error.message}")
+        }
     }
 
     private fun launchStateObserver(

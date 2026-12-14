@@ -9,6 +9,8 @@ import com.gtapp.gtmap.vehicle.domain.VehicleAggregate
 import com.gtapp.gtmap.vehicle.domain.VehicleModuleType
 import com.gtapp.gtmap.vehicle.domain.VehicleRepository
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,8 +53,18 @@ data class GarageUiState(
 
 /** Reads vehicle aggregates and exposes a UI-safe, runtime-independent garage state. */
 class GarageViewModel(private val repository: VehicleRepository) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            if (error !is CancellationException) {
+                com.gtapp.gtmap.core.GtLog.w(
+                    "Garage",
+                    "coroutine failed message=${error.message} ${error::class.simpleName}",
+                )
+            }
+        }
+    )
     private var accountJob: Job? = null
+    private var loadWatchdogJob: Job? = null
     private val accountRef = AtomicReference<String?>(null)
     private val _state = MutableStateFlow(GarageUiState())
     val state: StateFlow<GarageUiState> = _state.asStateFlow()
@@ -60,7 +72,21 @@ class GarageViewModel(private val repository: VehicleRepository) {
     fun bind(accountScope: String) {
         if (accountRef.getAndSet(accountScope) == accountScope && accountJob?.isActive == true) return
         accountJob?.cancel()
+        loadWatchdogJob?.cancel()
         _state.value = GarageUiState(accountScope = accountScope, loading = true)
+        loadWatchdogJob = scope.launch {
+            kotlinx.coroutines.delay(8_000L)
+            if (accountRef.get() == accountScope && _state.value.loading) {
+                _state.value = _state.value.copy(
+                    loading = false,
+                    error = "车辆数据加载超时，请下拉重试",
+                )
+                com.gtapp.gtmap.core.GtLog.w(
+                    "Garage",
+                    "loading watchdog fired account=$accountScope",
+                )
+            }
+        }
         accountJob = scope.launch {
             repository.observeVehicles(accountScope)
                 .flatMapLatest { vehicles ->
@@ -109,6 +135,7 @@ class GarageViewModel(private val repository: VehicleRepository) {
 
     fun close() {
         accountJob?.cancel()
+        loadWatchdogJob?.cancel()
         scope.cancel()
     }
 

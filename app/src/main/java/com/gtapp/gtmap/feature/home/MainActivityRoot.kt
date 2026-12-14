@@ -22,6 +22,8 @@ import android.content.IntentFilter
 import android.graphics.BitmapFactory
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -154,6 +156,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
@@ -341,7 +344,20 @@ internal fun MainActivity.MainActivityRoot() {
                 instrumentPairingProgressVisible = true
                 mainScope.launch {
                     try {
-                        when (val result = instrumentPairingAdapter.pair(payload)) {
+                        val result = runCatching {
+                            withTimeoutOrNull(20_000L) {
+                                instrumentPairingAdapter.pair(payload)
+                            }
+                        }.getOrNull()
+                        when (result) {
+                            null -> activity.showPrompt(
+                                AppPromptState(
+                                    title = "仪表配网超时",
+                                    message = "配网超过 20 秒，请确认仪表已上电后重试。",
+                                    tone = AppPromptTone.Warning,
+                                    confirmLabel = "知道了",
+                                )
+                            )
                             is DevicePairingResult.Success,
                             is DevicePairingResult.AlreadyPaired ->
                                 pendingInstrumentScanConsumer?.invoke(payload)
@@ -601,9 +617,25 @@ internal fun MainActivity.MainActivityRoot() {
                                             tone = AppPromptTone.Info,
                                         )
                                     )
-                                    val pairingResult = tboxPairingAdapter.pair(
-                                        TboxIdentifier(TboxIdentifierType.IMEI, code.identifier.value)
-                                    )
+                                    val pairingResult = runCatching {
+                                        withTimeoutOrNull(20_000L) {
+                                            tboxPairingAdapter.pair(
+                                                TboxIdentifier(TboxIdentifierType.IMEI, code.identifier.value)
+                                            )
+                                        }
+                                    }.getOrNull()
+                                    if (pairingResult == null) {
+                                        activity.dismissPrompt()
+                                        showInfoPrompt(
+                                            title = "4G/GPS 模块 绑定超时",
+                                            message = "配对超过 20 秒，请确认设备已上电后重试。",
+                                        )
+                                        pendingTboxScanConsumer = null
+                                        pendingInstrumentScanConsumer = null
+                                        tboxOnlyScan = false
+                                        instrumentOnlyScan = false
+                                        return@launch
+                                    }
                                     when (pairingResult) {
                                         is DevicePairingResult.Success,
                                         is DevicePairingResult.AlreadyPaired -> {
@@ -633,17 +665,14 @@ internal fun MainActivity.MainActivityRoot() {
                     }
                 }
             }
+            // ACTION_OPEN_DOCUMENT with a SINGLE */* MIME opens the native MIUI
+            // file manager. ACTION_GET_CONTENT opened Google DocumentsUI on
+            // this ROM, which repeatedly relaunches in a 0/90/0 rotation loop.
             val otaFileLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri == null) {
                     return@rememberLauncherForActivityResult
-                }
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
                 }
                 OtaUpdateCoordinator.selectFile(context, uri)
             }
@@ -827,6 +856,52 @@ internal fun MainActivity.MainActivityRoot() {
             var mapInitialized by remember { mutableStateOf(false) }
             var locationListenerSet by remember { mutableStateOf(false) }
             var lastLocation by remember { mutableStateOf<Location?>(null) }
+
+            // The vehicle page has no AMap MyLocation listener of its own.
+            // Start a lightweight system location feed once permission is granted
+            // so “定位我的位置” is enabled outside the home map as well.
+            DisposableEffect(hasLocationPermission, context) {
+                if (!hasLocationPermission) {
+                    return@DisposableEffect onDispose { }
+                }
+                val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                    ?: return@DisposableEffect onDispose { }
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        val previous = lastLocation
+                        if (previous == null || location.time >= previous.time) {
+                            lastLocation = location
+                        }
+                    }
+                }
+                val providers = listOf(
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                ).filter { provider ->
+                    runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+                }
+                providers.forEach { provider ->
+                    runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+                        ?.let { known ->
+                            val previous = lastLocation
+                            if (previous == null || known.time >= previous.time) {
+                                lastLocation = known
+                            }
+                        }
+                    runCatching {
+                        manager.requestLocationUpdates(
+                            provider,
+                            2_000L,
+                            1f,
+                            listener,
+                            Looper.getMainLooper(),
+                        )
+                    }
+                }
+                onDispose {
+                    runCatching { manager.removeUpdates(listener) }
+                }
+            }
 
             val locationMapType = if (darkModeEnabled) {
                 AMap.MAP_TYPE_NIGHT
@@ -1684,14 +1759,7 @@ internal fun MainActivity.MainActivityRoot() {
                 },
                 otaUpdateState = otaUpdateState,
                 onSelectOtaFile = {
-                    otaFileLauncher.launch(
-                        arrayOf(
-                            "application/octet-stream",
-                            "application/macbinary",
-                            "application/x-binary",
-                            "*/*"
-                        )
-                    )
+                    otaFileLauncher.launch(arrayOf("*/*"))
                 },
                 onUploadOtaFile = {
                     OtaUpdateCoordinator.upload(pairingState.discoveredIp)

@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
@@ -58,6 +59,9 @@ import com.gtapp.gtmap.device.tbox.connection.internal.TrailApi
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val trailTimeFormat = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
 
@@ -74,6 +78,7 @@ internal fun TrailHistoryScreen(
     var selected by remember { mutableStateOf<TrailApi.TrailDetail?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
         val view = MapView(context).apply { onCreate(null) }
@@ -96,7 +101,7 @@ internal fun TrailHistoryScreen(
     LaunchedEffect(deviceId) {
         loading = true
         error = null
-        runCatching { TrailApi.list(context, deviceId) }
+        runCatching { withContext(Dispatchers.IO) { TrailApi.list(context, deviceId) } }
             .onSuccess { trails = it }
             .onFailure { error = it.message ?: "轨迹加载失败" }
         loading = false
@@ -196,9 +201,11 @@ internal fun TrailHistoryScreen(
                                         if (isSelected) {
                                             selected = null
                                         } else {
-                                            runCatching { TrailApi.detail(context, trail.id) }
-                                                .onSuccess { selected = it }
-                                                .onFailure { error = it.message }
+                                            scope.launch {
+                                                runCatching { withContext(Dispatchers.IO) { TrailApi.detail(context, trail.id) } }
+                                                    .onSuccess { selected = it }
+                                                    .onFailure { error = it.message ?: "轨迹加载失败" }
+                                            }
                                         }
                                     },
                                 color = when {

@@ -224,6 +224,10 @@ internal fun BikeLockBrandScreen(args: BikeLockBrandPageArgs) {
         BikeLockInstrumentOnlyPage(args)
         return
     }
+    if (args.vehicleModelCode?.trim()?.uppercase() == "GT12") {
+        Gt12BikeLockPage(args)
+        return
+    }
     when (args.vehicleBrand?.trim()?.uppercase()) {
         "DW" -> DwBikeLockPage(args)
         "TN" -> TnBikeLockPage(args)

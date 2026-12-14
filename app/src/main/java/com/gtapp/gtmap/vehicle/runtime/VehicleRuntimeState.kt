@@ -271,6 +271,7 @@ sealed interface VehicleAction {
     data object PowerOn : VehicleAction
     data object PowerOff : VehicleAction
     data object OpenTailgate : VehicleAction
+    data object FindCar : VehicleAction
     data object RefreshLocation : VehicleAction
 }
 
@@ -391,11 +392,38 @@ class VehicleRuntimeRouter(
             val result = if (action == VehicleAction.RefreshLocation) {
                 cloudRepository.sendLocationCommand(serverVehicleId, serverModuleId, requestId)
             } else {
-                cloudRepository.sendCommand(serverVehicleId, serverModuleId, action.toTboxAction(), requestId)
+                cloudRepository.sendCommand(
+                    serverVehicleId = serverVehicleId,
+                    serverModuleId = serverModuleId,
+                    action = action.toTboxAction(),
+                    clientRequestId = requestId,
+                    controlKey = action.toControlKey(),
+                    desired = action.toControlDesired(),
+                )
             }
+            fun recordSequence(info: org.json.JSONObject) {
+                val controlKey = info.optString("controlKey").takeIf { it.isNotBlank() }
+                val commandSeq = info.optLong("commandSeq", 0L)
+                if (controlKey != null && commandSeq > 0L) {
+                    tboxToken?.let { token ->
+                        bcmState?.dispatch(
+                            BcmControlEvent.CommandSequenced(
+                                vehicleId = token.vehicleId,
+                                generation = token.generation,
+                                controlKey = controlKey,
+                                seq = commandSeq,
+                            )
+                        )
+                    }
+                }
+            }
+            // Record the server-assigned K as soon as the submit response is
+            // available, before the status poll can deliver an older snapshot.
+            recordSequence(result)
             val commandId = result.optString("id").takeIf { it.isNotBlank() }
-            // 只认设备终态（accepted 不是成功）；8s 服务端终态超时，这里最多等 10s。
-            val final = commandId?.let { cloudRepository.awaitCommand(it, attempts = 50) } ?: result
+            // 只认设备终态（accepted 不是成功）；统一 12s 生命周期。
+            val final = commandId?.let { cloudRepository.awaitCommand(it, attempts = 60) } ?: result
+            recordSequence(final)
             val finalStatus = final.optString("status", "submitted").lowercase()
             if (finalStatus in setOf("failed", "error", "timeout", "offline")) {
                 tboxToken?.let { token ->
@@ -505,6 +533,7 @@ class VehicleRuntimeRouter(
         VehicleAction.PowerOn -> 0x24 to byteArrayOf(1)
         VehicleAction.PowerOff -> 0x23 to byteArrayOf(1)
         VehicleAction.OpenTailgate -> 0x22 to byteArrayOf(1)
+        VehicleAction.FindCar -> 0x29 to byteArrayOf(1)
         VehicleAction.RefreshLocation -> 0x14 to byteArrayOf(1)
     }
 
@@ -514,7 +543,27 @@ class VehicleRuntimeRouter(
         VehicleAction.PowerOn -> "powerOn"
         VehicleAction.PowerOff -> "powerOff"
         VehicleAction.OpenTailgate -> "openTrunk"
+        VehicleAction.FindCar -> "findCar"
         VehicleAction.RefreshLocation -> "getLocation"
+    }
+
+    /**
+     * Logical control key. Physical buttons such as power-on/power-off or
+     * lock/unlock share one key so a delayed reply for the same control can
+     * be ordered independently from other controls.
+     */
+    private fun VehicleAction.toControlKey(): String? = when (this) {
+        VehicleAction.Lock, VehicleAction.Unlock -> "lock"
+        VehicleAction.PowerOn, VehicleAction.PowerOff -> "power"
+        VehicleAction.OpenTailgate -> "trunk"
+        VehicleAction.FindCar -> "find"
+        VehicleAction.RefreshLocation -> null
+    }
+
+    private fun VehicleAction.toControlDesired(): Int? = when (this) {
+        VehicleAction.Lock, VehicleAction.PowerOn, VehicleAction.OpenTailgate, VehicleAction.FindCar -> 1
+        VehicleAction.Unlock, VehicleAction.PowerOff -> 0
+        VehicleAction.RefreshLocation -> null
     }
 
     private fun VehicleAction.tailgateState(current: Boolean?): Boolean? = when (this) {
