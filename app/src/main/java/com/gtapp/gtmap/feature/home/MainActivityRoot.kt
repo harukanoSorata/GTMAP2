@@ -186,7 +186,6 @@ internal fun MainActivity.MainActivityRoot() {
             val context = host
             val activity = host
             val hasLocationPermission = hasLocationPermissionState.value
-            val mapView = rememberMapViewWithLifecycle()
             val rootView = LocalView.current
             SideEffect {
                 val controller = WindowCompat.getInsetsController(activity.window, rootView)
@@ -956,22 +955,6 @@ internal fun MainActivity.MainActivityRoot() {
                     phoneNavigationVisible = true
                 }
             }
-            LaunchedEffect(showPhoneNavigationControl) {
-                if (!showPhoneNavigationControl) {
-                    lastLocation?.let { location ->
-                        mapView.map.myLocationStyle = MyLocationStyle().apply {
-                            myLocationType(MyLocationStyle.LOCATION_TYPE_FOLLOW)
-                        }
-                        mapView.map.animateCamera(
-                            CameraUpdateFactory.newLatLngZoom(
-                                LatLng(location.latitude, location.longitude),
-                                16f
-                            )
-                        )
-                    }
-                }
-            }
-
             LaunchedEffect(darkModeEnabled) {
                 if (applyingRemoteTheme) {
                     applyingRemoteTheme = false
@@ -993,7 +976,6 @@ internal fun MainActivity.MainActivityRoot() {
                         secondaryDisplayTargetIp
                     )
                 }
-                mapView.map.mapType = locationMapType
                 RideNaviSession.updateDisplayState(
                     RideNaviDisplayState(mapType = naviMapType)
                 )
@@ -1010,7 +992,6 @@ internal fun MainActivity.MainActivityRoot() {
                     applyingRemoteTheme = true
                     darkModeEnabled = status.effectiveNight
                 } else {
-                    mapView.map.mapType = locationMapType
                     RideNaviSession.updateDisplayState(
                         RideNaviDisplayState(mapType = naviMapType)
                     )
@@ -1458,6 +1439,10 @@ internal fun MainActivity.MainActivityRoot() {
                 onDarkModeChange = { darkModeEnabled = it },
                 mapContent = {
                     if (!showPhoneNavigationControl) {
+                        // Create AMap only when a page actually mounts mapContent.
+                        // A root-level MapView used to stay alive and resume on every
+                        // background/foreground even when no map was visible.
+                        val mapView = rememberMapViewWithLifecycle()
                         AndroidView(
                             factory = { mapView },
                             modifier = Modifier.fillMaxSize(),
