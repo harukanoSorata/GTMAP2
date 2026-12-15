@@ -17,5 +17,6 @@ internal fun Gt13BikeLockPage(args: BikeLockBrandPageArgs) {
         ),
         pageTitle = "GT13 专属车控",
         trunkActionAsRefresh = true,
+        showLeaveAutoLock = false,
     )
 }

@@ -83,6 +83,7 @@ internal fun DwBikeLockPageContent(
     args: BikeLockBrandPageArgs,
     pageTitle: String,
     trunkActionAsRefresh: Boolean = false,
+    showLeaveAutoLock: Boolean = true,
 ) {
     // DW01 只保留厂家表里实际存在的设置：
     // 自动感应距离（0x32，三档同 QT）、离开自动锁车（0x36）、重配遥控/NFC。
@@ -124,19 +125,22 @@ internal fun DwBikeLockPageContent(
         showHostSettingsCard = false,
         refreshHostSettingsOnSettingsOpen = false,
         settingsContent = {
-            AnimatedSettingItem(playEntrance, index = 0) {
-                BikeLockChoiceSection(
-                    args = args,
-                    title = "离开自动锁车/蓝牙靠近解锁",
-                    options = listOf("关", "开"),
-                    selected = leaveAutoLock,
-                    onSelect = { value ->
-                        leaveAutoLock = value
-                        args.onSendSetting("leaveToLock", 0x36, value)
-                    },
-                )
+            if (showLeaveAutoLock) {
+                AnimatedSettingItem(playEntrance, index = 0) {
+                    BikeLockChoiceSection(
+                        args = args,
+                        title = "离开自动锁车/蓝牙靠近解锁",
+                        options = listOf("关", "开"),
+                        selected = leaveAutoLock,
+                        onSelect = { value ->
+                            leaveAutoLock = value
+                            args.onSendSetting("leaveToLock", 0x36, value)
+                        },
+                    )
+                }
             }
-            AnimatedSettingItem(playEntrance, index = 1) {
+            val settingOffset = if (showLeaveAutoLock) 1 else 0
+            AnimatedSettingItem(playEntrance, index = settingOffset) {
                 BikeLockSliderSection(
                     args = args,
                     title = "自动感应距离",
@@ -148,10 +152,10 @@ internal fun DwBikeLockPageContent(
                     },
                 )
             }
-            AnimatedSettingItem(playEntrance, index = 2) {
+            AnimatedSettingItem(playEntrance, index = settingOffset + 1) {
                 BikeLockReconfigurationRow(args, "重配遥控器", 0x34, 1, Icons.Default.Key)
             }
-            AnimatedSettingItem(playEntrance, index = 3) {
+            AnimatedSettingItem(playEntrance, index = settingOffset + 2) {
                 BikeLockReconfigurationRow(args, "重配 NFC 卡片", 0x35, 1, Icons.Default.CreditCard)
             }
         },
