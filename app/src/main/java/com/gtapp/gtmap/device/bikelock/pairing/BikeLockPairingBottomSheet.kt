@@ -40,8 +40,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private const val SCAN_WINDOW_MS = 5_000L
+private const val SCAN_PAUSE_MS = 8_000L
 
 /**
  * The original BLE app's add-vehicle flow is a bottom sheet that scans first and then
@@ -243,37 +248,49 @@ class BikeLockPairingBottomSheet(
         scanButton.text = "停止扫描"
         scanJob?.cancel()
         scanJob = scope.launch {
-            runCatching {
-                scanClient.scan().collect { device ->
-                    val rssi = device.rssi ?: return@collect
-                    val smoothed = proximity.observe(device.address, rssi)
-                    devices[device.address.uppercase()] = device.copy(rssi = smoothed)
-                    renderDevices()
+            while (isActive && scanning) {
+                runCatching {
+                    scanClient.scan(timeoutMillis = SCAN_WINDOW_MS).collect { device ->
+                        val rssi = device.rssi ?: return@collect
+                        val smoothed = proximity.observe(device.address, rssi)
+                        val distance = BikeLockProximityTracker.estimatedDistanceMeters(
+                            smoothed,
+                            device.txPower,
+                        )
+                        com.gtapp.gtmap.core.GtLog.i(
+                            "BikeLockPairing",
+                            "device=${device.address} rawRssi=$rssi smoothed=$smoothed " +
+                                "distance=${"%.1f".format(distance)}m"
+                        )
+                        devices[device.address.uppercase()] = device.copy(rssi = smoothed)
+                        renderDevices()
+                    }
+                }.onFailure { error ->
+                    if (scanning) statusText.text = error.message ?: "蓝牙扫描失败，等待自动重试。"
                 }
-            }.onFailure { error ->
-                if (scanning) statusText.text = error.message ?: "蓝牙扫描失败，请重试。"
-            }
-            if (scanning) {
-                scanning = false
-                progress.visibility = View.GONE
-                scanButton.text = "重新扫描"
+                if (!scanning) break
+                // Duty-cycle the radio: a short scan window followed by a
+                // longer idle gap avoids continuous-scan throttling/killing.
                 statusText.text = if (devices.isEmpty()) {
-                    "扫描结束，请确认车锁正在配对模式。"
+                    "等待下次自动刷新..."
                 } else {
-                    "扫描结束，可选择设备开始配对。"
+                    "扫描间隔中，稍后自动刷新..."
                 }
-                renderDevices()
+                progress.visibility = View.GONE
+                delay(SCAN_PAUSE_MS)
+                if (!scanning) break
+                statusText.text = "正在扫描附近的蓝牙车锁..."
+                progress.visibility = View.VISIBLE
             }
         }
     }
 
     private fun stopScan() {
-        if (!scanning) return
         scanning = false
         scanJob?.cancel()
         scanJob = null
-        progress.visibility = View.GONE
-        scanButton.text = "重新扫描"
+        if (::progress.isInitialized) progress.visibility = View.GONE
+        if (::scanButton.isInitialized) scanButton.text = "重新扫描"
     }
 
     @SuppressLint("MissingPermission")
@@ -372,7 +389,11 @@ class BikeLockPairingBottomSheet(
             textColumn.addView(state, matchWrap().apply { topMargin = dp(8) })
             row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-            val signal = BikeLockProximityTracker.presentation(device.rssi, strongestRssi)
+            val signal = BikeLockProximityTracker.presentation(
+                rssi = device.rssi,
+                txPower = device.txPower,
+                strongestRssi = strongestRssi,
+            )
             val signalColumn = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.END

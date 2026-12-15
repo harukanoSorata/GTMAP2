@@ -88,9 +88,10 @@ class BikeLockGattClient(private val context: Context) {
                 val serviceMatched = result.scanRecord?.serviceUuids?.any { it.uuid == java.util.UUID.fromString(BikeLockProtocol.SERVICE_UUID) } == true
                 val profile = BikeLockProtocol.profileFor(name, serviceMatched)
                 if (profile == BikeLockProfile.UNSUPPORTED) return
-                // Keep RSSI fresh while avoiding dozens of UI redraws per second.
+                // Keep RSSI fresh: 100 ms updates still avoid per-advertisement
+                // storms while giving the proximity filter enough samples.
                 val now = SystemClock.elapsedRealtime()
-                if (now - (lastEmitAt[device.address] ?: 0L) < 250L) return
+                if (now - (lastEmitAt[device.address] ?: 0L) < 100L) return
                 lastEmitAt[device.address] = now
                 val txPower = result.scanRecord?.txPowerLevel?.takeIf { it != 127 }
                 trySend(
