@@ -153,6 +153,7 @@ internal fun BikeLockPageFrame(
     var showTrailHistory by remember { mutableStateOf(false) }
     var showGeofence by remember { mutableStateOf(false) }
     val brandLabel = args.vehicleBrand?.trim()?.uppercase().orEmpty()
+    val customVehicleAsset = args.imageAsset?.trim()?.takeIf { it.startsWith("vehicle_models/") }
     val imageId = remember(args.imageAsset, brandLabel) {
         val requested = args.imageAsset?.lowercase()
         sequenceOf(
@@ -171,8 +172,8 @@ internal fun BikeLockPageFrame(
             context.resources.getIdentifier(name, "drawable", context.packageName)
         }.firstOrNull { it != 0 } ?: 0
     }
-    val vehicleBitmap = remember(brandLabel) {
-        val assetPath = when (brandLabel) {
+    val vehicleBitmap = remember(brandLabel, customVehicleAsset) {
+        val assetPath = customVehicleAsset ?: when (brandLabel) {
             "DW" -> "vehicle_models/DW01.png"
             // QT01/QT02 暂时共用同一张厂商徽标（放在 assets，和 DW 一样的加载方式）。
             "QT" -> "vehicle_models/QT01.png"
@@ -234,16 +235,17 @@ internal fun BikeLockPageFrame(
         Box(
             modifier = modifier
                 .fillMaxWidth(
-                    when (brandLabel) {
-                        "DW" -> 0.6075f
+                    when {
+                        customVehicleAsset != null -> 0.80f
+                        brandLabel == "DW" -> 0.6075f
                         // QT 的徽标整体缩小约 30%（屏幕占比 70%）
-                        "QT" -> 0.70f
+                        brandLabel == "QT" -> 0.70f
                         else -> 1f
                     },
                 )
                 .aspectRatio(
                     if (vehicleBitmap != null) {
-                        if (brandLabel == "DW") 2236f / 1920f
+                        if (brandLabel == "DW" && customVehicleAsset == null) 2236f / 1920f
                         else vehicleBitmap.width.toFloat() / vehicleBitmap.height.toFloat()
                     } else {
                         16f / 7f

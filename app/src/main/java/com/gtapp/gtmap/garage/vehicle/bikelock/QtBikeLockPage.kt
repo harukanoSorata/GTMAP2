@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -238,6 +239,7 @@ internal fun QtControlPanel(
     coolingDown: Boolean,
     runAction: (() -> Unit) -> Unit,
     showFindCar: Boolean = true,
+    trunkActionAsRefresh: Boolean = false,
 ) {
     // Brush instances must be stable across recompositions. Creating a new
     // LinearGradient list every frame made Compose walk deep equals() chains on
@@ -345,16 +347,29 @@ internal fun QtControlPanel(
                     if (!minimalProduct) {
                         BikeLockRoundActionButton(
                             size = buttonSize,
-                            label = "开尾箱锁",
-                            enabled = !coolingDown,
-                            onClick = { runAction { args.onSendCommand(0x22, 1) } },
+                            label = if (trunkActionAsRefresh) "刷新" else "开尾箱锁",
+                            enabled = if (trunkActionAsRefresh) true else !coolingDown,
+                            onClick = if (trunkActionAsRefresh) {
+                                {}
+                            } else {
+                                { runAction { args.onSendCommand(0x22, 1) } }
+                            },
                         ) {
-                            VehicleControlSvgIcon(
-                                icon = VehicleControlSvg.RearTrunk,
-                                active = args.tailgateOpen == true,
-                                tint = if (args.tailgateOpen == true) "#0984E3" else "#4B5563",
-                                modifier = Modifier.size(buttonSize * 0.5f),
-                            )
+                            if (trunkActionAsRefresh) {
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = "刷新",
+                                    tint = IconGray,
+                                    modifier = Modifier.size(buttonSize * 0.46f),
+                                )
+                            } else {
+                                VehicleControlSvgIcon(
+                                    icon = VehicleControlSvg.RearTrunk,
+                                    active = args.tailgateOpen == true,
+                                    tint = if (args.tailgateOpen == true) "#0984E3" else "#4B5563",
+                                    modifier = Modifier.size(buttonSize * 0.5f),
+                                )
+                            }
                         }
                     }
                 }

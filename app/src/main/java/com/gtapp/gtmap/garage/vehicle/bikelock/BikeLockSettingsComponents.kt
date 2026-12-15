@@ -263,7 +263,7 @@ internal fun BikeLockSettingsPage(
                 )
             }
             Text(
-                text = if (brandLabel.isBlank()) "车辆设置" else "车辆设置 $brandLabel",
+                text = "车辆设置",
                 color = titleColor,
                 fontSize = 27.sp,
                 fontWeight = FontWeight.Bold,

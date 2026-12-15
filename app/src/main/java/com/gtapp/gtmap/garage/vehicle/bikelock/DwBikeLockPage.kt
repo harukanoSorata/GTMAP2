@@ -1,4 +1,4 @@
-﻿/**
+/**
  * DW 厂商车锁页（基线，独立）。
  *
  * 边界：厂商车锁页；各厂商保持独立，DW 为基线。
@@ -81,7 +81,8 @@ internal fun DwBikeLockPage(args: BikeLockBrandPageArgs) {
 @Composable
 internal fun DwBikeLockPageContent(
     args: BikeLockBrandPageArgs,
-    pageTitle: String
+    pageTitle: String,
+    trunkActionAsRefresh: Boolean = false,
 ) {
     // DW01 只保留厂家表里实际存在的设置：
     // 自动感应距离（0x32，三档同 QT）、离开自动锁车（0x36）、重配遥控/NFC。
@@ -179,6 +180,7 @@ internal fun DwBikeLockPageContent(
                     coolingDown = false,
                     runAction = { action -> action() },
                     showFindCar = true,
+                    trunkActionAsRefresh = trunkActionAsRefresh,
                 )
             }
         }

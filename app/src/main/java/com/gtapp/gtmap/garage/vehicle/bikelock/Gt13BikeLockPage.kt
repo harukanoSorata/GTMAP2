@@ -11,7 +11,11 @@ import androidx.compose.runtime.Composable
 @Composable
 internal fun Gt13BikeLockPage(args: BikeLockBrandPageArgs) {
     DwBikeLockPageContent(
-        args = args.copy(vehicleBrand = "DW"),
+        args = args.copy(
+            vehicleBrand = "DW",
+            imageAsset = "vehicle_models/GT13.png",
+        ),
         pageTitle = "GT13 专属车控",
+        trunkActionAsRefresh = true,
     )
 }
