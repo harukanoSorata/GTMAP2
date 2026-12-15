@@ -21,6 +21,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.SystemClock
 import com.gtapp.gtmap.core.GtLog
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CancellableContinuation
@@ -79,16 +80,29 @@ class BikeLockGattClient(private val context: Context) {
             close(IllegalStateException("蓝牙不可用"))
             return@callbackFlow
         }
-        val seen = HashSet<String>()
+        val lastEmitAt = HashMap<String, Long>()
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device
                 val name = runCatching { result.scanRecord?.deviceName ?: device.name ?: device.address }.getOrDefault(device.address)
                 val serviceMatched = result.scanRecord?.serviceUuids?.any { it.uuid == java.util.UUID.fromString(BikeLockProtocol.SERVICE_UUID) } == true
                 val profile = BikeLockProtocol.profileFor(name, serviceMatched)
-                if (profile != BikeLockProfile.UNSUPPORTED && seen.add(device.address)) {
-                    trySend(BikeLockDevice(device.address, name, profile))
-                }
+                if (profile == BikeLockProfile.UNSUPPORTED) return
+                // Keep RSSI fresh while avoiding dozens of UI redraws per second.
+                val now = SystemClock.elapsedRealtime()
+                if (now - (lastEmitAt[device.address] ?: 0L) < 250L) return
+                lastEmitAt[device.address] = now
+                val txPower = result.scanRecord?.txPowerLevel?.takeIf { it != 127 }
+                trySend(
+                    BikeLockDevice(
+                        address = device.address,
+                        name = name,
+                        profile = profile,
+                        rssi = result.rssi,
+                        txPower = txPower,
+                        lastSeenAt = System.currentTimeMillis(),
+                    )
+                )
             }
 
             override fun onScanFailed(errorCode: Int) {

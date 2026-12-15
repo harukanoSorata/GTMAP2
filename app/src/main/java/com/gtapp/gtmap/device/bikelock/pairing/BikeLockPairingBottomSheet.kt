@@ -60,6 +60,7 @@ class BikeLockPairingBottomSheet(
     private var receiverRegistered = false
     private var selectedAddress: String? = null
     private val devices = linkedMapOf<String, BikeLockDevice>()
+    private val proximity = BikeLockProximityTracker()
     private val darkMode = SettingsStore.isDarkModeEnabled(context)
     private val primaryColor = Color.rgb(0, 102, 255)
     private val sheetColor = if (darkMode) Color.rgb(26, 28, 32) else Color.WHITE
@@ -67,6 +68,7 @@ class BikeLockPairingBottomSheet(
     private val cardColor = if (darkMode) Color.rgb(32, 34, 38) else Color.WHITE
     private val titleColor = if (darkMode) Color.WHITE else Color.rgb(17, 24, 39)
     private val secondaryColor = if (darkMode) Color.rgb(156, 163, 175) else Color.rgb(107, 114, 128)
+    private val inactiveBarColor = if (darkMode) Color.rgb(75, 85, 99) else Color.rgb(209, 213, 219)
 
     private lateinit var statusText: TextView
     private lateinit var progress: ProgressBar
@@ -234,6 +236,7 @@ class BikeLockPairingBottomSheet(
         scanning = true
         selectedAddress = null
         devices.clear()
+        proximity.clear()
         renderDevices()
         statusText.text = "正在扫描附近的蓝牙车锁..."
         progress.visibility = View.VISIBLE
@@ -242,7 +245,9 @@ class BikeLockPairingBottomSheet(
         scanJob = scope.launch {
             runCatching {
                 scanClient.scan().collect { device ->
-                    devices[device.address.uppercase()] = device
+                    val rssi = device.rssi ?: return@collect
+                    val smoothed = proximity.observe(device.address, rssi)
+                    devices[device.address.uppercase()] = device.copy(rssi = smoothed)
                     renderDevices()
                 }
             }.onFailure { error ->
@@ -309,7 +314,12 @@ class BikeLockPairingBottomSheet(
         if (!::listContainer.isInitialized) return
         listContainer.removeAllViews()
         emptyText.visibility = if (devices.isEmpty()) View.VISIBLE else View.GONE
-        devices.values.forEach { device ->
+        val ranked = devices.values.sortedWith(
+            compareByDescending<BikeLockDevice> { it.rssi ?: Int.MIN_VALUE }
+                .thenBy { it.name.lowercase() }
+        )
+        val strongestRssi = ranked.firstOrNull { it.rssi != null }?.rssi
+        ranked.forEach { device ->
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -336,7 +346,8 @@ class BikeLockPairingBottomSheet(
                 typeface = Typeface.DEFAULT_BOLD
             }
             val address = TextView(context).apply {
-                text = device.address
+                val rssiSuffix = device.rssi?.let { "  $it dBm" }.orEmpty()
+                text = "${device.address}$rssiSuffix"
                 setTextColor(secondaryColor)
                 textSize = 13f
             }
@@ -360,6 +371,49 @@ class BikeLockPairingBottomSheet(
             textColumn.addView(address, matchWrap().apply { topMargin = dp(4) })
             textColumn.addView(state, matchWrap().apply { topMargin = dp(8) })
             row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+            val signal = BikeLockProximityTracker.presentation(device.rssi, strongestRssi)
+            val signalColumn = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+            }
+            val barsRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+            }
+            for (index in 0 until 5) {
+                val active = index < signal.bars
+                val bar = View(context).apply {
+                    background = rounded(if (active) primaryColor else inactiveBarColor, 2f)
+                }
+                barsRow.addView(bar, LinearLayout.LayoutParams(dp(4), dp(6 + index * 3)).apply {
+                    marginStart = if (index == 0) 0 else dp(2)
+                })
+            }
+            signalColumn.addView(barsRow, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { gravity = Gravity.END })
+            val distance = TextView(context).apply {
+                text = signal.distanceLabel
+                setTextColor(if (signal.bars >= 4) primaryColor else secondaryColor)
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            signalColumn.addView(distance, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                gravity = Gravity.END
+                topMargin = dp(6)
+            })
+            row.addView(signalColumn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dp(12)
+                gravity = Gravity.CENTER_VERTICAL
+            })
             listContainer.addView(row, matchWrap().apply { bottomMargin = dp(14) })
         }
     }

@@ -50,7 +50,11 @@ data class BikeLockVehicleState(
 data class BikeLockDevice(
     val address: String,
     val name: String,
-    val profile: BikeLockProfile
+    val profile: BikeLockProfile,
+    /** Latest smoothed RSSI; null for system-bonded devices without a scan sample. */
+    val rssi: Int? = null,
+    val txPower: Int? = null,
+    val lastSeenAt: Long = 0L,
 )
 
 data class BikeLockSavedDevice(

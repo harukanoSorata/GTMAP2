@@ -308,7 +308,9 @@ internal object BikeLockCoordinator {
             )
             runCatching {
                 client.scan().collect { device ->
-                    _state.value = _state.value.copy(devices = (_state.value.devices + device).distinctBy { it.address })
+                    val updated = _state.value.devices
+                        .filterNot { it.address.equals(device.address, ignoreCase = true) } + device
+                    _state.value = _state.value.copy(devices = updated)
                     if (isSystemBonded(device.address)) {
                         importSystemBondedLock(device, persistLegacy)
                     }
