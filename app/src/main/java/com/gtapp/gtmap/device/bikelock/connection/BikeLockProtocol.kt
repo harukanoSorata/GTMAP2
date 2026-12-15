@@ -173,7 +173,7 @@ object BikeLockProtocol {
      * Product model code.
      *
      * GT models encode both the protocol version and host generation:
-     * identity (GT, version=1, hostsUpVersion=2) => GT12.
+     * 01/02 = legacy GT12, 01/03 = GT13. Product now exposes GT13 for both.
      * Other vendors keep the existing brand + hostsUp code.
      */
     fun modelCode(identity: BikeLockDeviceIdentity): String {
@@ -181,7 +181,10 @@ object BikeLockProtocol {
         if (brand == "GT") {
             val version = identity.version.coerceAtLeast(0)
             val hostsUp = identity.hostsUpVersion.coerceAtLeast(0)
-            return "GT$version$hostsUp"
+            val code = "GT$version$hostsUp"
+            // Current GT12 field units are promoted to the GT13 product code.
+            // New 01/03 firmware already produces GT13 naturally.
+            return if (code == "GT12") "GT13" else code
         }
         return brand + identity.hostsUpVersion.coerceAtLeast(0).toString().padStart(2, '0')
     }

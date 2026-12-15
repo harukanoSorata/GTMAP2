@@ -224,8 +224,10 @@ internal fun BikeLockBrandScreen(args: BikeLockBrandPageArgs) {
         BikeLockInstrumentOnlyPage(args)
         return
     }
-    if (args.vehicleModelCode?.trim()?.uppercase() == "GT12") {
-        Gt12BikeLockPage(args)
+    // GT13 is the current product code; keep GT12 as a legacy alias so an
+    // already-persisted GT12 row still opens the same page.
+    if (args.vehicleModelCode?.trim()?.uppercase() in setOf("GT13", "GT12")) {
+        Gt13BikeLockPage(args)
         return
     }
     when (args.vehicleBrand?.trim()?.uppercase()) {

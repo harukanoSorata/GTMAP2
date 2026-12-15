@@ -1006,8 +1006,10 @@ fun GtHtmlReplicaApp(args: GtHtmlReplicaArgs) {
     val isDw01CarControl = selectedRoute == FormalGarageRoute.Vehicle &&
         (selectedGarageVehicle?.profileKey.equals("DW01A", ignoreCase = true) ||
             selectedGarageVehicle?.profileKey.equals("DW01", ignoreCase = true) ||
+            selectedGarageVehicle?.profileKey.equals("GT13", ignoreCase = true) ||
             selectedGarageVehicle?.profileKey.equals("GT12", ignoreCase = true) ||
         selectedBikeLockIdentity?.vehicleModelCode.equals("DW01", ignoreCase = true) ||
+        selectedBikeLockIdentity?.vehicleModelCode.equals("GT13", ignoreCase = true) ||
         selectedBikeLockIdentity?.vehicleModelCode.equals("GT12", ignoreCase = true))
     val activeBikeLockTemplate = remember(
         selectedBikeLockIdentity?.vehicleBrand,
